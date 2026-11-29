@@ -15,7 +15,7 @@ def _token_count(model: str | None, messages: list[dict]) -> tuple[int | None, s
 
     try:
         return int(token_counter(model=model or "unknown", messages=messages)), "exact"
-    except Exception:
+    except Exception:  # noqa: BLE001 - litellm raises arbitrary errors; recorded as unsupported
         return None, "unsupported_model"
 
 

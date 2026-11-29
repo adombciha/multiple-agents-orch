@@ -272,7 +272,7 @@ def discover_installed_ollama_models(
             models = {m.get("name") for m in data.get("models", []) if m.get("name")}
             orchestrator._installed_ollama_models_cache = (time.monotonic(), models)
             return models
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - discovery is best-effort; logged, falls back to cache
         log_info(f"Could not discover Ollama installed models at {url}: {exc}")
 
     if (
@@ -350,7 +350,7 @@ def discover_ollama_chat_models(
                 }.items()
                 if value is not None
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - per-model inspection is best-effort and logged
             log_info(f"Could not inspect Ollama model '{model}': {exc}")
             if (
                 orchestrator.config.get("ollama_url", "auto") == "auto"
@@ -576,8 +576,8 @@ def route_ollama_model_with_tev1(
         return ranked
     except LocalResourceBusy:
         raise
-    except Exception as exc:
-        cool_down(type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - router failure falls back to static order; logged
+        cool_down(f"{type(exc).__name__}: {exc}")
         return None
 
 
@@ -1154,7 +1154,7 @@ def _tmux_pane(session: str) -> str | None:
             text=True,
         )
         return result.stdout
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
@@ -1241,7 +1241,7 @@ def _probe_vendor_quota_pane(
             1.5
         )  # skip past the blank screen-clear frame some CLIs render before the usage screen
         return _tmux_wait_stable(session, timeout=8.0)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     finally:
         subprocess.run(
