@@ -890,7 +890,7 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             }
             config["last_worker_weight_review"] = audit
             scoring._save_config(self.orchestrator, config)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - optional review; logged, nothing committed
             log_warning(f"Skipping weight review; no adjustment was committed: {error}")
             return
         self._write_weight_review_report(audit)

@@ -197,7 +197,7 @@ class GuiService:
                 if self.orchestrator.state.get("state") != "COMPLETED":
                     self.orchestrator.run_to_end()
                 self._write_worker_status("idle")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker thread boundary; surfaced as worker status
             if started and not started.is_set() and startup_error is not None:
                 startup_error.append(error)
             self._write_worker_status("failed", str(error))

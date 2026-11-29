@@ -1,0 +1,110 @@
+"""Failures caught by broad handlers must stay observable (logged, paused, or raised)."""
+
+import subprocess
+from unittest.mock import Mock
+
+import pytest
+
+import orchestrator
+from orchestrator import AgentOrchestrator
+from orchestrator.core import backends
+
+
+def test_agy_fallback_logs_the_agy_failure(
+    initialized_orchestrator, monkeypatch, capsys
+):
+    app = initialized_orchestrator
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(app, "call_agy", Mock(side_effect=RuntimeError("agy exploded")))
+    fallback = Mock(return_value="ollama answer")
+    monkeypatch.setattr(app, "call_agent_ollama_fallback", fallback)
+
+    assert app.call_agy_quota_fallback("qa", "prompt") == "ollama answer"
+
+    out = capsys.readouterr().out
+    assert "agy backend failed: agy exploded" in out
+    assert "Falling back to Ollama backend." in out
+    fallback.assert_called_once()
+
+
+def test_run_loop_pause_keeps_exception_type(initialized_orchestrator, monkeypatch):
+    app = initialized_orchestrator
+    monkeypatch.setattr(app, "step", Mock(side_effect=KeyError("tasks")))
+    pause = Mock()
+    monkeypatch.setattr(app, "pause_for_human_review", pause)
+
+    app.run_to_end()
+
+    pause.assert_called_once_with(
+        "Orchestrator", "KeyError: 'tasks'", "PLANNING", "PLANNING"
+    )
+
+
+def test_run_loop_pause_names_exceptions_without_message(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    monkeypatch.setattr(app, "step", Mock(side_effect=AssertionError()))
+    pause = Mock()
+    monkeypatch.setattr(app, "pause_for_human_review", pause)
+
+    app.run_to_end()
+
+    assert pause.call_args.args[1] == "AssertionError"
+
+
+def test_missing_git_binary_means_no_git(tmp_path, monkeypatch):
+    from conftest import write_ai_company
+
+    write_ai_company(tmp_path)
+    monkeypatch.setattr(
+        orchestrator.subprocess, "run", Mock(side_effect=FileNotFoundError("git"))
+    )
+
+    assert AgentOrchestrator(tmp_path).has_git is False
+
+
+def test_git_detection_does_not_hide_programming_errors(tmp_path, monkeypatch):
+    from conftest import write_ai_company
+
+    write_ai_company(tmp_path)
+    monkeypatch.setattr(
+        orchestrator.subprocess, "run", Mock(side_effect=TypeError("bad call"))
+    )
+
+    with pytest.raises(TypeError, match="bad call"):
+        AgentOrchestrator(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 5)]
+)
+def test_tmux_pane_returns_none_on_process_errors(monkeypatch, error):
+    monkeypatch.setattr(backends.subprocess, "run", Mock(side_effect=error))
+
+    assert backends._tmux_pane("session") is None
+
+
+def test_tmux_pane_does_not_hide_programming_errors(monkeypatch):
+    monkeypatch.setattr(backends.subprocess, "run", Mock(side_effect=TypeError("bad")))
+
+    with pytest.raises(TypeError):
+        backends._tmux_pane("session")
+
+
+def test_router_failure_logs_the_error_message(
+    initialized_orchestrator, monkeypatch, capsys
+):
+    app = initialized_orchestrator
+    tags = Mock(status_code=200)
+    tags.json.return_value = {
+        "models": [{"name": name} for name in ["d3:4b", "a:1", "b:1"]]
+    }
+    monkeypatch.setattr(backends.requests, "get", Mock(return_value=tags))
+    monkeypatch.setattr(
+        backends.requests, "post", Mock(side_effect=RuntimeError("router exploded"))
+    )
+
+    assert backends.route_ollama_model_with_tev1(app, "qa", ["a:1", "b:1"]) is None
+
+    assert "RuntimeError: router exploded" in capsys.readouterr().out
