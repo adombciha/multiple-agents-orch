@@ -8,8 +8,8 @@ reader does not classify exceptions or infer relationships between calls.
 import argparse
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 class _ArgumentParser(argparse.ArgumentParser):

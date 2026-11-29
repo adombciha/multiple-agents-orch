@@ -1,27 +1,25 @@
 from __future__ import annotations
-import os
-import sys
-import json
-import subprocess
-import signal
-import shutil
-import tarfile
-import re
-import time
+
 import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tarfile
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-import requests
 
 from orchestrator.core import acceptance
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
-
-from orchestrator.roles.base_agent import PONYTAIL_PROMPT, inject_ponytail_prompt
+from orchestrator.roles.base_agent import inject_ponytail_prompt
 
 
 class ModelCallCancelled(BaseException):
@@ -187,17 +185,17 @@ class AgentOrchestrator:
         }
 
         # Roles
-        from orchestrator.roles.manager import ManagerAgent
         from orchestrator.roles.architect import ArchitectAgent
-        from orchestrator.roles.developer import DeveloperAgent
-        from orchestrator.roles.qa import QAAgent
-        from orchestrator.roles.reviewer import ReviewerAgent
         from orchestrator.roles.assistant import AssistantAgent
+        from orchestrator.roles.developer import DeveloperAgent
         from orchestrator.roles.devops import DevOpsAgent
-        from orchestrator.roles.uiux import UIUXAgent
-        from orchestrator.roles.uiux_visual_review import UIUXVisualReviewAgent
         from orchestrator.roles.fae import FAEAgent
         from orchestrator.roles.integration import IntegrationAgent
+        from orchestrator.roles.manager import ManagerAgent
+        from orchestrator.roles.qa import QAAgent
+        from orchestrator.roles.reviewer import ReviewerAgent
+        from orchestrator.roles.uiux import UIUXAgent
+        from orchestrator.roles.uiux_visual_review import UIUXVisualReviewAgent
 
         self.manager = ManagerAgent(self)
         self.architect = ArchitectAgent(self)
@@ -2312,7 +2310,7 @@ class AgentOrchestrator:
                 response = request_route(backend, model, prompt)
                 validation_error = validate_response(response)
                 if structured_qa and validation_error:
-                    from orchestrator.roles.qa import qa_excerpt, qa_contract_diagnostic
+                    from orchestrator.roles.qa import qa_contract_diagnostic, qa_excerpt
 
                     for attempt in (1, 2):
                         diagnostic = qa_contract_diagnostic(

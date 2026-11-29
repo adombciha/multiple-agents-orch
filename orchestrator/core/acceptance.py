@@ -1,10 +1,10 @@
 """Owner-approved acceptance criteria and evidence for one workflow."""
 
-from copy import deepcopy
 import hashlib
-from pathlib import Path
 import re
 import time
+from copy import deepcopy
+from pathlib import Path
 
 
 class AcceptanceError(RuntimeError):

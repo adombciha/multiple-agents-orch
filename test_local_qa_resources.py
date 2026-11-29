@@ -8,12 +8,10 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from orchestrator.core import backends, telemetry
 from orchestrator import gui
+from orchestrator.core import backends, telemetry
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.qa import QA_RESPONSE_SCHEMA
-from test_qa_evidence import qa_app
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.fixture(autouse=True)

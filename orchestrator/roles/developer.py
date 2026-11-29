@@ -11,8 +11,6 @@ from orchestrator.core import acceptance, brain, roster, scoring
 from orchestrator.roles.base_agent import (
     BaseAgent,
     declared_request_files,
-    extract_json_response,
-    is_strict_json_response,
     missing_request_files,
 )
 from orchestrator.roles.qa import qa_excerpt, qa_test_excerpt
@@ -1078,7 +1076,11 @@ class DeveloperAgent(BaseAgent):
         return list(dict.fromkeys(written_files))
 
     def retry_task_or_pause(self, task: dict, error: str) -> None:
-        from orchestrator.core.state import developer_error_signature, log_info, log_warning
+        from orchestrator.core.state import (
+            developer_error_signature,
+            log_info,
+            log_warning,
+        )
 
         task_id = task.get("id")
         signatures = self.orchestrator.state.setdefault(
@@ -1131,10 +1133,10 @@ class DeveloperAgent(BaseAgent):
             DeveloperCallLimitReached,
             ImplementationApprovalError,
             ResponseContractError,
-            log_header,
             log_error,
-            log_success,
+            log_header,
             log_info,
+            log_success,
             log_warning,
         )
 

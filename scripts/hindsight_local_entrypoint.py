@@ -1,7 +1,6 @@
 """Keep the stock Hindsight API alive while a guarded native worker runs."""
 
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -9,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 
 def _wait_worker_group(group, timeout):

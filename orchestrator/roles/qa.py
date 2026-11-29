@@ -276,9 +276,9 @@ class QAAgent(BaseAgent):
     def step_testing(self):
         from orchestrator.core.state import (
             log_header,
+            log_info,
             log_success,
             log_warning,
-            log_info,
         )
 
         log_header("5. TESTING & VERIFICATION (QA Agent)")

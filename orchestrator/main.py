@@ -1,30 +1,32 @@
+import argparse
+import hashlib
+import json
 import os
 import re
-import sys
-import argparse
-import json
-import hashlib
-import uuid
 import shutil
+import sys
 import tempfile
+import uuid
 from datetime import datetime, timezone
-import requests
 from pathlib import Path
+
+import requests
+
+from orchestrator.core import acceptance, ollama_endpoint, scoring
 from orchestrator.core.state import (
     AgentOrchestrator,
     Colors,
     delivery_snapshot_id,
-    log_success,
-    log_info,
     log_error,
     log_header,
+    log_info,
+    log_success,
 )
-from orchestrator.core import acceptance, scoring, ollama_endpoint
 from orchestrator.core.status import (
+    STAGE_LABELS,
     continue_decision,
     next_actions,
     owner_action_target,
-    STAGE_LABELS,
 )
 
 REFERENCE_BLOCK_START = (
@@ -569,8 +571,7 @@ def _show_waiting_delivery_preview(
 def _deliver_waiting_workflow(
     orchestrator: AgentOrchestrator, confirm_id: str | None, acceptance_reason: str = ""
 ) -> int:
-    from orchestrator.core.state import log_warning
-    from orchestrator.core.state import DeliveryRepairQueued
+    from orchestrator.core.state import DeliveryRepairQueued, log_warning
 
     try:
         operation = orchestrator.delivery_operation()

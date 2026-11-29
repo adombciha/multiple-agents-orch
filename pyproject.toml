@@ -1,0 +1,16 @@
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["F", "I", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["BLE001"]
+"scripts/*.py" = ["BLE001"]
+"ai_skills/**/*.py" = ["BLE001"]
+# TODO: removed by broad-except audit
+"orchestrator/core/backends.py" = ["BLE001"]
+"orchestrator/core/state.py" = ["BLE001"]
+"orchestrator/core/telemetry.py" = ["BLE001"]
+"orchestrator/gui.py" = ["BLE001"]
+"orchestrator/roles/manager.py" = ["BLE001"]

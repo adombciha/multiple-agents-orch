@@ -11,9 +11,9 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import tempfile
 import uuid
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -23,7 +23,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orchestrator.core import acceptance
-from orchestrator.core.state import AgentOrchestrator, DeliveryRepairQueued, delivery_snapshot_id
+from orchestrator.core.runlock import RunLock
+from orchestrator.core.state import (
+    AgentOrchestrator,
+    DeliveryRepairQueued,
+    delivery_snapshot_id,
+)
+from orchestrator.core.status import (
+    STAGE_LABELS,
+    next_actions,
+    read_snapshot,
+    workflow_decision,
+)
 from orchestrator.main import (
     apply_approve,
     apply_continue,
@@ -32,9 +43,6 @@ from orchestrator.main import (
     clear_run_state,
     inline_referenced_markdown,
 )
-
-from orchestrator.core.runlock import RunLock
-from orchestrator.core.status import read_snapshot, workflow_decision, next_actions, STAGE_LABELS
 
 HOST = "127.0.0.1"
 

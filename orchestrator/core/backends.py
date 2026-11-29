@@ -1,21 +1,23 @@
 from __future__ import annotations
+
 import base64
 import json
 import math
 import os
-import signal
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 import uuid
-import requests
-from pathlib import Path
 from contextlib import nullcontext
+from pathlib import Path
 
-from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
+import requests
+
 from orchestrator.core import ollama_endpoint
+from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
 
 AGY_MODEL_ALIASES = {
     "gemini-3.5-flash": "auto:gemini-flash-medium",
@@ -647,7 +649,7 @@ def call_ollama(
     image_paths: list[str] | None = None,
     response_schema: dict | None = None,
 ) -> str:
-    from orchestrator.core.state import log_info, log_error
+    from orchestrator.core.state import log_error, log_info
 
     messages = []
     if system_prompt:
@@ -724,8 +726,11 @@ def call_codex(
     role: str = "developer",
     model: str | None = None,
 ) -> str:
+    from orchestrator.core.cloud_routing import (
+        codex_model_allowed_for_role,
+        select_codex_model,
+    )
     from orchestrator.core.state import log_info
-    from orchestrator.core.cloud_routing import codex_model_allowed_for_role, select_codex_model
 
     full_prompt = ""
     if system_prompt:
@@ -942,8 +947,8 @@ def call_agy(
     model: str | None = None,
     response_schema: dict | None = None,
 ) -> str:
-    from orchestrator.core.state import log_info, ResponseContractError
     from orchestrator.core.cloud_routing import cloud_model_allowed
+    from orchestrator.core.state import ResponseContractError, log_info
 
     full_prompt = ""
     if system_prompt:
@@ -1042,8 +1047,8 @@ def call_agy(
 
 
 def token_fallback_model(orchestrator, role: str, error: Exception) -> str | None:
-    from orchestrator.core.state import log_warning
     from orchestrator.core.cloud_routing import ModelDiscoveryError, cloud_model_allowed
+    from orchestrator.core.state import log_warning
 
     if isinstance(error, ModelDiscoveryError):
         return None
@@ -1328,8 +1333,8 @@ def _effective_developer_role(orchestrator, role: str) -> str:
 
 
 def escalate_developer_backend(orchestrator) -> None:
-    from orchestrator.core.state import log_warning
     from orchestrator.core import scoring
+    from orchestrator.core.state import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     task_id = orchestrator.state.get("active_task_id")
@@ -1370,8 +1375,8 @@ def maybe_hire_vendor(orchestrator, task: dict) -> str | None:
     below 0.5, or Ollama itself is unreachable. Returns the hired backend name,
     or None if nothing fired (staff keeps the task).
     """
-    from orchestrator.core.state import log_warning
     from orchestrator.core import scoring
+    from orchestrator.core.state import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     effective_role = _effective_developer_role(orchestrator, role)

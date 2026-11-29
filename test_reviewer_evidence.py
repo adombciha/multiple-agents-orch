@@ -7,7 +7,6 @@ import pytest
 
 from orchestrator.main import apply_approve, apply_review_decision
 from orchestrator.roles.reviewer import REVIEW_SCHEMA, is_code_review
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 REQUEST = (
     "Only modify app.py. Run full offline regression using isolated temporary fixtures. "

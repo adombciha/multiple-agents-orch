@@ -9,8 +9,6 @@ import pytest
 from orchestrator.core import backends, cloud_routing
 from orchestrator.core.state import ImplementationApprovalError
 from orchestrator.main import apply_continue
-from test_implementation_evidence import implementation_app
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.fixture(autouse=True)

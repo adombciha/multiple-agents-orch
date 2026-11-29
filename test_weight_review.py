@@ -1,10 +1,10 @@
 """Verify evidence-backed staff reviews without invoking providers."""
 
-from copy import deepcopy
 import json
+import uuid
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock
-import uuid
 
 import pytest
 
@@ -12,7 +12,6 @@ from orchestrator.core import backends, scoring, telemetry
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.gui import GuiService
 from orchestrator.roles.manager import is_weight_adjustment_response
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.fixture

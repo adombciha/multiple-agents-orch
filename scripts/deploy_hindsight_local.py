@@ -1,14 +1,14 @@
 """Prepare or apply a reversible local-priority Hindsight container replacement."""
 
 import argparse
-from copy import deepcopy
-from datetime import datetime, timezone
 import http.client
 import ipaddress
 import json
 import os
-from pathlib import Path
 import socket
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 
