@@ -27,8 +27,8 @@ AGY_MODEL_ALIASES = {
 }
 
 _agy_models_cache = None
-_tev1_cooldowns = {}
-TEV1_COOLDOWN = 30
+_router_cooldowns = {}
+ROUTER_COOLDOWN = 30
 
 
 def _set_local_model_activity(orchestrator, activity):
@@ -202,7 +202,7 @@ def get_active_model_for_role(orchestrator, role: str, backend: str) -> str | No
         )
         if not candidates:
             return None
-        ranked = route_ollama_model_with_tev1(
+        ranked = route_ollama_model_with_router(
             orchestrator, role, candidates, f"Execution for role {role}"
         )
         return ranked[0] if ranked else candidates[0]
@@ -366,7 +366,7 @@ def discover_ollama_chat_models(
     return chat_models
 
 
-def route_ollama_model_with_tev1(
+def route_ollama_model_with_router(
     orchestrator,
     role: str,
     candidates: list[str],
@@ -387,7 +387,7 @@ def route_ollama_model_with_tev1(
     except requests.ConnectionError as exc:
         log_info(str(exc))
         return None
-    if time.monotonic() < _tev1_cooldowns.get(url, 0):
+    if time.monotonic() < _router_cooldowns.get(url, 0):
         return None
 
     chat_model_cache = getattr(orchestrator, "_ollama_chat_models_cache", None)
@@ -427,9 +427,9 @@ def route_ollama_model_with_tev1(
         return None
 
     summary = (task_summary or f"Execution for role {role}").strip()[:120]
-    cache = getattr(orchestrator, "_tev1_routing_cache", None)
+    cache = getattr(orchestrator, "_router_routing_cache", None)
     if cache is None:
-        cache = orchestrator._tev1_routing_cache = {}
+        cache = orchestrator._router_routing_cache = {}
     task_id = orchestrator.state.get("active_task_id")
     cache_key = (url, router_model, role, task_id, summary, tuple(available_candidates))
     if cache_key in cache:
@@ -500,9 +500,9 @@ def route_ollama_model_with_tev1(
         )
 
     def cool_down(reason: str) -> None:
-        _tev1_cooldowns[url] = time.monotonic() + TEV1_COOLDOWN
+        _router_cooldowns[url] = time.monotonic() + ROUTER_COOLDOWN
         log_warning(
-            f"Ollama router failed ({reason}); cooling down for {TEV1_COOLDOWN}s; "
+            f"Ollama router failed ({reason}); cooling down for {ROUTER_COOLDOWN}s; "
             "using static candidate order."
         )
 

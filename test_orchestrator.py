@@ -276,7 +276,7 @@ def test_codex_auto_scores_live_model_and_effort(initialized_orchestrator, monke
         cloud_routing, "discover_codex_models", Mock(return_value=models)
     )
     rank = Mock(side_effect=[["gpt-6-luna", "gpt-5.6-luna"], ["high", "medium", "low"]])
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     run = Mock(return_value=Mock(returncode=0, stdout="ok", stderr=""))
     monkeypatch.setattr(backends, "run_model_cli", run)
 
@@ -331,7 +331,7 @@ def test_non_developer_codex_auto_keeps_sol_candidate(
     )
     monkeypatch.setattr(
         backends,
-        "route_ollama_model_with_tev1",
+        "route_ollama_model_with_router",
         Mock(return_value=["gpt-6.1-sol"]),
     )
 
@@ -386,7 +386,7 @@ def test_agy_auto_revalidates_available_efforts(initialized_orchestrator, monkey
             "gemini-3.8-flash-low",
         ]
     )
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
 
     selected = cloud_routing.select_agy_model(
         initialized_orchestrator,
@@ -406,7 +406,7 @@ def test_agy_auto_revalidates_available_efforts(initialized_orchestrator, monkey
     assert rank.call_args.kwargs["require_installed"] is False
 
 
-def test_tev1_can_choose_agy_before_codex_for_configured_role(
+def test_router_can_choose_agy_before_codex_for_configured_role(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
@@ -415,7 +415,7 @@ def test_tev1_can_choose_agy_before_codex_for_configured_role(
         ["agy", "auto:gemini-flash-medium"],
     ]
     rank = Mock(return_value=["agy", "codex"])
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     agy = Mock(return_value="manager response")
     codex = Mock()
@@ -428,7 +428,7 @@ def test_tev1_can_choose_agy_before_codex_for_configured_role(
     assert rank.call_args.kwargs["require_installed"] is False
 
 
-def test_tev1_can_choose_local_before_cloud_for_configured_role(
+def test_router_can_choose_local_before_cloud_for_configured_role(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
@@ -447,7 +447,7 @@ def test_tev1_can_choose_local_before_cloud_for_configured_role(
             else ["ollama", "agy", "codex"]
         )
     )
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     local = Mock(return_value="local response")
     monkeypatch.setattr(app, "call_agent_ollama_fallback", local)
@@ -474,7 +474,7 @@ def test_cloud_auto_uses_allowed_catalog_model_when_router_is_unavailable(
         cloud_routing, "discover_codex_models", Mock(return_value=models)
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=None)
+        backends, "route_ollama_model_with_router", Mock(return_value=None)
     )
 
     assert cloud_routing.select_codex_model(
@@ -747,7 +747,7 @@ def test_codex_exec_is_read_only_and_uses_file_block_output(
         Mock(return_value={"gpt-6-luna": {"supported_reasoning_levels": []}}),
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["gpt-6-luna"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["gpt-6-luna"])
     )
     run = Mock(
         return_value=Mock(
@@ -910,7 +910,7 @@ def test_call_ollama_posts_chat_payload_and_returns_message_content(
     )
     monkeypatch.setattr(
         backends,
-        "route_ollama_model_with_tev1",
+        "route_ollama_model_with_router",
         Mock(return_value=["qwen3.8:latest"]),
     )
     response = Mock()
@@ -1670,7 +1670,7 @@ def test_role_model_is_not_used_for_an_ollama_fallback(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-model"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-model"])
     )
 
     assert (
@@ -1705,7 +1705,7 @@ def test_invalid_architect_status_falls_back_to_next_route(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-model"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-model"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     monkeypatch.setattr(initialized_orchestrator, "call_agy", Mock(return_value="..."))
@@ -1733,7 +1733,7 @@ def test_agy_developer_corrects_invalid_contract_before_next_route(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-model"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-model"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     bad = "[FILE_START: bad.py]\ninvalid\n[FILE_END: bad.py]"
@@ -1771,7 +1771,7 @@ def test_agy_developer_tries_next_route_after_failed_correction(
         backends, "discover_ollama_chat_models", Mock(return_value={"model-a": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["model-a"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["model-a"])
     )
     agy = Mock(
         return_value="[FILE_EDIT_START: app.py]\n[OLD]\nmissing\n[NEW]\nbad\n[FILE_EDIT_END: app.py]"
@@ -1815,7 +1815,7 @@ def test_ollama_developer_retries_invalid_contract_once(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-model"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-model"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     call = Mock(
@@ -1848,7 +1848,7 @@ def test_ollama_developer_does_not_retry_out_of_scope_contract(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-model"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-model"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     call = Mock(return_value="[FILE_START: other.py]\nok\n[FILE_END: other.py]")
@@ -2560,7 +2560,7 @@ def test_repeated_invalid_edits_replan_after_same_failure(
         backends, "discover_ollama_chat_models", Mock(return_value={"model-a": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["model-a"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["model-a"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     monkeypatch.setattr(app, "call_agent_ollama_fallback", ollama_call)
@@ -2629,7 +2629,7 @@ def test_stale_old_retry_includes_current_file_excerpt(
         backends, "discover_ollama_chat_models", Mock(return_value={"model-a": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["model-a"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["model-a"])
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     monkeypatch.setattr(app, "call_agent_ollama_fallback", ollama_call)
@@ -3408,7 +3408,7 @@ def test_manager_retries_agy_then_ollama_after_token_failure(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-manager": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-manager"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-manager"])
     )
     monkeypatch.setattr(initialized_orchestrator, "call_agy", agy)
     monkeypatch.setattr(initialized_orchestrator, "call_codex", codex)
@@ -3432,7 +3432,7 @@ def test_reviewer_retries_agy_then_ollama_after_token_failure(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-reviewer": {}})
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=["new-reviewer"])
+        backends, "route_ollama_model_with_router", Mock(return_value=["new-reviewer"])
     )
     monkeypatch.setattr(initialized_orchestrator, "call_agy", agy)
     monkeypatch.setattr(initialized_orchestrator, "call_codex", codex)
@@ -3487,7 +3487,7 @@ def test_token_fallback_promotes_manager_only_for_token_errors(
     )
 
 
-def test_qa_senior_uses_tev1_selected_installed_model(
+def test_qa_senior_uses_router_selected_installed_model(
     initialized_orchestrator, monkeypatch
 ):
     monkeypatch.setattr(
@@ -3496,7 +3496,7 @@ def test_qa_senior_uses_tev1_selected_installed_model(
         Mock(return_value={"new-qa-model": {}}),
     )
     select = Mock(return_value=["new-qa-model"])
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", select)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", select)
     ollama = Mock(return_value="qa response")
     monkeypatch.setattr(initialized_orchestrator, "call_ollama", ollama)
 
@@ -3517,7 +3517,7 @@ def test_qa_ollama_falls_back_through_installed_models(
     )
     monkeypatch.setattr(
         backends,
-        "route_ollama_model_with_tev1",
+        "route_ollama_model_with_router",
         Mock(return_value=["model-a", "model-b"]),
     )
     ollama = Mock(side_effect=[RuntimeError("model unavailable"), "second model"])
@@ -6023,7 +6023,7 @@ def test_task_backend_override_moves_its_route_ahead_of_router_ranking(
     monkeypatch.setattr(backends, "discover_ollama_chat_models", Mock(return_value={}))
     monkeypatch.setattr(
         backends,
-        "route_ollama_model_with_tev1",
+        "route_ollama_model_with_router",
         Mock(return_value=["codex", "agy"]),
     )
     response = "[FILE_START: app.py]\nvalid\n[FILE_END: app.py]"
@@ -6356,7 +6356,7 @@ def test_discover_ollama_chat_models_refreshes_after_model_changes(
 
 
 @pytest.mark.parametrize("configured", [True, False])
-def test_route_ollama_model_with_tev1_selects_candidate(
+def test_route_ollama_model_with_router_selects_candidate(
     initialized_orchestrator, monkeypatch, configured
 ):
     assert initialized_orchestrator.config["ollama_router_model"] == "d3:4b"
@@ -6389,7 +6389,7 @@ def test_route_ollama_model_with_tev1_selects_candidate(
     )
     monkeypatch.setattr(backends.requests, "post", post_mock)
 
-    chosen = backends.route_ollama_model_with_tev1(
+    chosen = backends.route_ollama_model_with_router(
         initialized_orchestrator,
         role="developer_middle",
         candidates=["granite4.2:8b", "qwen3.5:9b"],
@@ -6406,7 +6406,7 @@ def test_route_ollama_model_with_tev1_selects_candidate(
     }
 
 
-def test_route_ollama_model_with_tev1_ranks_all_candidates(
+def test_route_ollama_model_with_router_ranks_all_candidates(
     initialized_orchestrator, monkeypatch
 ):
     monkeypatch.setattr(
@@ -6439,7 +6439,7 @@ def test_route_ollama_model_with_tev1_ranks_all_candidates(
         ),
     )
 
-    assert backends.route_ollama_model_with_tev1(
+    assert backends.route_ollama_model_with_router(
         initialized_orchestrator, "developer_senior", ["model-a", "model-b", "model-c"]
     ) == ["model-b", "model-c", "model-a"]
 
@@ -6463,7 +6463,7 @@ def test_route_ollama_model_logs_bounded_http_error_details(
     monkeypatch.setattr(state, "log_warning", log)
 
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator,
             role="developer_middle",
             candidates=["model-a", "model-b"],
@@ -6478,7 +6478,7 @@ def test_route_ollama_model_logs_bounded_http_error_details(
     log.assert_called_once()
 
 
-def test_route_ollama_model_with_tev1_fallback_conditions(
+def test_route_ollama_model_with_router_fallback_conditions(
     initialized_orchestrator, monkeypatch
 ):
     monkeypatch.setattr(
@@ -6508,14 +6508,14 @@ def test_route_ollama_model_with_tev1_fallback_conditions(
         )
     )
     monkeypatch.setattr(backends.requests, "post", post_low_conf)
-    assert backends.route_ollama_model_with_tev1(
+    assert backends.route_ollama_model_with_router(
         initialized_orchestrator,
         role="developer_middle",
         candidates=["granite4.2:8b", "qwen3.5:9b"],
     ) == ["qwen3.5:9b", "granite4.2:8b"]
 
     # 2. Choice not in available candidates
-    initialized_orchestrator._tev1_routing_cache = {}
+    initialized_orchestrator._router_routing_cache = {}
     post_invalid_choice = Mock(
         return_value=Mock(
             status_code=200,
@@ -6533,7 +6533,7 @@ def test_route_ollama_model_with_tev1_fallback_conditions(
     )
     monkeypatch.setattr(backends.requests, "post", post_invalid_choice)
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator,
             role="developer_middle",
             candidates=["granite4.2:8b", "qwen3.5:9b"],
@@ -6542,11 +6542,11 @@ def test_route_ollama_model_with_tev1_fallback_conditions(
     )
 
     # 3. HTTP 404 / 500 endpoint error
-    initialized_orchestrator._tev1_routing_cache = {}
+    initialized_orchestrator._router_routing_cache = {}
     post_error = Mock(return_value=Mock(status_code=404, json=Mock(return_value={})))
     monkeypatch.setattr(backends.requests, "post", post_error)
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator,
             role="developer_middle",
             candidates=["granite4.2:8b", "qwen3.5:9b"],
@@ -6555,7 +6555,7 @@ def test_route_ollama_model_with_tev1_fallback_conditions(
     )
 
 
-def test_tev1_payload_truncates_long_criteria_to_configured_budget(
+def test_router_payload_truncates_long_criteria_to_configured_budget(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
@@ -6587,7 +6587,7 @@ def test_tev1_payload_truncates_long_criteria_to_configured_budget(
     criteria = {candidate: "first line\n" + "x" * 1000 for candidate in candidates}
 
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             app, "developer_senior", candidates, criteria=criteria
         )
         is not None
@@ -6600,7 +6600,7 @@ def test_tev1_payload_truncates_long_criteria_to_configured_budget(
     assert all(len(value) <= 60 and "\n" not in value for value in values)
 
 
-def test_tev1_payload_drops_criteria_and_skips_unfit_candidates(
+def test_router_payload_drops_criteria_and_skips_unfit_candidates(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
@@ -6630,7 +6630,7 @@ def test_tev1_payload_drops_criteria_and_skips_unfit_candidates(
     )
     monkeypatch.setattr(backends.requests, "post", post)
 
-    backends.route_ollama_model_with_tev1(
+    backends.route_ollama_model_with_router(
         app,
         "developer_senior",
         candidates,
@@ -6642,7 +6642,7 @@ def test_tev1_payload_drops_criteria_and_skips_unfit_candidates(
         candidate: None for candidate in candidates
     }
 
-    app._tev1_routing_cache = {}
+    app._router_routing_cache = {}
     oversized = ["a" * 4000, "b" * 4000]
     monkeypatch.setattr(
         backends,
@@ -6650,13 +6650,13 @@ def test_tev1_payload_drops_criteria_and_skips_unfit_candidates(
         Mock(return_value={"d3:4b", *oversized}),
     )
     assert (
-        backends.route_ollama_model_with_tev1(app, "developer_senior", oversized)
+        backends.route_ollama_model_with_router(app, "developer_senior", oversized)
         is None
     )
     post.assert_called_once()
 
 
-def test_tev1_retries_context_limit_once_without_criteria(
+def test_router_retries_context_limit_once_without_criteria(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
@@ -6688,7 +6688,7 @@ def test_tev1_retries_context_limit_once_without_criteria(
     )
     monkeypatch.setattr(backends.requests, "post", post)
 
-    assert backends.route_ollama_model_with_tev1(
+    assert backends.route_ollama_model_with_router(
         app,
         "developer_senior",
         candidates,
@@ -6703,10 +6703,10 @@ def test_tev1_retries_context_limit_once_without_criteria(
     assert post.call_args_list[1].kwargs["json"]["questions"]["selected_model"][
         "criteria"
     ] == {candidate: None for candidate in candidates}
-    assert not backends._tev1_cooldowns
+    assert not backends._router_cooldowns
 
 
-def test_tev1_caches_ranking_for_same_task_and_candidates(
+def test_router_caches_ranking_for_same_task_and_candidates(
     initialized_orchestrator, monkeypatch
 ):
     initialized_orchestrator.state["active_task_id"] = "T-CACHE"
@@ -6734,10 +6734,10 @@ def test_tev1_caches_ranking_for_same_task_and_candidates(
     )
     monkeypatch.setattr(backends.requests, "post", post)
 
-    first = backends.route_ollama_model_with_tev1(
+    first = backends.route_ollama_model_with_router(
         initialized_orchestrator, "developer_senior", candidates
     )
-    second = backends.route_ollama_model_with_tev1(
+    second = backends.route_ollama_model_with_router(
         initialized_orchestrator, "developer_senior", candidates
     )
 
@@ -6745,13 +6745,13 @@ def test_tev1_caches_ranking_for_same_task_and_candidates(
     post.assert_called_once()
 
     initialized_orchestrator.state["active_task_id"] = "T-OTHER"
-    backends.route_ollama_model_with_tev1(
+    backends.route_ollama_model_with_router(
         initialized_orchestrator, "developer_senior", candidates
     )
     assert post.call_count == 2
 
 
-def test_tev1_http_failure_cools_down_endpoint_once(
+def test_router_http_failure_cools_down_endpoint_once(
     initialized_orchestrator, monkeypatch
 ):
     from orchestrator.core import state
@@ -6768,24 +6768,24 @@ def test_tev1_http_failure_cools_down_endpoint_once(
     monkeypatch.setattr(state, "log_warning", warning)
 
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator, "developer_middle", candidates[:2]
         )
         is None
     )
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator, "developer_senior", candidates[1:]
         )
         is None
     )
 
-    assert backends._tev1_cooldowns
+    assert backends._router_cooldowns
     post.assert_called_once()
     warning.assert_called_once()
 
 
-def test_tev1_skips_router_for_more_than_twenty_six_choices(
+def test_router_skips_router_for_more_than_twenty_six_choices(
     initialized_orchestrator, monkeypatch
 ):
     candidates = [f"model-{index}" for index in range(30)]
@@ -6798,7 +6798,7 @@ def test_tev1_skips_router_for_more_than_twenty_six_choices(
     monkeypatch.setattr(backends.requests, "post", post)
 
     assert (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             initialized_orchestrator, "developer_senior", candidates
         )
         is None
@@ -6836,7 +6836,7 @@ def test_call_ollama_strictly_rejects_router_as_executor(
     post.assert_not_called()
 
 
-def test_call_role_model_routes_prioritizes_tev1_decision(
+def test_call_role_model_routes_prioritizes_router_decision(
     initialized_orchestrator, monkeypatch
 ):
     initialized_orchestrator.config["role_model_routes"]["developer_middle"] = [
@@ -6851,7 +6851,7 @@ def test_call_role_model_routes_prioritizes_tev1_decision(
     route_decision = Mock(return_value=["llama3.1:8b", "new-coder:latest"])
     monkeypatch.setattr(
         backends,
-        "route_ollama_model_with_tev1",
+        "route_ollama_model_with_router",
         route_decision,
     )
 
@@ -6887,7 +6887,7 @@ def test_developer_limits_dynamic_ollama_fallbacks_to_configured_count(
     discover = Mock(return_value=candidates)
     monkeypatch.setattr(backends, "discover_ollama_chat_models", discover)
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=ranked)
+        backends, "route_ollama_model_with_router", Mock(return_value=ranked)
     )
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     called = []
