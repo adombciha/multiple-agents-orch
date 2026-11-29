@@ -446,7 +446,7 @@ class QAAgent(BaseAgent):
                 else "You are a Junior Quality Assurance Engineer. Verify routine task behavior and obvious regressions; flag design risks for senior QA."
             )
 
-            def valid_report(value):
+            def valid_report(value, worker_id=worker_id, level=level):
                 verdict = qa_verdict(value)
                 return verdict is not None and (
                     verdict != "FAILED"

@@ -1563,7 +1563,12 @@ class DeveloperAgent(BaseAgent):
                     system_prompt += " Respond only with [FILE_START: path] and [FILE_END: path] blocks; never provide prose."
             self.orchestrator.state["last_developer_role"] = agent_role
 
-            def valid_file_response(response):
+            def valid_file_response(
+                response,
+                target_files=target_files,
+                task=task,
+                allow_markdown_heading_changes=allow_markdown_heading_changes,
+            ):
                 validation_errors = []
                 valid_files = self.parse_and_write_files(
                     response,

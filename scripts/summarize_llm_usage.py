@@ -38,7 +38,7 @@ def summarize(path, run_id):
     groups = {}
     for number, record in records:
 
-        def invalid(message):
+        def invalid(message, number=number):
             return ValueError(f"第 {number} 行：{message}")
 
         for field in ("role", "backend", "success", "elapsed_ms", "error_category"):

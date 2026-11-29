@@ -1,4 +1,4 @@
-"""Resolve cloud CLI auto routes from their live catalogs with Tev1 scoring."""
+"""Resolve cloud CLI auto routes from their live catalogs with Ollama router scoring."""
 
 import json
 import re
@@ -157,7 +157,7 @@ def select_codex_model(orchestrator, role: str, prompt: str) -> tuple[str, str |
         slug: entry.get("description") or entry.get("display_name")
         for slug, entry in models.items()
     }
-    ranked = backends.route_ollama_model_with_tev1(
+    ranked = backends.route_ollama_model_with_router(
         orchestrator,
         role,
         list(models),
@@ -173,7 +173,7 @@ def select_codex_model(orchestrator, role: str, prompt: str) -> tuple[str, str |
         if level.get("effort") in {"low", "medium", "high"}
     }
     ranked_efforts = (
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             orchestrator,
             role,
             list(efforts),
@@ -224,7 +224,7 @@ def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str
                 "agy", "no_match", f"No allowed AGY model available for {selector}"
             )
         return candidates[0]
-    ranked = backends.route_ollama_model_with_tev1(
+    ranked = backends.route_ollama_model_with_router(
         orchestrator,
         role,
         candidates,

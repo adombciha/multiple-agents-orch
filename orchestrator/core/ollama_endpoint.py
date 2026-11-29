@@ -54,7 +54,7 @@ def invalidate(orchestrator) -> None:
         "_installed_ollama_models_cache",
         "_ollama_chat_models_cache",
         "_ollama_no_think_models",
-        "_tev1_routing_cache",
+        "_router_routing_cache",
     ):
         vars(orchestrator).pop(name, None)
 

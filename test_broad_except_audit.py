@@ -105,6 +105,6 @@ def test_router_failure_logs_the_error_message(
         backends.requests, "post", Mock(side_effect=RuntimeError("router exploded"))
     )
 
-    assert backends.route_ollama_model_with_tev1(app, "qa", ["a:1", "b:1"]) is None
+    assert backends.route_ollama_model_with_router(app, "qa", ["a:1", "b:1"]) is None
 
     assert "RuntimeError: router exploded" in capsys.readouterr().out

@@ -1953,7 +1953,7 @@ class AgentOrchestrator:
             raise RuntimeError("No installed Ollama chat-capable model is available.")
         ranked = None
         if self.config.get("ollama_router_enabled", True):
-            ranked = backends.route_ollama_model_with_tev1(
+            ranked = backends.route_ollama_model_with_router(
                 self,
                 role,
                 candidates,
@@ -2045,7 +2045,7 @@ class AgentOrchestrator:
         return response
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
-        """Extract a short, non-leaking summary of the task for Tev1 decision routing."""
+        """Extract a short, non-leaking summary of the task for Ollama router decision routing."""
         task_id = self.state.get("active_task_id")
         if task_id:
             tasks = self.state.get("tasks", [])
@@ -2157,7 +2157,7 @@ class AgentOrchestrator:
                 ranked_models = None
                 if self.config.get("ollama_router_enabled", True):
                     task_summary = self._get_compact_task_summary(role, prompt)
-                    ranked_models = backends.route_ollama_model_with_tev1(
+                    ranked_models = backends.route_ollama_model_with_router(
                         self, role, ollama_candidates, task_summary
                     )
                 ordered_models = ranked_models or ollama_candidates
@@ -2198,7 +2198,7 @@ class AgentOrchestrator:
                 "agy": "Cloud agent with selectable model and reasoning effort",
                 "ollama": "Locally installed chat models; limited by host hardware",
             }
-            ranked_backends = backends.route_ollama_model_with_tev1(
+            ranked_backends = backends.route_ollama_model_with_router(
                 self,
                 role,
                 available_backends,

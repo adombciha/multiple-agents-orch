@@ -83,7 +83,7 @@ def initialized_orchestrator(tmp_path, no_git, monkeypatch):
     write_ai_company(tmp_path)
     app = AgentOrchestrator(tmp_path)
     app.load_config_and_state()
-    monkeypatch.setattr(backends, "_tev1_cooldowns", {})
+    monkeypatch.setattr(backends, "_router_cooldowns", {})
     monkeypatch.setattr(cloud_routing, "_catalog_failures", {})
     return app
 
