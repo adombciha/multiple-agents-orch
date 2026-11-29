@@ -1,17 +1,19 @@
 from __future__ import annotations
-import sys
-import json
+
 import hashlib
+import json
 import math
+import sys
 from copy import deepcopy
 from datetime import datetime, timezone
+
+from orchestrator.core import brain, scoring
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
     is_strict_json_response,
     missing_request_files,
 )
-from orchestrator.core import scoring, brain
 
 JSON_RULES = "Output only one valid JSON object. Do not use Markdown fences, comments, explanation, headings, or prose. The first character must be { and the last character must be }."
 REQUIREMENT_HEADINGS = (
@@ -181,7 +183,7 @@ def render_requirements(data: dict) -> str:
 class ManagerAgent(BaseAgent):
 
     def step_planning(self):
-        from orchestrator.core.state import log_header, log_error, log_success, log_info
+        from orchestrator.core.state import log_error, log_header, log_success
 
         log_header("1. PLANNING (Ollama Manager)")
 
@@ -319,10 +321,9 @@ class ManagerAgent(BaseAgent):
         from orchestrator.core.state import (
             DeliveryRepairQueued,
             log_header,
-            log_success,
             log_info,
+            log_success,
             log_warning,
-            log_error,
         )
 
         log_header("WAITING FOR DELIVERY CONFIRMATION (Manager)")
@@ -553,7 +554,6 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             log_header,
             log_info,
             log_success,
-            log_warning,
         )
 
         log_header("7. COMPLETED (Manager)")
@@ -701,7 +701,11 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             self._merge_delivery(delivery)
 
     def _show_delivery_preview(self, delivery: dict) -> None:
-        from orchestrator.core.delivery import DeliveryError, delivery_preview, save_preview
+        from orchestrator.core.delivery import (
+            DeliveryError,
+            delivery_preview,
+            save_preview,
+        )
         from orchestrator.core.state import log_error, log_info
 
         try:
@@ -719,7 +723,7 @@ Be specific: name changed files, cite available test evidence, and distinguish c
         )
 
     def _merge_delivery(self, delivery: dict) -> None:
-        from orchestrator.core.state import log_success, log_warning
+        from orchestrator.core.state import log_success
 
         if self.orchestrator.cleanup_worktree(merge=True) is False:
             self.orchestrator.merge_failure_path.write_text(

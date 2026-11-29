@@ -2,9 +2,9 @@
 
 import argparse
 import importlib.util
-from pathlib import Path
 import signal
 import threading
+from pathlib import Path
 
 helper_path = (
     Path(__file__).resolve().parents[1] / "orchestrator/core/local_resources.py"

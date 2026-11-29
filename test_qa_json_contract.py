@@ -7,8 +7,6 @@ import pytest
 
 from orchestrator.core import backends
 from orchestrator.roles.qa import QA_RESPONSE_SCHEMA, render_qa_json
-from test_qa_evidence import qa_app
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 def result(**changes):

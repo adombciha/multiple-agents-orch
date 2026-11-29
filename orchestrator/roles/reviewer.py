@@ -55,9 +55,8 @@ class ReviewerAgent(BaseAgent):
     def step_reviewing_code(self):
         from orchestrator.core.state import (
             log_header,
-            log_success,
-            log_warning,
             log_info,
+            log_success,
         )
 
         log_header("6. REVIEWING CODE (Architect / Reviewer)")
@@ -318,7 +317,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             )
 
     def _revise_code(self, review: str):
-        from orchestrator.core.state import log_warning, log_info
+        from orchestrator.core.state import log_info, log_warning
 
         description = (
             f"Fix Code Review Issues. Feedback from Reviewer:\n{review[:2000]}"

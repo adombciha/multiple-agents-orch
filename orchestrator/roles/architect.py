@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 import json
+
 from orchestrator.roles.base_agent import BaseAgent
 
 ARCHITECT_REVIEW_SCHEMA = {
@@ -35,9 +37,9 @@ class ArchitectAgent(BaseAgent):
     def step_reviewing_plan(self):
         from orchestrator.core.state import (
             log_header,
+            log_info,
             log_success,
             log_warning,
-            log_info,
         )
 
         log_header("3. REVIEWING PLAN (Architect)")

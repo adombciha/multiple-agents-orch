@@ -1,13 +1,13 @@
 """Offline CLI tests using synthetic telemetry and automatically cleaned fixtures."""
 
-from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from scripts.summarize_llm_usage import main

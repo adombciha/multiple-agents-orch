@@ -11,7 +11,6 @@ from orchestrator.core import backends
 from orchestrator.core.state import ModelCallCancelled
 from orchestrator.core.status import workflow_decision
 from orchestrator.main import apply_approve
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.mark.parametrize("backend", ["codex", "agy"])

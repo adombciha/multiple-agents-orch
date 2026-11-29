@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import json
 import os
 import tempfile
-from copy import deepcopy
 from contextlib import suppress
+from copy import deepcopy
 from pathlib import Path
 
 WEIGHT_MIN = 0.2

@@ -2,9 +2,9 @@
 
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 _KEYS = ("passed", "failed", "errors", "skipped", "warnings")
 _COUNT = (

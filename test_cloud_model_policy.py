@@ -5,7 +5,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends, cloud_routing
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.mark.parametrize(

@@ -143,11 +143,12 @@ def call(
     model: str = "gpt-oss:20b",
     image_paths: list[str] | None = None,
 ) -> str:
-    from orchestrator.core.state import log_error, log_info
-    from orchestrator.core.backends import ollama_post
-    from orchestrator.core import ollama_endpoint
-    from pathlib import Path
     import base64
+    from pathlib import Path
+
+    from orchestrator.core import ollama_endpoint
+    from orchestrator.core.backends import ollama_post
+    from orchestrator.core.state import log_error, log_info
 
     section_mode = "[SECTION_EDIT_START:" in prompt or "[SECTION_EDIT_START:" in (
         system_prompt or ""
