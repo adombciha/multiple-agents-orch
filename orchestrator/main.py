@@ -687,7 +687,7 @@ def set_pause_request(
     log_success("Pause requested; the workflow will stop after its current step.")
 
 
-def _run_cli(orchestrator: AgentOrchestrator | None = None):
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Multi-Agent Orchestrator CLI")
     subparsers = parser.add_subparsers(dest="command", help="Sub-commands")
 
@@ -900,465 +900,513 @@ def _run_cli(orchestrator: AgentOrchestrator | None = None):
         help="Number of most recent memories to keep (default: 200)",
     )
 
+    return parser
+
+
+def _cmd_init(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.init_project()
+    except RuntimeError as error:
+        log_error(str(error))
+        return 1
+    orchestrator.load_config_and_state()
+    configure_ollama(orchestrator)
+
+
+def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    if orchestrator.state_path.exists():
+        try:
+            orchestrator.load_config_and_state()
+        except (FileNotFoundError, json.JSONDecodeError) as error:
+            log_error(f"Cannot safely start a new run: {error}")
+            return 1
+        state = orchestrator.state.get("state")
+        delivery = orchestrator.state.get("delivery", {})
+        if state not in {"COMPLETED", "FAILED"} and orchestrator.request_path.exists():
+            log_error(
+                f"A workflow is already active in state {state}; continue or review it before starting another task."
+            )
+            return 1
+        if state == "COMPLETED" and not delivery.get("delivered", False):
+            log_error(
+                "The completed workflow still has undelivered work; deliver or reject it before starting another task."
+            )
+            return 1
+    try:
+        if not archive_previous_run(orchestrator):
+            return 1
+        orchestrator.clear_run_artifacts()
+        orchestrator.init_project()
+    except RuntimeError as error:
+        log_error(str(error))
+        return 1
+    orchestrator.load_config_and_state()
+    configure_ollama(orchestrator)
+    ollama_reachable = orchestrator.state.get("ollama_reachable", True)
+    allowed_image_suffixes = {".png", ".jpg", ".jpeg", ".webp"}
+    max_image_bytes = orchestrator.config.get(
+        "max_visual_image_bytes", 10 * 1024 * 1024
+    )
+    image_paths = []
+    for path in map(Path, args.image):
+        if (
+            not path.is_file()
+            or path.suffix.lower() not in allowed_image_suffixes
+            or path.stat().st_size > max_image_bytes
+        ):
+            log_error(
+                f"Each --image must be a PNG, JPEG, or WebP file no larger than {max_image_bytes // 1024 // 1024}MB."
+            )
+            return
+        image_paths.append(str(path.resolve()))
+
+    # Save request prompt, auto-inlining any referenced .md files
+    full_prompt = inline_referenced_markdown(args.prompt, orchestrator.workspace)
+    with open(orchestrator.request_path, "w", encoding="utf-8") as f:
+        f.write(full_prompt)
+    log_success(f"Saved request to {orchestrator.request_path}")
+
+    # Reset state to PLANNING
+    orchestrator.state = {
+        "state": "PLANNING",
+        "plan_revisions": 0,
+        "code_revisions": 0,
+        "model_tier_indices": {
+            "developer": 0,
+            "reviewer": 0,
+            "manager": 0,
+            "qa": 0,
+        },
+        "tasks": [],
+        "specialists": [],
+        "staffing": {},
+        "worker_assignments": {},
+        "last_developer_role": "developer_senior",
+        "last_qa_level": "senior",
+        "developer_promotions": {},
+        "task_developer_promotions": {},
+        "task_backend_overrides": {},
+        "quota_exhausted_backends": {},
+        "failed_model_routes": [],
+        "qa_failed_model_routes": [],
+        "task_failed_model_routes": {},
+        "task_contract_failures": {},
+        "task_developer_calls": {},
+        "task_error_signatures": {},
+        "visual_image_paths": image_paths,
+        "workflow_mode": "research" if args.research else "delivery",
+        "research_roles": ["sales", "ra"] if args.research else [],
+        "ollama_reachable": ollama_reachable,
+        "run_id": uuid.uuid4().hex,
+    }
+    orchestrator.save_state()
+    log_success(
+        "Orchestrator initialized and ready to run. Run 'python3 orchestrator.py run' to execute."
+    )
+
+
+def _cmd_step(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    orchestrator.step()
+
+
+def _cmd_run(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    run_workflow(orchestrator)
+
+
+def _cmd_pause(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    if args.cancel_model:
+        if args.cancel:
+            raise ValueError("--cancel and --cancel-model cannot be combined")
+        orchestrator.request_pause(cancel_model=True)
+    else:
+        set_pause_request(orchestrator, args.cancel, args.source)
+
+
+def _cmd_deliver(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        if args.verify or args.revise:
+            if orchestrator.state.get("state") != "WAITING_FOR_DELIVERY":
+                raise acceptance.AcceptanceError(
+                    "Workflow is not waiting for delivery."
+                )
+            if args.verify:
+                acceptance.record_manual(
+                    orchestrator,
+                    args.snapshot or "",
+                    *args.verify,
+                    args.reason or "",
+                )
+                log_success(
+                    "Manual result recorded. Run deliver to review a new snapshot."
+                )
+            else:
+                acceptance.revise(
+                    orchestrator,
+                    args.snapshot or "",
+                    args.revise,
+                    args.reason or "",
+                )
+                log_success(
+                    "Acceptance revisions queued. Run continue to start implementation."
+                )
+            return 0
+        if args.snapshot is not None or (
+            args.reason is not None and args.confirm is None
+        ):
+            raise acceptance.AcceptanceError(
+                "Use --snapshot with --verify or --revise, and --reason with an acceptance action."
+            )
+        if orchestrator.state.get("state") == "WAITING_FOR_DELIVERY":
+            return _deliver_waiting_workflow(
+                orchestrator, args.confirm, args.reason or ""
+            )
+        if args.reason is not None:
+            raise acceptance.AcceptanceError(
+                "Acceptance confirmation requires a current delivery preview."
+            )
+        from orchestrator.core.delivery import deliver
+
+        delivery = orchestrator.state.get("delivery", {})
+        if args.confirm is None:
+            if orchestrator.state.get("state") != "COMPLETED" or delivery.get(
+                "delivered"
+            ):
+                log_error("No undelivered completed workflow is available.")
+                return 1
+            return 0 if deliver(orchestrator) is False and delivery.get("token") else 1
+        return 0 if deliver(orchestrator, args.confirm) else 1
+    except (
+        FileNotFoundError,
+        json.JSONDecodeError,
+        acceptance.AcceptanceError,
+    ) as error:
+        log_error(f"Project is not ready for delivery: {error}")
+        return 1
+
+
+def _cmd_gui(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    port = args.port
+    if port is None and orchestrator.config_path.exists():
+        try:
+            config = json.loads(orchestrator.config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            log_error(f"Cannot read GUI configuration: {error}")
+            return 1
+        port = config.get("gui_port", 8765)
+    from orchestrator.gui import serve
+
+    try:
+        serve(orchestrator.workspace, 8765 if port is None else port)
+    except ValueError as error:
+        log_error(str(error))
+        return 1
+
+
+def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        from orchestrator.core.runlock import RunLock
+        from orchestrator.core.status import read_snapshot
+
+        snapshot = read_snapshot(orchestrator.status_path)
+        if orchestrator._completed_run_needs_preservation(snapshot):
+            snapshot = dict(snapshot)
+            snapshot["state"] = "WAITING_FOR_DELIVERY"
+        log_header("ORCHESTRATOR STATUS")
+        print(
+            f"{'Current State:':<20}{Colors.BOLD}{snapshot.get('state', 'unknown')}{Colors.ENDC}"
+        )
+        print(
+            f"{'Plan Revisions:':<20}{snapshot.get('plan_revisions', 0)}/{snapshot.get('max_revisions', 0)}"
+        )
+        print(
+            f"{'Code Revisions:':<20}{snapshot.get('code_revisions', 0)}/{snapshot.get('max_revisions', 0)}"
+        )
+        tasks = snapshot.get("tasks", [])
+        if tasks:
+            print(f"\n{'Action Items'} ({len(tasks)} total):")
+            for t in tasks:
+                status_color = (
+                    Colors.GREEN if t.get("status") == "completed" else Colors.WARNING
+                )
+                print(
+                    f" - [{status_color}{t.get('status')}{Colors.ENDC}] {t.get('id')}: {t.get('description', '')}"
+                )
+        else:
+            print(f"\n{'No tasks parsed yet.'}")
+        holder = RunLock.read_holder(orchestrator.ai_dir)
+        print(
+            f"\nRunning command: {holder.get('command')} (PID {holder.get('pid')})"
+            if holder
+            else "\nRunning command: none"
+        )
+        pause_pending = orchestrator.pause_request_path.exists()
+        print(f"Pause request: {'pending' if pause_pending else 'none'}")
+        print("Next actions:")
+        for action in next_actions(
+            snapshot, busy=bool(holder), pause_requested=pause_pending
+        ):
+            print(f" - {action['command']}: {action['description']}")
+        if acceptance.awaiting_plan_review(snapshot) and acceptance.plan_rows(snapshot):
+            print(" - review preview-plan: Show the proposed acceptance criteria")
+        delivery_preview = snapshot.get("delivery", {}).get("preview")
+        if delivery_preview:
+            print(f"\n{delivery_preview}")
+    except (FileNotFoundError, json.JSONDecodeError):
+        log_error("No valid status snapshot. Run 'python3 orchestrator.py init' first.")
+
+
+def _cmd_approve(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
+            log_error(f"Cannot approve from state: {orchestrator.state.get('state')}")
+            return
+        if not apply_approve(orchestrator, args.clear_route_failures):
+            return
+        if args.run:
+            run_workflow(orchestrator)
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
+            log_error(f"Cannot review from state: {orchestrator.state.get('state')}")
+            return
+        if args.decision == "preview-plan":
+            if args.reason is not None or not acceptance.awaiting_plan_review(
+                orchestrator.state
+            ):
+                raise acceptance.AcceptanceError(
+                    "The workflow is not waiting for acceptance criteria approval."
+                )
+            criteria = acceptance.plan_rows(orchestrator.state)
+            if criteria:
+                print(json.dumps(criteria, ensure_ascii=False, indent=2))
+            else:
+                log_info("This plan has no per-requirement acceptance criteria.")
+            return 0
+        apply_review_decision(
+            orchestrator,
+            args.decision,
+            args.reset_revisions,
+            args.snapshot,
+            **({"plan_feedback": args.reason} if args.reason is not None else {}),
+        )
+        if args.run and args.decision not in {"reject", "preview-existing"}:
+            run_workflow(orchestrator)
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_continue(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        if apply_continue(orchestrator, args.clear_route_failures):
+            run_workflow(orchestrator)
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        clear_run_state(orchestrator, "PLANNING")
+        orchestrator.save_state()
+        log_success(
+            "Project sent back to PLANNING; the original request prompt was kept."
+        )
+        if args.run:
+            run_workflow(orchestrator)
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        clear_run_state(orchestrator, args.state, discard_worktree=True)
+        if orchestrator.request_path.exists():
+            orchestrator.request_path.unlink()
+        orchestrator.save_state()
+        log_success(
+            f"State reset to {args.state}; the request prompt was cleared -- "
+            "run 'start' again before 'run'."
+        )
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+        roles = (
+            ["developer_senior", "developer_middle", "developer_junior"]
+            if args.role == "developer"
+            else ["qa_senior", "qa_middle", "qa_junior"]
+            if args.role == "qa"
+            else [args.role]
+        )
+        for role in roles:
+            orchestrator.config["backends"][role] = args.backend
+        with open(orchestrator.config_path, "w", encoding="utf-8") as f:
+            json.dump(orchestrator.config, f, indent=2)
+        log_success(
+            f"Successfully configured '{args.role}' backend to '{args.backend}'"
+        )
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+
+
+def _cmd_set_ollama_url(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    orchestrator.init_project()
+    orchestrator.load_config_and_state()
+    orchestrator.config["ollama_url"] = args.url.rstrip("/")
+    with open(orchestrator.config_path, "w", encoding="utf-8") as f:
+        json.dump(orchestrator.config, f, indent=2)
+    log_success(f"Ollama API URL set to {orchestrator.config['ollama_url']}")
+
+
+def _cmd_weights(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return
+    if args.weights_command == "set":
+        if not (scoring.WEIGHT_MIN <= args.value <= scoring.WEIGHT_MAX):
+            log_error(
+                f"Weight must be between {scoring.WEIGHT_MIN} and {scoring.WEIGHT_MAX}."
+            )
+            return
+        orchestrator.config.setdefault("worker_weights", {}).setdefault(args.role, {})[
+            args.level
+        ] = args.value
+        with open(orchestrator.config_path, "w", encoding="utf-8") as f:
+            json.dump(orchestrator.config, f, indent=2)
+        log_success(f"Set {args.role}/{args.level} trust weight to {args.value}")
+    else:
+        log_header("INTERNAL STAFF TRUST WEIGHTS")
+        for role, levels in orchestrator.config.get("worker_weights", {}).items():
+            for level, weight in levels.items():
+                print(f" - {role}/{level}: {weight}")
+
+
+def _cmd_roster(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return
+    from orchestrator.core import roster
+
+    data = roster.snapshot(orchestrator)
+    log_header("TODAY'S ROSTER")
+    for role, info in data["available_roles"].items():
+        status_color = Colors.GREEN if info["status"] == "available" else Colors.FAIL
+        score = info.get("weight", info.get("rating"))
+        print(
+            f" - {role} ({info['type']}, backend={info['backend']}): {status_color}{info['status']}{Colors.ENDC} score={score}"
+        )
+    if data["unavailable_backends"]:
+        print(f"\nUnavailable backends: {', '.join(data['unavailable_backends'])}")
+
+
+def _cmd_vendors(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return
+    log_header("VENDOR SCORECARD")
+    vendor_scores = orchestrator.config.get("vendor_scores", {})
+    if not vendor_scores:
+        print("No vendor activity recorded yet.")
+    for key, info in vendor_scores.items():
+        print(
+            f" - {key}: rating={info.get('rating')} jobs={info.get('jobs')} failures={info.get('failures')}"
+        )
+
+
+def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return
+    from orchestrator.core import brain
+
+    if args.brain_command == "search":
+        results = brain.recall(orchestrator, args.query, limit=10)
+        if not results:
+            print("No matching memories.")
+        for item in results:
+            print(f"- {item}\n")
+    elif args.brain_command == "prune":
+        deleted = brain.prune(orchestrator, keep_last=args.keep)
+        log_success(f"Pruned {deleted} old memories; kept the most recent {args.keep}.")
+    else:
+        log_error("Specify a brain subcommand: search or prune.")
+
+
+COMMAND_HANDLERS = {
+    "init": _cmd_init,
+    "start": _cmd_start,
+    "step": _cmd_step,
+    "run": _cmd_run,
+    "pause": _cmd_pause,
+    "deliver": _cmd_deliver,
+    "gui": _cmd_gui,
+    "status": _cmd_status,
+    "approve": _cmd_approve,
+    "review": _cmd_review,
+    "continue": _cmd_continue,
+    "reject": _cmd_reject,
+    "reset": _cmd_reset,
+    "set-backend": _cmd_set_backend,
+    "set-ollama-url": _cmd_set_ollama_url,
+    "weights": _cmd_weights,
+    "roster": _cmd_roster,
+    "vendors": _cmd_vendors,
+    "brain": _cmd_brain,
+}
+
+
+def _run_cli(orchestrator: AgentOrchestrator | None = None):
+    parser = _build_parser()
     args = parser.parse_args()
 
     workspace = Path(os.getcwd())
     orchestrator = orchestrator or AgentOrchestrator(workspace)
 
-    if args.command == "init":
-        try:
-            orchestrator.init_project()
-        except RuntimeError as error:
-            log_error(str(error))
-            return 1
-        orchestrator.load_config_and_state()
-        configure_ollama(orchestrator)
-    elif args.command == "start":
-        if orchestrator.state_path.exists():
-            try:
-                orchestrator.load_config_and_state()
-            except (FileNotFoundError, json.JSONDecodeError) as error:
-                log_error(f"Cannot safely start a new run: {error}")
-                return 1
-            state = orchestrator.state.get("state")
-            delivery = orchestrator.state.get("delivery", {})
-            if (
-                state not in {"COMPLETED", "FAILED"}
-                and orchestrator.request_path.exists()
-            ):
-                log_error(
-                    f"A workflow is already active in state {state}; continue or review it before starting another task."
-                )
-                return 1
-            if state == "COMPLETED" and not delivery.get("delivered", False):
-                log_error(
-                    "The completed workflow still has undelivered work; deliver or reject it before starting another task."
-                )
-                return 1
-        try:
-            if not archive_previous_run(orchestrator):
-                return 1
-            orchestrator.clear_run_artifacts()
-            orchestrator.init_project()
-        except RuntimeError as error:
-            log_error(str(error))
-            return 1
-        orchestrator.load_config_and_state()
-        configure_ollama(orchestrator)
-        ollama_reachable = orchestrator.state.get("ollama_reachable", True)
-        allowed_image_suffixes = {".png", ".jpg", ".jpeg", ".webp"}
-        max_image_bytes = orchestrator.config.get(
-            "max_visual_image_bytes", 10 * 1024 * 1024
-        )
-        image_paths = []
-        for path in map(Path, args.image):
-            if (
-                not path.is_file()
-                or path.suffix.lower() not in allowed_image_suffixes
-                or path.stat().st_size > max_image_bytes
-            ):
-                log_error(
-                    f"Each --image must be a PNG, JPEG, or WebP file no larger than {max_image_bytes // 1024 // 1024}MB."
-                )
-                return
-            image_paths.append(str(path.resolve()))
-
-        # Save request prompt, auto-inlining any referenced .md files
-        full_prompt = inline_referenced_markdown(args.prompt, orchestrator.workspace)
-        with open(orchestrator.request_path, "w", encoding="utf-8") as f:
-            f.write(full_prompt)
-        log_success(f"Saved request to {orchestrator.request_path}")
-
-        # Reset state to PLANNING
-        orchestrator.state = {
-            "state": "PLANNING",
-            "plan_revisions": 0,
-            "code_revisions": 0,
-            "model_tier_indices": {
-                "developer": 0,
-                "reviewer": 0,
-                "manager": 0,
-                "qa": 0,
-            },
-            "tasks": [],
-            "specialists": [],
-            "staffing": {},
-            "worker_assignments": {},
-            "last_developer_role": "developer_senior",
-            "last_qa_level": "senior",
-            "developer_promotions": {},
-            "task_developer_promotions": {},
-            "task_backend_overrides": {},
-            "quota_exhausted_backends": {},
-            "failed_model_routes": [],
-            "qa_failed_model_routes": [],
-            "task_failed_model_routes": {},
-            "task_contract_failures": {},
-            "task_developer_calls": {},
-            "task_error_signatures": {},
-            "visual_image_paths": image_paths,
-            "workflow_mode": "research" if args.research else "delivery",
-            "research_roles": ["sales", "ra"] if args.research else [],
-            "ollama_reachable": ollama_reachable,
-            "run_id": uuid.uuid4().hex,
-        }
-        orchestrator.save_state()
-        log_success(
-            "Orchestrator initialized and ready to run. Run 'python3 orchestrator.py run' to execute."
-        )
-    elif args.command == "step":
-        orchestrator.step()
-    elif args.command == "run":
-        run_workflow(orchestrator)
-    elif args.command == "pause":
-        if args.cancel_model:
-            if args.cancel:
-                raise ValueError("--cancel and --cancel-model cannot be combined")
-            orchestrator.request_pause(cancel_model=True)
-        else:
-            set_pause_request(orchestrator, args.cancel, args.source)
-    elif args.command == "deliver":
-        try:
-            orchestrator.load_config_and_state()
-            if args.verify or args.revise:
-                if orchestrator.state.get("state") != "WAITING_FOR_DELIVERY":
-                    raise acceptance.AcceptanceError(
-                        "Workflow is not waiting for delivery."
-                    )
-                if args.verify:
-                    acceptance.record_manual(
-                        orchestrator,
-                        args.snapshot or "",
-                        *args.verify,
-                        args.reason or "",
-                    )
-                    log_success(
-                        "Manual result recorded. Run deliver to review a new snapshot."
-                    )
-                else:
-                    acceptance.revise(
-                        orchestrator,
-                        args.snapshot or "",
-                        args.revise,
-                        args.reason or "",
-                    )
-                    log_success(
-                        "Acceptance revisions queued. Run continue to start implementation."
-                    )
-                return 0
-            if args.snapshot is not None or (
-                args.reason is not None and args.confirm is None
-            ):
-                raise acceptance.AcceptanceError(
-                    "Use --snapshot with --verify or --revise, and --reason with an acceptance action."
-                )
-            if orchestrator.state.get("state") == "WAITING_FOR_DELIVERY":
-                return _deliver_waiting_workflow(
-                    orchestrator, args.confirm, args.reason or ""
-                )
-            if args.reason is not None:
-                raise acceptance.AcceptanceError(
-                    "Acceptance confirmation requires a current delivery preview."
-                )
-            from orchestrator.core.delivery import deliver
-
-            delivery = orchestrator.state.get("delivery", {})
-            if args.confirm is None:
-                if orchestrator.state.get("state") != "COMPLETED" or delivery.get(
-                    "delivered"
-                ):
-                    log_error("No undelivered completed workflow is available.")
-                    return 1
-                return (
-                    0 if deliver(orchestrator) is False and delivery.get("token") else 1
-                )
-            return 0 if deliver(orchestrator, args.confirm) else 1
-        except (
-            FileNotFoundError,
-            json.JSONDecodeError,
-            acceptance.AcceptanceError,
-        ) as error:
-            log_error(f"Project is not ready for delivery: {error}")
-            return 1
-    elif args.command == "gui":
-        port = args.port
-        if port is None and orchestrator.config_path.exists():
-            try:
-                config = json.loads(
-                    orchestrator.config_path.read_text(encoding="utf-8")
-                )
-            except (OSError, json.JSONDecodeError) as error:
-                log_error(f"Cannot read GUI configuration: {error}")
-                return 1
-            port = config.get("gui_port", 8765)
-        from orchestrator.gui import serve
-
-        try:
-            serve(orchestrator.workspace, 8765 if port is None else port)
-        except ValueError as error:
-            log_error(str(error))
-            return 1
-    elif args.command == "status":
-        try:
-            from orchestrator.core.runlock import RunLock
-            from orchestrator.core.status import read_snapshot
-
-            snapshot = read_snapshot(orchestrator.status_path)
-            if orchestrator._completed_run_needs_preservation(snapshot):
-                snapshot = dict(snapshot)
-                snapshot["state"] = "WAITING_FOR_DELIVERY"
-            log_header("ORCHESTRATOR STATUS")
-            print(
-                f"{'Current State:':<20}{Colors.BOLD}{snapshot.get('state', 'unknown')}{Colors.ENDC}"
-            )
-            print(
-                f"{'Plan Revisions:':<20}{snapshot.get('plan_revisions', 0)}/{snapshot.get('max_revisions', 0)}"
-            )
-            print(
-                f"{'Code Revisions:':<20}{snapshot.get('code_revisions', 0)}/{snapshot.get('max_revisions', 0)}"
-            )
-            tasks = snapshot.get("tasks", [])
-            if tasks:
-                print(f"\n{'Action Items'} ({len(tasks)} total):")
-                for t in tasks:
-                    status_color = (
-                        Colors.GREEN
-                        if t.get("status") == "completed"
-                        else Colors.WARNING
-                    )
-                    print(
-                        f" - [{status_color}{t.get('status')}{Colors.ENDC}] {t.get('id')}: {t.get('description', '')}"
-                    )
-            else:
-                print(f"\n{'No tasks parsed yet.'}")
-            holder = RunLock.read_holder(orchestrator.ai_dir)
-            print(
-                f"\nRunning command: {holder.get('command')} (PID {holder.get('pid')})"
-                if holder
-                else "\nRunning command: none"
-            )
-            pause_pending = orchestrator.pause_request_path.exists()
-            print(f"Pause request: {'pending' if pause_pending else 'none'}")
-            print("Next actions:")
-            for action in next_actions(
-                snapshot, busy=bool(holder), pause_requested=pause_pending
-            ):
-                print(f" - {action['command']}: {action['description']}")
-            if acceptance.awaiting_plan_review(snapshot) and acceptance.plan_rows(
-                snapshot
-            ):
-                print(" - review preview-plan: Show the proposed acceptance criteria")
-            delivery_preview = snapshot.get("delivery", {}).get("preview")
-            if delivery_preview:
-                print(f"\n{delivery_preview}")
-        except (FileNotFoundError, json.JSONDecodeError):
-            log_error(
-                "No valid status snapshot. Run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "approve":
-        try:
-            orchestrator.load_config_and_state()
-            if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
-                log_error(
-                    f"Cannot approve from state: {orchestrator.state.get('state')}"
-                )
-                return
-            if not apply_approve(orchestrator, args.clear_route_failures):
-                return
-            if args.run:
-                run_workflow(orchestrator)
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "review":
-        try:
-            orchestrator.load_config_and_state()
-            if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
-                log_error(
-                    f"Cannot review from state: {orchestrator.state.get('state')}"
-                )
-                return
-            if args.decision == "preview-plan":
-                if args.reason is not None or not acceptance.awaiting_plan_review(
-                    orchestrator.state
-                ):
-                    raise acceptance.AcceptanceError(
-                        "The workflow is not waiting for acceptance criteria approval."
-                    )
-                criteria = acceptance.plan_rows(orchestrator.state)
-                if criteria:
-                    print(json.dumps(criteria, ensure_ascii=False, indent=2))
-                else:
-                    log_info("This plan has no per-requirement acceptance criteria.")
-                return 0
-            apply_review_decision(
-                orchestrator,
-                args.decision,
-                args.reset_revisions,
-                args.snapshot,
-                **({"plan_feedback": args.reason} if args.reason is not None else {}),
-            )
-            if args.run and args.decision not in {"reject", "preview-existing"}:
-                run_workflow(orchestrator)
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "continue":
-        try:
-            orchestrator.load_config_and_state()
-            if apply_continue(orchestrator, args.clear_route_failures):
-                run_workflow(orchestrator)
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "reject":
-        try:
-            orchestrator.load_config_and_state()
-            clear_run_state(orchestrator, "PLANNING")
-            orchestrator.save_state()
-            log_success(
-                "Project sent back to PLANNING; the original request prompt was kept."
-            )
-            if args.run:
-                run_workflow(orchestrator)
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "reset":
-        try:
-            orchestrator.load_config_and_state()
-            clear_run_state(orchestrator, args.state, discard_worktree=True)
-            if orchestrator.request_path.exists():
-                orchestrator.request_path.unlink()
-            orchestrator.save_state()
-            log_success(
-                f"State reset to {args.state}; the request prompt was cleared -- "
-                "run 'start' again before 'run'."
-            )
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "set-backend":
-        try:
-            orchestrator.load_config_and_state()
-            roles = (
-                ["developer_senior", "developer_middle", "developer_junior"]
-                if args.role == "developer"
-                else ["qa_senior", "qa_middle", "qa_junior"]
-                if args.role == "qa"
-                else [args.role]
-            )
-            for role in roles:
-                orchestrator.config["backends"][role] = args.backend
-            with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-                json.dump(orchestrator.config, f, indent=2)
-            log_success(
-                f"Successfully configured '{args.role}' backend to '{args.backend}'"
-            )
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-    elif args.command == "set-ollama-url":
-        orchestrator.init_project()
-        orchestrator.load_config_and_state()
-        orchestrator.config["ollama_url"] = args.url.rstrip("/")
-        with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-            json.dump(orchestrator.config, f, indent=2)
-        log_success(f"Ollama API URL set to {orchestrator.config['ollama_url']}")
-    elif args.command == "weights":
-        try:
-            orchestrator.load_config_and_state()
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-            return
-        if args.weights_command == "set":
-            if not (scoring.WEIGHT_MIN <= args.value <= scoring.WEIGHT_MAX):
-                log_error(
-                    f"Weight must be between {scoring.WEIGHT_MIN} and {scoring.WEIGHT_MAX}."
-                )
-                return
-            orchestrator.config.setdefault("worker_weights", {}).setdefault(
-                args.role, {}
-            )[args.level] = args.value
-            with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-                json.dump(orchestrator.config, f, indent=2)
-            log_success(f"Set {args.role}/{args.level} trust weight to {args.value}")
-        else:
-            log_header("INTERNAL STAFF TRUST WEIGHTS")
-            for role, levels in orchestrator.config.get("worker_weights", {}).items():
-                for level, weight in levels.items():
-                    print(f" - {role}/{level}: {weight}")
-    elif args.command == "roster":
-        try:
-            orchestrator.load_config_and_state()
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-            return
-        from orchestrator.core import roster
-
-        data = roster.snapshot(orchestrator)
-        log_header("TODAY'S ROSTER")
-        for role, info in data["available_roles"].items():
-            status_color = (
-                Colors.GREEN if info["status"] == "available" else Colors.FAIL
-            )
-            score = info.get("weight", info.get("rating"))
-            print(
-                f" - {role} ({info['type']}, backend={info['backend']}): {status_color}{info['status']}{Colors.ENDC} score={score}"
-            )
-        if data["unavailable_backends"]:
-            print(f"\nUnavailable backends: {', '.join(data['unavailable_backends'])}")
-    elif args.command == "vendors":
-        try:
-            orchestrator.load_config_and_state()
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-            return
-        log_header("VENDOR SCORECARD")
-        vendor_scores = orchestrator.config.get("vendor_scores", {})
-        if not vendor_scores:
-            print("No vendor activity recorded yet.")
-        for key, info in vendor_scores.items():
-            print(
-                f" - {key}: rating={info.get('rating')} jobs={info.get('jobs')} failures={info.get('failures')}"
-            )
-    elif args.command == "brain":
-        try:
-            orchestrator.load_config_and_state()
-        except FileNotFoundError:
-            log_error(
-                "Project not initialized. Please run 'python3 orchestrator.py init' first."
-            )
-            return
-        from orchestrator.core import brain
-
-        if args.brain_command == "search":
-            results = brain.recall(orchestrator, args.query, limit=10)
-            if not results:
-                print("No matching memories.")
-            for item in results:
-                print(f"- {item}\n")
-        elif args.brain_command == "prune":
-            deleted = brain.prune(orchestrator, keep_last=args.keep)
-            log_success(
-                f"Pruned {deleted} old memories; kept the most recent {args.keep}."
-            )
-        else:
-            log_error("Specify a brain subcommand: search or prune.")
-    else:
+    handler = COMMAND_HANDLERS.get(args.command)
+    if handler is None:
         parser.print_help()
+        return None
+    return handler(orchestrator, args)
 
 
 _LOCKED_COMMANDS = {
