@@ -5,46 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from conftest import QA_REQUEST as REQUEST
 from orchestrator.main import apply_approve, apply_review_decision, clear_run_state
 from orchestrator.roles.qa import qa_code_findings
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
-
-REQUEST = "Only modify app.py. Do not run real model performance tests."
-
-
-@pytest.fixture
-def qa_app(initialized_orchestrator, monkeypatch):
-    app = initialized_orchestrator
-    app.request_path.write_text(REQUEST)
-    app.requirements_path.write_text(REQUEST)
-    app.plan_path.write_text("Implement app.py and isolated offline tests.")
-    app.state.update(
-        state="TESTING",
-        tasks=[
-            {
-                "id": "T1",
-                "status": "completed",
-                "target_files": ["app.py"],
-                "rd_level": "senior",
-                "qa_level": "senior",
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        app,
-        "allocate_workers",
-        Mock(return_value=([("qa-1", "senior")], {"T1": "qa-1"})),
-    )
-    monkeypatch.setattr(
-        app, "run_command", Mock(return_value=(0, "719 passed\n46 subtests passed"))
-    )
-    monkeypatch.setattr(app, "escalate_developer_backend", Mock())
-    monkeypatch.setattr(
-        app, "get_active_model_for_role", Mock(return_value="offline-model")
-    )
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
-    monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
-    return app
 
 
 @pytest.mark.parametrize("decision", ["approve", "pass"])

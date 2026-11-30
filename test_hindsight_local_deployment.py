@@ -1,10 +1,10 @@
 """Checks for the reversible Hindsight deployment and database shutdown order."""
 
 import importlib.util
-from pathlib import Path
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest

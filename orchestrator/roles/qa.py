@@ -276,9 +276,9 @@ class QAAgent(BaseAgent):
     def step_testing(self):
         from orchestrator.core.state import (
             log_header,
+            log_info,
             log_success,
             log_warning,
-            log_info,
         )
 
         log_header("5. TESTING & VERIFICATION (QA Agent)")
@@ -446,7 +446,7 @@ class QAAgent(BaseAgent):
                 else "You are a Junior Quality Assurance Engineer. Verify routine task behavior and obvious regressions; flag design risks for senior QA."
             )
 
-            def valid_report(value):
+            def valid_report(value, worker_id=worker_id, level=level):
                 verdict = qa_verdict(value)
                 return verdict is not None and (
                     verdict != "FAILED"

@@ -1,27 +1,25 @@
 from __future__ import annotations
-import os
-import sys
-import json
-import subprocess
-import signal
-import shutil
-import tarfile
-import re
-import time
+
 import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tarfile
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-import requests
 
 from orchestrator.core import acceptance
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
-
-from orchestrator.roles.base_agent import PONYTAIL_PROMPT, inject_ponytail_prompt
+from orchestrator.roles.base_agent import inject_ponytail_prompt
 
 
 class ModelCallCancelled(BaseException):
@@ -79,6 +77,12 @@ def log_error(msg: str):
     print(f"{Colors.FAIL}[-] {msg}{Colors.ENDC}")
 
 
+def describe_error(error: BaseException) -> str:
+    """Keep the exception type when its message is empty or ambiguous (KeyError('x'))."""
+    message = str(error)
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
 def log_header(msg: str):
     print(f"\n{Colors.HEADER}{Colors.BOLD}=== {msg} ==={Colors.ENDC}")
 
@@ -104,7 +108,7 @@ class AgentOrchestrator:
                 text=True,
             )
             self.has_git = result.returncode == 0 and result.stdout.strip() == "true"
-        except Exception:
+        except OSError:
             self.has_git = False
 
         self.base_branch = "master"
@@ -120,7 +124,7 @@ class AgentOrchestrator:
                     self.base_branch = result.stdout.strip()
                 else:
                     self.base_branch = "HEAD"
-            except Exception:
+            except OSError:
                 self.base_branch = "HEAD"
         if self.has_git:
             run_name = re.sub(
@@ -187,17 +191,17 @@ class AgentOrchestrator:
         }
 
         # Roles
-        from orchestrator.roles.manager import ManagerAgent
         from orchestrator.roles.architect import ArchitectAgent
-        from orchestrator.roles.developer import DeveloperAgent
-        from orchestrator.roles.qa import QAAgent
-        from orchestrator.roles.reviewer import ReviewerAgent
         from orchestrator.roles.assistant import AssistantAgent
+        from orchestrator.roles.developer import DeveloperAgent
         from orchestrator.roles.devops import DevOpsAgent
-        from orchestrator.roles.uiux import UIUXAgent
-        from orchestrator.roles.uiux_visual_review import UIUXVisualReviewAgent
         from orchestrator.roles.fae import FAEAgent
         from orchestrator.roles.integration import IntegrationAgent
+        from orchestrator.roles.manager import ManagerAgent
+        from orchestrator.roles.qa import QAAgent
+        from orchestrator.roles.reviewer import ReviewerAgent
+        from orchestrator.roles.uiux import UIUXAgent
+        from orchestrator.roles.uiux_visual_review import UIUXVisualReviewAgent
 
         self.manager = ManagerAgent(self)
         self.architect = ArchitectAgent(self)
@@ -473,7 +477,7 @@ class AgentOrchestrator:
             from orchestrator.core.status import write_snapshot
 
             write_snapshot(self)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
             log_warning(f"Could not update status snapshot: {error}")
 
     def read_state_snapshot(self) -> dict:
@@ -1372,7 +1376,7 @@ class AgentOrchestrator:
                 from orchestrator.core.status import write_snapshot
 
                 write_snapshot(self)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
                 log_warning(f"Could not update status snapshot: {error}")
 
     def request_pause(self, *, cancel_model: bool = False):
@@ -1672,7 +1676,7 @@ class AgentOrchestrator:
                         encoding="utf-8", errors="replace"
                     )
             return -1, f"Timeout expired: {e}\n{partial}".rstrip()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - failure is returned to the caller as command output
             return -1, f"Error running command: {e}"
 
     def _run_command_with_progress(self, cmd, cwd, timeout, progress_path):
@@ -1901,9 +1905,11 @@ class AgentOrchestrator:
             return self.call_agy(prompt, system_prompt, role=role)
         except (ImplementationApprovalError, LocalResourceBusy):
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any agy failure falls back to Ollama; logged
             if backends.quota_exhausted(e):
                 backends.mark_backend_quota_exhausted(self, "agy")
+            log_warning(f"agy backend failed: {e}")
+            log_warning("Falling back to Ollama backend.")
             return self.call_agent_ollama_fallback(role, prompt, system_prompt)
 
     def call_agent_ollama_fallback(
@@ -1947,7 +1953,7 @@ class AgentOrchestrator:
             raise RuntimeError("No installed Ollama chat-capable model is available.")
         ranked = None
         if self.config.get("ollama_router_enabled", True):
-            ranked = backends.route_ollama_model_with_tev1(
+            ranked = backends.route_ollama_model_with_router(
                 self,
                 role,
                 candidates,
@@ -1971,7 +1977,7 @@ class AgentOrchestrator:
                 )
             except LocalResourceBusy:
                 raise
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - collected and re-raised below
                 errors.append(f"{candidate}: {error}")
         raise RuntimeError(
             f"All installed Ollama chat-capable models failed for {role}: {'; '.join(errors)}"
@@ -2039,7 +2045,7 @@ class AgentOrchestrator:
         return response
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
-        """Extract a short, non-leaking summary of the task for Tev1 decision routing."""
+        """Extract a short, non-leaking summary of the task for Ollama router decision routing."""
         task_id = self.state.get("active_task_id")
         if task_id:
             tasks = self.state.get("tasks", [])
@@ -2151,7 +2157,7 @@ class AgentOrchestrator:
                 ranked_models = None
                 if self.config.get("ollama_router_enabled", True):
                     task_summary = self._get_compact_task_summary(role, prompt)
-                    ranked_models = backends.route_ollama_model_with_tev1(
+                    ranked_models = backends.route_ollama_model_with_router(
                         self, role, ollama_candidates, task_summary
                     )
                 ordered_models = ranked_models or ollama_candidates
@@ -2192,7 +2198,7 @@ class AgentOrchestrator:
                 "agy": "Cloud agent with selectable model and reasoning effort",
                 "ollama": "Locally installed chat models; limited by host hardware",
             }
-            ranked_backends = backends.route_ollama_model_with_tev1(
+            ranked_backends = backends.route_ollama_model_with_router(
                 self,
                 role,
                 available_backends,
@@ -2312,7 +2318,7 @@ class AgentOrchestrator:
                 response = request_route(backend, model, prompt)
                 validation_error = validate_response(response)
                 if structured_qa and validation_error:
-                    from orchestrator.roles.qa import qa_excerpt, qa_contract_diagnostic
+                    from orchestrator.roles.qa import qa_contract_diagnostic, qa_excerpt
 
                     for attempt in (1, 2):
                         diagnostic = qa_contract_diagnostic(
@@ -2543,7 +2549,7 @@ class AgentOrchestrator:
                         )
                     except LocalResourceBusy:
                         raise
-                    except Exception as retry_error:
+                    except Exception as retry_error:  # noqa: BLE001 - replaces e; logged below
                         e = retry_error
                 log_warning(f"Codex backend failed: {e}")
                 log_warning("Falling open to Ollama backend.")
@@ -2585,7 +2591,7 @@ class AgentOrchestrator:
                         )
                     except (ImplementationApprovalError, LocalResourceBusy):
                         raise
-                    except Exception as retry_error:
+                    except Exception as retry_error:  # noqa: BLE001 - replaces e; logged below
                         e = retry_error
                 if backends.quota_exhausted(e):
                     backends.mark_backend_quota_exhausted(self, "agy")
@@ -3087,7 +3093,7 @@ class AgentOrchestrator:
                         f"## {role.title()}{f' — {focus}' if focus else ''}\n{report}"
                     )
                     continue
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
                     log_warning(f"Optional {role} specialist failed: {e}")
                     continue
             prompt = f"Review this project only for your specialty.\n\nRequirements:\n{requirements}\n\nPlan:\n{plan}\n\nAdditional Context:\n{context or 'None'}\n\nReturn concise risks, missing requirements, and concrete acceptance criteria."
@@ -3096,7 +3102,7 @@ class AgentOrchestrator:
                     role, prompt, f"You are the project's {role.title()} specialist."
                 )
                 reports.append(f"## {role.title()}\n{report}")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
                 log_warning(f"Optional {role} specialist failed: {e}")
         notes = "\n\n".join(reports)
         if notes:
@@ -3234,20 +3240,23 @@ class AgentOrchestrator:
                     self.step()
                 except DeliveryRepairQueued:
                     continue
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause
                     failed_state = self.state.get("state", "PLANNING")
                     self.pause_for_human_review(
-                        "Orchestrator", str(error), failed_state, failed_state
+                        "Orchestrator",
+                        describe_error(error),
+                        failed_state,
+                        failed_state,
                     )
                     return
                 self.load_config_and_state()
                 return
             try:
                 self.step()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause
                 failed_state = self.state.get("state", "PLANNING")
                 self.pause_for_human_review(
-                    "Orchestrator", str(error), failed_state, failed_state
+                    "Orchestrator", describe_error(error), failed_state, failed_state
                 )
                 return
             self.load_config_and_state()

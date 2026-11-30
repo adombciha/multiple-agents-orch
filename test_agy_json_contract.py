@@ -7,9 +7,8 @@ import pytest
 
 from orchestrator.core import backends
 from orchestrator.roles.base_agent import is_strict_json_response
-from orchestrator.roles.manager import SALES_SELECTION_SCHEMA
 from orchestrator.roles.developer import TASK_PLAN_SCHEMA, is_task_plan_response
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
+from orchestrator.roles.manager import SALES_SELECTION_SCHEMA
 
 
 def agy_result(response, **fields):

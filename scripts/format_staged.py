@@ -1,10 +1,10 @@
 """Format fully staged source files, leaving index updates to the user."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 PRETTIER_SUFFIXES = {
     ".md",

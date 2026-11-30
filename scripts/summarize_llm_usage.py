@@ -8,8 +8,8 @@ reader does not classify exceptions or infer relationships between calls.
 import argparse
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -38,7 +38,7 @@ def summarize(path, run_id):
     groups = {}
     for number, record in records:
 
-        def invalid(message):
+        def invalid(message, number=number):
             return ValueError(f"第 {number} 行：{message}")
 
         for field in ("role", "backend", "success", "elapsed_ms", "error_category"):

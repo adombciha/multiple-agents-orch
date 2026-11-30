@@ -191,6 +191,7 @@ def test_reset_entry_removes_dirty_worktree_only_after_backup(
         assert result["state"] == "PLANNING"
     else:
         import sys
+
         from orchestrator import main as cli
 
         monkeypatch.chdir(app.workspace)

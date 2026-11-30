@@ -139,7 +139,7 @@ def test_metadata_failure_redetects_gateway_and_clears_model_cache(app, monkeypa
     assert ollama_endpoint.resolve(app) == "http://192.0.2.10:11434"
     app._installed_ollama_models_cache = (time.monotonic(), {"old-model"})
     app._ollama_chat_models_cache = (0, frozenset({"old-model"}), {"old-model": {}})
-    app._tev1_routing_cache = {"old": ["old-model"]}
+    app._router_routing_cache = {"old": ["old-model"]}
     app._ollama_no_think_models = {"old-model"}
     response = Mock(status_code=200)
     response.json.return_value = {"models": [{"name": "new-model"}]}
@@ -154,7 +154,7 @@ def test_metadata_failure_redetects_gateway_and_clears_model_cache(app, monkeypa
         "http://192.0.2.20:11434/api/tags",
     ]
     assert not hasattr(app, "_ollama_chat_models_cache")
-    assert not hasattr(app, "_tev1_routing_cache")
+    assert not hasattr(app, "_router_routing_cache")
     assert not hasattr(app, "_ollama_no_think_models")
     assert app.config["ollama_url"] == "auto"
 
@@ -219,7 +219,7 @@ def test_router_uses_the_resolved_endpoint(app, monkeypatch):
     send = Mock(return_value=response)
     monkeypatch.setattr(backends.requests, "post", send)
 
-    assert backends.route_ollama_model_with_tev1(app, "qa", ["a:1", "b:1"]) == [
+    assert backends.route_ollama_model_with_router(app, "qa", ["a:1", "b:1"]) == [
         "a:1",
         "b:1",
     ]

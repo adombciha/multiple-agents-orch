@@ -1,11 +1,11 @@
 """Coordinate foreground inference with a cooperating local background worker."""
 
-from contextlib import contextmanager
 import math
-from pathlib import Path
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 
 class LocalResourceBusy(RuntimeError):

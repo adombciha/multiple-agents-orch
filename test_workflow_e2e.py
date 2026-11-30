@@ -132,8 +132,8 @@ def test_start_pause_restart_test_review_and_real_delivery(
         app.step()
         assert app.state["state"] == expected
     if owner_gate:
-        from orchestrator.gui import GuiService
         from orchestrator.core.status import next_actions
+        from orchestrator.gui import GuiService
 
         app = AgentOrchestrator(tmp_path)
         app.load_config_and_state()

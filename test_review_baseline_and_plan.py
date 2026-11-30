@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core.state import AgentOrchestrator
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 from test_workflow_e2e import git
 
 
