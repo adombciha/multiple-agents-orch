@@ -130,7 +130,7 @@ Task 摘要最多 120 字元；不傳送完整任務 prompt。`choice.criteria` 
 ## 精簡實作與驗證計畫
 
 1. Owner 審閱並核准本提案及指定的 smoke 範圍；先解決 Windows endpoint、模型預裝狀態與資料／資源限制阻塞。
-2. 核准後只修改 `docs/testing/tev1-routing-test-plan.md`，依案例矩陣補成可執行測試規格；本任務不含路由實作修改。
+2. 核准後只修改 `docs/testing/router-routing-test-plan.md`，依案例矩陣補成可執行測試規格；本任務不含路由實作修改。
 3. 以既有 `test_orchestrator.py` fixture 和 mock 執行 AUTO 案例，凍結人工標籤並完成離線 A/B 計算，記錄 pytest 結果及追蹤欄位；不安裝模型。
 4. 如需 Windows smoke，待 owner 核准後逐步執行四個 endpoint 範圍；任一前置條件或 schema 不符即停止並記錄阻塞，不改用未核准的外部模型。
 

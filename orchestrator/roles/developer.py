@@ -11,8 +11,6 @@ from orchestrator.core import acceptance, brain, roster, scoring
 from orchestrator.roles.base_agent import (
     BaseAgent,
     declared_request_files,
-    extract_json_response,
-    is_strict_json_response,
     missing_request_files,
 )
 from orchestrator.roles.qa import qa_excerpt, qa_test_excerpt
@@ -1078,7 +1076,11 @@ class DeveloperAgent(BaseAgent):
         return list(dict.fromkeys(written_files))
 
     def retry_task_or_pause(self, task: dict, error: str) -> None:
-        from orchestrator.core.state import developer_error_signature, log_info, log_warning
+        from orchestrator.core.state import (
+            developer_error_signature,
+            log_info,
+            log_warning,
+        )
 
         task_id = task.get("id")
         signatures = self.orchestrator.state.setdefault(
@@ -1131,10 +1133,10 @@ class DeveloperAgent(BaseAgent):
             DeveloperCallLimitReached,
             ImplementationApprovalError,
             ResponseContractError,
-            log_header,
             log_error,
-            log_success,
+            log_header,
             log_info,
+            log_success,
             log_warning,
         )
 
@@ -1561,7 +1563,12 @@ class DeveloperAgent(BaseAgent):
                     system_prompt += " Respond only with [FILE_START: path] and [FILE_END: path] blocks; never provide prose."
             self.orchestrator.state["last_developer_role"] = agent_role
 
-            def valid_file_response(response):
+            def valid_file_response(
+                response,
+                target_files=target_files,
+                task=task,
+                allow_markdown_heading_changes=allow_markdown_heading_changes,
+            ):
                 validation_errors = []
                 valid_files = self.parse_and_write_files(
                     response,

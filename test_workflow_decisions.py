@@ -5,7 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from orchestrator.core.state import AgentOrchestrator, delivery_snapshot_id
-from orchestrator.core.status import continue_decision, next_actions, owner_review_kind, workflow_decision
+from orchestrator.core.status import (
+    continue_decision,
+    next_actions,
+    owner_review_kind,
+    workflow_decision,
+)
 from orchestrator.gui import render_page
 from orchestrator.main import pick_continue_decision
 
@@ -187,6 +192,7 @@ def test_owner_commands_outside_decision_point_have_no_side_effects(
     policy_app, stage, operation
 ):
     import copy
+
     from orchestrator.main import apply_approve, apply_review_decision
 
     app = policy_app
@@ -408,6 +414,7 @@ def test_failed_gui_replan_uses_real_endpoint_and_preserves_request(
     policy_app, monkeypatch
 ):
     from unittest.mock import Mock
+
     from orchestrator.gui import GuiService
     from test_gui import post_action
 

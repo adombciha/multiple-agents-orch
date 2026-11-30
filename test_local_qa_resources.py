@@ -8,12 +8,10 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from orchestrator.core import backends, telemetry
 from orchestrator import gui
+from orchestrator.core import backends, telemetry
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.qa import QA_RESPONSE_SCHEMA
-from test_qa_evidence import qa_app
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.fixture(autouse=True)
@@ -228,7 +226,7 @@ def test_local_inference_posts_hold_foreground_slot_and_publish_activity(
             "discover_installed_ollama_models",
             Mock(return_value={"d3:4b", "halo:9b", "other:7b"}),
         )
-        assert backends.route_ollama_model_with_tev1(
+        assert backends.route_ollama_model_with_router(
             app, "qa_middle", ["halo:9b", "other:7b"], "Check"
         ) == ["halo:9b", "other:7b"]
     else:
@@ -307,11 +305,11 @@ def test_busy_router_propagates_without_cooldown_or_static_fallback(
     post = Mock(side_effect=LocalResourceBusy("Local inference resource remained busy"))
     monkeypatch.setattr(backends, "ollama_post", post)
     with pytest.raises(LocalResourceBusy):
-        backends.route_ollama_model_with_tev1(
+        backends.route_ollama_model_with_router(
             app, "qa_middle", ["halo:9b", "other:7b"], "Check"
         )
     post.assert_called_once()
-    assert backends._tev1_cooldowns == {}
+    assert backends._router_cooldowns == {}
 
 
 def test_busy_local_fallback_does_not_switch_models(

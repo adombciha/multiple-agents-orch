@@ -1,0 +1,10 @@
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["F", "I", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["BLE001"]
+"scripts/*.py" = ["BLE001"]
+"ai_skills/**/*.py" = ["BLE001"]

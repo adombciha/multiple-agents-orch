@@ -3,9 +3,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.roles.base_agent import declared_request_files, missing_request_files
 from orchestrator import gui
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
+from orchestrator.roles.base_agent import declared_request_files, missing_request_files
 
 REQUEST = """## Context
 Test the existing workflow, not its implementation.

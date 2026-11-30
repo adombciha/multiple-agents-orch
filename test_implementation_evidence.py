@@ -1,51 +1,15 @@
 """Verify persisted authorization precedes controlled writable operations."""
 
-from copy import deepcopy
 import json
+from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core.state import AgentOrchestrator, ImplementationApprovalError
-from orchestrator.main import apply_approve, apply_review_decision
 from orchestrator.core import backends
+from orchestrator.core.state import AgentOrchestrator, ImplementationApprovalError
 from orchestrator.gui import GuiService
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
-
-
-@pytest.fixture
-def implementation_app(initialized_orchestrator, monkeypatch):
-    app = initialized_orchestrator
-    app.request_path.write_text("Only modify app.py after owner approval.")
-    app.requirements_path.write_text(app.request_path.read_text())
-    app.plan_path.write_text("Implement app.py and verify offline.")
-    app.state.update(
-        state="IMPLEMENTING",
-        plan_requires_owner_approval=True,
-        tasks=[
-            {
-                "id": "T1",
-                "description": "Implement app.py",
-                "status": "pending",
-                "target_files": ["app.py"],
-                "rd_level": "senior",
-                "qa_level": "senior",
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        app,
-        "allocate_workers",
-        Mock(return_value=([("rd-senior-1", "senior")], {"T1": "rd-senior-1"})),
-    )
-    monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", Mock())
-    monkeypatch.setattr(
-        "requests.sessions.Session.request",
-        Mock(side_effect=AssertionError("Unexpected network")),
-    )
-    app.save_state()
-    return app
+from orchestrator.main import apply_approve, apply_review_decision
 
 
 def test_start_is_persisted_before_provider_and_response_application(

@@ -5,7 +5,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends, cloud_routing
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.mark.parametrize(
@@ -46,7 +45,7 @@ def test_codex_filters_before_scoring_and_discards_prohibited_cache(
         ),
     )
     rank = Mock(return_value=["gpt-6-astra", "gpt-6-luna"])
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     assert cloud_routing.select_codex_model(app, role, "task")[0] == "gpt-6-luna"
     assert "gpt-6-astra" not in rank.call_args.args[2]
     if role.startswith("developer"):
@@ -119,7 +118,7 @@ def test_agy_cache_and_ranked_choices_must_stay_in_allowed_candidates(
         ),
     )
     rank = Mock()
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     assert (
         cloud_routing.select_agy_model(app, "architect", "task", selector)
         == "gemini-3.8-flash-medium"
@@ -186,7 +185,7 @@ def test_developer_sol_is_discovered_and_scored_at_runtime(
         ),
     )
     rank = Mock(side_effect=[[model], ["high"]])
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     run = Mock(return_value=Mock(returncode=0, stdout="result", stderr=""))
     monkeypatch.setattr(backends, "run_model_cli", run)
     assert backends.call_codex(app, "task", role=role, model="auto") == "result"
@@ -205,7 +204,7 @@ def test_developer_explicit_and_cached_sol_are_allowed(
     catalog = Mock(return_value={"gpt-6.1-sol": {}})
     monkeypatch.setattr(cloud_routing, "discover_codex_models", catalog)
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=None)
+        backends, "route_ollama_model_with_router", Mock(return_value=None)
     )
     run = Mock(return_value=Mock(returncode=0, stdout="result", stderr=""))
     monkeypatch.setattr(backends, "run_model_cli", run)

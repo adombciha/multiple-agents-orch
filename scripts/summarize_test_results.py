@@ -2,9 +2,9 @@
 
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 _COUNT = r"\d+ (?:subtests )?(?:passed|failed|skipped|deselected|xfailed|xpassed|errors?|warnings?|reruns?)"
 _STATISTICS = re.compile(

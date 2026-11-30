@@ -1,17 +1,22 @@
 """Verify automatic delivery repair using temporary Git repositories and no models."""
 
-from unittest.mock import Mock
-from pathlib import Path
 import os
 import shutil
 import sys
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-from orchestrator import gui, main as cli
-from orchestrator.core.state import AgentOrchestrator, DeliveryRepairQueued, delivery_snapshot_id
-from test_workflow_e2e import git
+from orchestrator import gui
+from orchestrator import main as cli
+from orchestrator.core.state import (
+    AgentOrchestrator,
+    DeliveryRepairQueued,
+    delivery_snapshot_id,
+)
 from test_format_hook import fake_formatter
+from test_workflow_e2e import git
 
 
 @pytest.fixture

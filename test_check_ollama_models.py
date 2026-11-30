@@ -15,8 +15,8 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
-from scripts import check_ollama_models as diagnostic
 from orchestrator.core import state
+from scripts import check_ollama_models as diagnostic
 
 URL = "http://localhost:11434"
 REQUESTS = diagnostic.backends.requests

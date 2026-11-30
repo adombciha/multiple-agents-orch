@@ -5,7 +5,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.mark.parametrize("model", ["lfm3:1.7b", "future-small-model:v9"])

@@ -198,7 +198,7 @@ def test_git_error_preserves_state_without_fabricating_acceptance(
 def test_gui_displays_scope_then_records_acceptance_under_shared_lock(
     acceptance_app, monkeypatch
 ):
-    from test_gui import finish_worker, start_test_server, http_request
+    from test_gui import finish_worker, http_request, start_test_server
 
     app = acceptance_app
     service = GuiService(app.workspace)

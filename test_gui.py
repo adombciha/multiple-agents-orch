@@ -666,7 +666,7 @@ def test_http_delivery_persists_git_impact_for_status_and_requires_confirmation(
     assert current["delivery_confirmed"] is False
 
     confirm_handler = make_handler("POST", dict(headers), "/api/deliver", service)
-    confirmed = post_json(
+    post_json(
         confirm_handler,
         {"confirm": True, "snapshot_id": presented["delivery_snapshot_id"]},
     )

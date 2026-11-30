@@ -1,21 +1,23 @@
 from __future__ import annotations
+
 import base64
 import json
 import math
 import os
-import signal
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 import uuid
-import requests
-from pathlib import Path
 from contextlib import nullcontext
+from pathlib import Path
 
-from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
+import requests
+
 from orchestrator.core import ollama_endpoint
+from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
 
 AGY_MODEL_ALIASES = {
     "gemini-3.5-flash": "auto:gemini-flash-medium",
@@ -25,8 +27,8 @@ AGY_MODEL_ALIASES = {
 }
 
 _agy_models_cache = None
-_tev1_cooldowns = {}
-TEV1_COOLDOWN = 30
+_router_cooldowns = {}
+ROUTER_COOLDOWN = 30
 
 
 def _set_local_model_activity(orchestrator, activity):
@@ -200,7 +202,7 @@ def get_active_model_for_role(orchestrator, role: str, backend: str) -> str | No
         )
         if not candidates:
             return None
-        ranked = route_ollama_model_with_tev1(
+        ranked = route_ollama_model_with_router(
             orchestrator, role, candidates, f"Execution for role {role}"
         )
         return ranked[0] if ranked else candidates[0]
@@ -270,7 +272,7 @@ def discover_installed_ollama_models(
             models = {m.get("name") for m in data.get("models", []) if m.get("name")}
             orchestrator._installed_ollama_models_cache = (time.monotonic(), models)
             return models
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - discovery is best-effort; logged, falls back to cache
         log_info(f"Could not discover Ollama installed models at {url}: {exc}")
 
     if (
@@ -348,7 +350,7 @@ def discover_ollama_chat_models(
                 }.items()
                 if value is not None
             }
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - per-model inspection is best-effort and logged
             log_info(f"Could not inspect Ollama model '{model}': {exc}")
             if (
                 orchestrator.config.get("ollama_url", "auto") == "auto"
@@ -364,7 +366,7 @@ def discover_ollama_chat_models(
     return chat_models
 
 
-def route_ollama_model_with_tev1(
+def route_ollama_model_with_router(
     orchestrator,
     role: str,
     candidates: list[str],
@@ -385,7 +387,7 @@ def route_ollama_model_with_tev1(
     except requests.ConnectionError as exc:
         log_info(str(exc))
         return None
-    if time.monotonic() < _tev1_cooldowns.get(url, 0):
+    if time.monotonic() < _router_cooldowns.get(url, 0):
         return None
 
     chat_model_cache = getattr(orchestrator, "_ollama_chat_models_cache", None)
@@ -425,9 +427,9 @@ def route_ollama_model_with_tev1(
         return None
 
     summary = (task_summary or f"Execution for role {role}").strip()[:120]
-    cache = getattr(orchestrator, "_tev1_routing_cache", None)
+    cache = getattr(orchestrator, "_router_routing_cache", None)
     if cache is None:
-        cache = orchestrator._tev1_routing_cache = {}
+        cache = orchestrator._router_routing_cache = {}
     task_id = orchestrator.state.get("active_task_id")
     cache_key = (url, router_model, role, task_id, summary, tuple(available_candidates))
     if cache_key in cache:
@@ -498,9 +500,9 @@ def route_ollama_model_with_tev1(
         )
 
     def cool_down(reason: str) -> None:
-        _tev1_cooldowns[url] = time.monotonic() + TEV1_COOLDOWN
+        _router_cooldowns[url] = time.monotonic() + ROUTER_COOLDOWN
         log_warning(
-            f"Ollama router failed ({reason}); cooling down for {TEV1_COOLDOWN}s; "
+            f"Ollama router failed ({reason}); cooling down for {ROUTER_COOLDOWN}s; "
             "using static candidate order."
         )
 
@@ -574,8 +576,8 @@ def route_ollama_model_with_tev1(
         return ranked
     except LocalResourceBusy:
         raise
-    except Exception as exc:
-        cool_down(type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - router failure falls back to static order; logged
+        cool_down(f"{type(exc).__name__}: {exc}")
         return None
 
 
@@ -647,7 +649,7 @@ def call_ollama(
     image_paths: list[str] | None = None,
     response_schema: dict | None = None,
 ) -> str:
-    from orchestrator.core.state import log_info, log_error
+    from orchestrator.core.state import log_error, log_info
 
     messages = []
     if system_prompt:
@@ -724,8 +726,11 @@ def call_codex(
     role: str = "developer",
     model: str | None = None,
 ) -> str:
+    from orchestrator.core.cloud_routing import (
+        codex_model_allowed_for_role,
+        select_codex_model,
+    )
     from orchestrator.core.state import log_info
-    from orchestrator.core.cloud_routing import codex_model_allowed_for_role, select_codex_model
 
     full_prompt = ""
     if system_prompt:
@@ -942,8 +947,8 @@ def call_agy(
     model: str | None = None,
     response_schema: dict | None = None,
 ) -> str:
-    from orchestrator.core.state import log_info, ResponseContractError
     from orchestrator.core.cloud_routing import cloud_model_allowed
+    from orchestrator.core.state import ResponseContractError, log_info
 
     full_prompt = ""
     if system_prompt:
@@ -1042,8 +1047,8 @@ def call_agy(
 
 
 def token_fallback_model(orchestrator, role: str, error: Exception) -> str | None:
-    from orchestrator.core.state import log_warning
     from orchestrator.core.cloud_routing import ModelDiscoveryError, cloud_model_allowed
+    from orchestrator.core.state import log_warning
 
     if isinstance(error, ModelDiscoveryError):
         return None
@@ -1149,7 +1154,7 @@ def _tmux_pane(session: str) -> str | None:
             text=True,
         )
         return result.stdout
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
@@ -1236,7 +1241,7 @@ def _probe_vendor_quota_pane(
             1.5
         )  # skip past the blank screen-clear frame some CLIs render before the usage screen
         return _tmux_wait_stable(session, timeout=8.0)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     finally:
         subprocess.run(
@@ -1328,8 +1333,8 @@ def _effective_developer_role(orchestrator, role: str) -> str:
 
 
 def escalate_developer_backend(orchestrator) -> None:
-    from orchestrator.core.state import log_warning
     from orchestrator.core import scoring
+    from orchestrator.core.state import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     task_id = orchestrator.state.get("active_task_id")
@@ -1370,8 +1375,8 @@ def maybe_hire_vendor(orchestrator, task: dict) -> str | None:
     below 0.5, or Ollama itself is unreachable. Returns the hired backend name,
     or None if nothing fired (staff keeps the task).
     """
-    from orchestrator.core.state import log_warning
     from orchestrator.core import scoring
+    from orchestrator.core.state import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     effective_role = _effective_developer_role(orchestrator, role)

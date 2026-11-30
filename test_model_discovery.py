@@ -9,8 +9,6 @@ import pytest
 from orchestrator.core import backends, cloud_routing
 from orchestrator.core.state import ImplementationApprovalError
 from orchestrator.main import apply_continue
-from test_implementation_evidence import implementation_app
-from test_orchestrator import initialized_orchestrator, no_git, restore_default_config
 
 
 @pytest.fixture(autouse=True)
@@ -18,7 +16,7 @@ def isolated_catalogs(monkeypatch):
     monkeypatch.setattr(cloud_routing, "_codex_catalog_cache", None)
     monkeypatch.setattr(cloud_routing, "_catalog_failures", {})
     monkeypatch.setattr(backends, "_agy_models_cache", None)
-    monkeypatch.setattr(backends, "_tev1_cooldowns", {})
+    monkeypatch.setattr(backends, "_router_cooldowns", {})
 
 
 @pytest.fixture
@@ -250,7 +248,7 @@ def router_response(candidates):
         Mock(status_code=503, text="secret token"),
     ],
 )
-def test_tev1_cooldown_crosses_candidates_and_recovers_same_choice(
+def test_router_cooldown_crosses_candidates_and_recovers_same_choice(
     failure, initialized_orchestrator, clock, monkeypatch
 ):
     app = initialized_orchestrator
@@ -267,25 +265,25 @@ def test_tev1_cooldown_crosses_candidates_and_recovers_same_choice(
     )
     monkeypatch.setattr(backends.requests, "post", post)
     assert (
-        backends.route_ollama_model_with_tev1(app, "architect", candidates, "summary")
+        backends.route_ollama_model_with_router(app, "architect", candidates, "summary")
         is None
     )
     assert (
-        backends.route_ollama_model_with_tev1(app, "reviewer", ["b", "c"], "other")
+        backends.route_ollama_model_with_router(app, "reviewer", ["b", "c"], "other")
         is None
     )
     post.assert_called_once()
-    clock.return_value = backends.TEV1_COOLDOWN
+    clock.return_value = backends.ROUTER_COOLDOWN
     post.side_effect = None
     post.return_value = router_response(candidates)
     assert (
-        backends.route_ollama_model_with_tev1(app, "architect", candidates, "summary")
+        backends.route_ollama_model_with_router(app, "architect", candidates, "summary")
         == candidates
     )
     assert post.call_count == 2
 
 
-def test_tev1_endpoint_changes_do_not_reuse_cooldown_or_success(
+def test_router_endpoint_changes_do_not_reuse_cooldown_or_success(
     initialized_orchestrator, clock, monkeypatch
 ):
     app = initialized_orchestrator
@@ -303,15 +301,15 @@ def test_tev1_endpoint_changes_do_not_reuse_cooldown_or_success(
         ]
     )
     monkeypatch.setattr(backends.requests, "post", post)
-    assert backends.route_ollama_model_with_tev1(app, "architect", candidates) is None
+    assert backends.route_ollama_model_with_router(app, "architect", candidates) is None
     app.config["ollama_url"] = "http://other-endpoint:11434"
     assert (
-        backends.route_ollama_model_with_tev1(app, "architect", candidates)
+        backends.route_ollama_model_with_router(app, "architect", candidates)
         == candidates
     )
     app.config["ollama_url"] = "http://third-endpoint:11434"
     assert (
-        backends.route_ollama_model_with_tev1(app, "architect", candidates)
+        backends.route_ollama_model_with_router(app, "architect", candidates)
         == candidates
     )
     assert post.call_count == 3
@@ -393,7 +391,7 @@ def test_codex_revalidates_candidates_and_reasoning(
         cloud_routing, "discover_codex_models", Mock(side_effect=catalogs)
     )
     rank = Mock(return_value=None)
-    monkeypatch.setattr(backends, "route_ollama_model_with_tev1", rank)
+    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
     assert cloud_routing.select_codex_model(app, "architect", "task") == (
         "gpt-1-sol",
         "low",
@@ -415,7 +413,7 @@ def test_codex_same_model_revalidates_efforts(initialized_orchestrator, monkeypa
         cloud_routing, "discover_codex_models", Mock(return_value=models)
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_tev1", Mock(return_value=None)
+        backends, "route_ollama_model_with_router", Mock(return_value=None)
     )
     assert cloud_routing.select_codex_model(app, "architect", "task")[1] == "low"
     models["gpt-1-sol"]["supported_reasoning_levels"] = [{"effort": "high"}]
@@ -492,7 +490,7 @@ def test_codex_fallback_selection_can_be_reranked_after_router_recovers(
     assert cloud_routing.select_codex_model(app, "architect", "task")[0] == "gpt-1-sol"
     assert cloud_routing.select_codex_model(app, "architect", "task")[0] == "gpt-1-sol"
     post.assert_called_once()
-    clock.return_value = backends.TEV1_COOLDOWN
+    clock.return_value = backends.ROUTER_COOLDOWN
     post.side_effect = None
     post.return_value = router_response(list(reversed(models)))
     assert cloud_routing.select_codex_model(app, "architect", "task")[0] == "gpt-2-sol"
