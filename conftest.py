@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -67,6 +68,15 @@ def restore_default_config():
     yield
     DEFAULT_CONFIG.clear()
     DEFAULT_CONFIG.update(original)
+
+
+@pytest.fixture(autouse=True)
+def skip_fsync(monkeypatch):
+    """No test exercises crash durability, but production writes fsync every
+    state/status/lock update. On slow-fsync disks (WSL2: 45 ms+ per call) that
+    made the suite ~30x slower than on CI. Tests that check fsync failure
+    handling still patch os.fsync themselves."""
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
 
 
 @pytest.fixture
