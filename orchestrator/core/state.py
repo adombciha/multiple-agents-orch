@@ -476,7 +476,7 @@ class AgentOrchestrator:
         try:
             from orchestrator.core.status import write_snapshot
 
-            write_snapshot(self)
+            write_snapshot(self, skip_if_unchanged=True)
         except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
             log_warning(f"Could not update status snapshot: {error}")
 
