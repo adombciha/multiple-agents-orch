@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Fixed
+
+- The LLM usage summary appended to the human review and final reports no longer disappears or crashes the report when one line of the usage log is torn, is not a JSON object, or is not valid UTF-8. Unreadable lines are skipped and the summary shows how many.
+
 ## Testing
 
 - **Improvement:** Added a comprehensive unit test suite (`test_orchestrator.py`) for `AgentOrchestrator`.
