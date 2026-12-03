@@ -6138,6 +6138,37 @@ def test_brain_recall_returns_nothing_for_unrelated_query(initialized_orchestrat
     assert brain.recall(initialized_orchestrator, "unrelated banana pancake") == []
 
 
+def test_brain_recall_tolerates_unbalanced_double_quote_in_query(
+    initialized_orchestrator,
+):
+    brain.remember(
+        initialized_orchestrator,
+        "lesson",
+        "Task T-1 failed due to missing import handling",
+    )
+
+    results = brain.recall(initialized_orchestrator, 'missing "import handling')
+
+    assert any("missing import handling" in r for r in results)
+
+
+def test_brain_inject_prompt_survives_quotes_in_task_description(
+    initialized_orchestrator,
+):
+    brain.remember(initialized_orchestrator, "lesson", "Remember to check CSV encoding")
+
+    prompt = brain.inject_prompt(
+        initialized_orchestrator, 'Parse the "CSV file and check encoding'
+    )
+
+    assert prompt.startswith("[COMPANY_MEMORY]")
+    assert "Remember to check CSV encoding" in prompt
+
+
+def test_brain_recall_query_of_only_quotes_returns_empty(initialized_orchestrator):
+    assert brain.recall(initialized_orchestrator, '" ""') == []
+
+
 def test_brain_prune_keeps_only_most_recent(initialized_orchestrator):
     for i in range(5):
         brain.remember(initialized_orchestrator, "lesson", f"lesson number {i}")
