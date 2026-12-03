@@ -7,7 +7,7 @@ import pytest
 
 import orchestrator
 from orchestrator import AgentOrchestrator
-from orchestrator.core import backends
+from orchestrator.core import backends, brain
 
 
 def test_agy_fallback_logs_the_agy_failure(
@@ -108,3 +108,35 @@ def test_router_failure_logs_the_error_message(
     assert backends.route_ollama_model_with_router(app, "qa", ["a:1", "b:1"]) is None
 
     assert "RuntimeError: router exploded" in capsys.readouterr().out
+
+
+@pytest.fixture
+def broken_brain_app(initialized_orchestrator):
+    app = initialized_orchestrator
+    app.config["brain_db"] = "broken-brain"
+    (app.workspace / "broken-brain").mkdir()  # sqlite cannot open a directory
+    return app
+
+
+def test_brain_remember_failure_is_logged(broken_brain_app, capsys):
+    assert brain.remember(broken_brain_app, "lesson", "some lesson") is None
+
+    assert "Company memory (brain) write failed" in capsys.readouterr().out
+
+
+def test_brain_recall_failure_is_logged(broken_brain_app, capsys):
+    assert brain.recall(broken_brain_app, "anything") == []
+
+    assert "Company memory (brain) recall failed" in capsys.readouterr().out
+
+
+def test_brain_prune_failure_is_logged(broken_brain_app, capsys):
+    assert brain.prune(broken_brain_app, keep_last=1) == 0
+
+    assert "Company memory (brain) prune failed" in capsys.readouterr().out
+
+
+def test_brain_recall_empty_query_does_not_warn(broken_brain_app, capsys):
+    assert brain.recall(broken_brain_app, "   ") == []
+
+    assert "brain" not in capsys.readouterr().out
