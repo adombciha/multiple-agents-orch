@@ -185,17 +185,26 @@ def record_call(
 
 
 def summary_markdown(orchestrator) -> str:
-    path = _usage_path(orchestrator)
-    if not path.exists():
+    try:
+        # Undecodable bytes become U+FFFD so one bad line cannot sink the whole log.
+        text = _usage_path(orchestrator).read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return ""
 
     records = []
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                records.append(json.loads(line))
-    except (OSError, json.JSONDecodeError):
-        return ""
+    skipped = 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            skipped += 1
+            continue
+        if not isinstance(record, dict):
+            skipped += 1
+            continue
+        records.append(record)
     if not records:
         return ""
 
@@ -214,6 +223,7 @@ def summary_markdown(orchestrator) -> str:
         "## LiteLLM Token Usage",
         "",
         f"- Calls: {len(records)}",
+        *([f"- Skipped {skipped} unreadable usage log line(s)."] if skipped else []),
         "- Prompt/output content is not stored; only metadata and token counts are recorded.",
         "",
         "| Model | Calls | Failed | Input tokens | Output tokens | Total tokens |",
