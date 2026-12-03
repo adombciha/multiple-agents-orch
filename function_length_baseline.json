@@ -40,7 +40,7 @@
   "orchestrator/core/status.py::owner_action_target": 64,
   "orchestrator/core/status.py::owner_review_kind": 86,
   "orchestrator/core/status.py::workflow_decision": 286,
-  "orchestrator/core/status.py::write_snapshot": 63,
+  "orchestrator/core/status.py::write_snapshot": 52,
   "orchestrator/core/telemetry.py::record_call": 70,
   "orchestrator/core/telemetry.py::worker_call_evidence": 52,
   "orchestrator/gui.py::GuiService._delivery": 74,

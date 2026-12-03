@@ -7263,6 +7263,93 @@ def test_run_to_end_finishes_the_completed_state_once(
     assert calls == 2
 
 
+def _record_status_writes(app, monkeypatch):
+    writes = []
+    real = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == app.status_path:
+            writes.append(dst)
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    return writes
+
+
+def test_load_config_and_state_does_not_rewrite_unchanged_status_snapshot(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    before = app.status_path.read_text(encoding="utf-8")
+    writes = _record_status_writes(app, monkeypatch)
+
+    app.load_config_and_state()
+
+    assert writes == []
+    assert app.status_path.read_text(encoding="utf-8") == before
+
+
+def test_run_to_end_writes_status_snapshot_only_when_state_is_saved(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+
+    def move_to(state):
+        app.state["state"] = state
+        app.save_state()
+
+    monkeypatch.setattr(app, "step_planning", lambda: move_to("REVIEWING_PLAN"))
+    monkeypatch.setattr(
+        app, "step_reviewing_plan", lambda: move_to("WAITING_FOR_OWNER")
+    )
+    writes = _record_status_writes(app, monkeypatch)
+
+    app.run_to_end()
+
+    assert len(writes) == 2
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert read_snapshot(app.status_path)["state"] == "WAITING_FOR_OWNER"
+
+
+def test_load_config_and_state_refreshes_status_when_pause_requested(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.pause_request_path.write_text("{}", encoding="utf-8")
+
+    app.load_config_and_state()
+
+    assert read_snapshot(app.status_path)["pause_requested"] is True
+
+
+def test_load_config_and_state_refreshes_status_when_config_changes(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    config = json.loads(app.config_path.read_text(encoding="utf-8"))
+    changed = {**config, "max_revisions": app.config["max_revisions"] + 1}
+    app.config_path.write_text(json.dumps(changed), encoding="utf-8")
+
+    app.load_config_and_state()
+
+    assert read_snapshot(app.status_path)["max_revisions"] == changed["max_revisions"]
+
+
+@pytest.mark.parametrize("damage", [None, "{", "[]"])
+def test_load_config_and_state_recreates_missing_or_corrupt_status(
+    initialized_orchestrator, damage
+):
+    app = initialized_orchestrator
+    if damage is None:
+        app.status_path.unlink()
+    else:
+        app.status_path.write_text(damage, encoding="utf-8")
+
+    app.load_config_and_state()
+
+    assert read_snapshot(app.status_path)["state"] == "PLANNING"
+
+
 def _fail_reloads_after_first(app, monkeypatch):
     real = app.load_config_and_state
     calls = 0
