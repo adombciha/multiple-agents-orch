@@ -548,7 +548,18 @@ def next_actions(state: dict, delivery_pending: bool = False, **runtime) -> list
     return actions
 
 
-def write_snapshot(orchestrator) -> None:
+def _snapshot_on_disk(path: Path) -> dict | None:
+    """Current status.json without its timestamp; None if it needs rewriting."""
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(existing, dict):
+        return None
+    return {k: v for k, v in existing.items() if k != "updated_at"}
+
+
+def write_snapshot(orchestrator, *, skip_if_unchanged: bool = False) -> None:
     state = orchestrator.state
     delivery = state.get("delivery", {})
     snapshot = {
@@ -593,9 +604,16 @@ def write_snapshot(orchestrator) -> None:
         "next_actions": next_actions(
             state, bool(delivery) and not delivery.get("delivered", False)
         ),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     path = orchestrator.status_path
+    if skip_if_unchanged and _snapshot_on_disk(path) == snapshot:
+        return
+    _replace_snapshot(
+        path, {**snapshot, "updated_at": datetime.now(timezone.utc).isoformat()}
+    )
+
+
+def _replace_snapshot(path: Path, snapshot: dict) -> None:
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
     ) as handle:
