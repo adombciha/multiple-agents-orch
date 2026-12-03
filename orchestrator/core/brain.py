@@ -41,7 +41,10 @@ def remember(orchestrator, kind: str, content: str) -> None:
 
 
 def recall(orchestrator, query: str, limit: int = TOP_K) -> list[str]:
-    terms = " OR ".join(f'"{term}"' for term in query.strip().split()[:12] if term)
+    # FTS5 escapes a double quote inside a string by doubling it.
+    terms = " OR ".join(
+        '"' + term.replace('"', '""') + '"' for term in query.strip().split()[:12]
+    )
     if not terms:
         return []
     try:
