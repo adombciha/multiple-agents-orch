@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 MAX_CONTENT_CHARS = 4000
@@ -21,6 +22,12 @@ def _connect(orchestrator) -> sqlite3.Connection:
     return conn
 
 
+def _warn(action: str, error: sqlite3.Error) -> None:
+    from orchestrator.core.state import describe_error, log_warning
+
+    log_warning(f"Company memory (brain) {action} failed: {describe_error(error)}")
+
+
 def remember(orchestrator, kind: str, content: str) -> None:
     """Write a lesson/summary to the internal company memory (staff only, sandboxed to
     this workspace). Called only from fixed orchestrator hooks; model output never
@@ -29,15 +36,13 @@ def remember(orchestrator, kind: str, content: str) -> None:
     if not content:
         return
     try:
-        conn = _connect(orchestrator)
-        with conn:
+        with closing(_connect(orchestrator)) as conn, conn:
             conn.execute(
                 "INSERT INTO memories (kind, content, created_at) VALUES (?, ?, ?)",
                 (kind, content, time.time()),
             )
-        conn.close()
-    except sqlite3.Error:
-        return  # memory is best-effort and must never block the workflow
+    except sqlite3.Error as error:
+        _warn("write", error)  # best-effort: logged, never blocks the workflow
 
 
 def recall(orchestrator, query: str, limit: int = TOP_K) -> list[str]:
@@ -48,14 +53,14 @@ def recall(orchestrator, query: str, limit: int = TOP_K) -> list[str]:
     if not terms:
         return []
     try:
-        conn = _connect(orchestrator)
-        rows = conn.execute(
-            "SELECT content FROM memories WHERE memories MATCH ? ORDER BY created_at DESC LIMIT ?",
-            (terms, limit),
-        ).fetchall()
-        conn.close()
+        with closing(_connect(orchestrator)) as conn:
+            rows = conn.execute(
+                "SELECT content FROM memories WHERE memories MATCH ? ORDER BY created_at DESC LIMIT ?",
+                (terms, limit),
+            ).fetchall()
         return [row[0] for row in rows]
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        _warn("recall", error)
         return []
 
 
@@ -71,15 +76,14 @@ def inject_prompt(orchestrator, task_description: str) -> str:
 def prune(orchestrator, keep_last: int = 200) -> int:
     """Delete memories beyond the most recent `keep_last`; returns rows removed."""
     try:
-        conn = _connect(orchestrator)
-        with conn:
+        with closing(_connect(orchestrator)) as conn, conn:
             cursor = conn.execute(
                 "DELETE FROM memories WHERE rowid NOT IN "
                 "(SELECT rowid FROM memories ORDER BY created_at DESC LIMIT ?)",
                 (keep_last,),
             )
             deleted = cursor.rowcount
-        conn.close()
         return max(deleted, 0)
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        _warn("prune", error)
         return 0
