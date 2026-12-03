@@ -7263,6 +7263,63 @@ def test_run_to_end_finishes_the_completed_state_once(
     assert calls == 2
 
 
+def _fail_reloads_after_first(app, monkeypatch):
+    real = app.load_config_and_state
+    calls = 0
+
+    def reload():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise ValueError("bad config")
+        return real()
+
+    monkeypatch.setattr(app, "load_config_and_state", reload)
+
+
+@pytest.mark.parametrize("current", ["PLANNING", "WAITING_FOR_DELIVERY"])
+def test_run_to_end_pauses_when_reload_after_step_fails(
+    initialized_orchestrator, monkeypatch, current
+):
+    app = initialized_orchestrator
+    app.state["state"] = current
+    app.save_state()
+    _fail_reloads_after_first(app, monkeypatch)
+    monkeypatch.setattr(app, "step", Mock())
+
+    app.run_to_end()
+
+    saved = json.loads(app.state_path.read_text(encoding="utf-8"))
+    assert saved["state"] == "WAITING_FOR_OWNER"
+    assert saved["human_review_source"] == "Orchestrator"
+    assert "bad config" in saved["human_review_details"]
+    assert saved["resume_state"] == current
+
+
+def test_run_to_end_keeps_step_owner_pause_when_reload_fails(
+    initialized_orchestrator, monkeypatch, capsys
+):
+    app = initialized_orchestrator
+    app.state["state"] = "PLANNING"
+    app.save_state()
+    _fail_reloads_after_first(app, monkeypatch)
+
+    def step():
+        app.pause_for_human_review(
+            "Orchestrator", "original reason", "PLANNING", "PLANNING"
+        )
+
+    monkeypatch.setattr(app, "step", step)
+
+    app.run_to_end()
+
+    saved = json.loads(app.state_path.read_text(encoding="utf-8"))
+    assert saved["state"] == "WAITING_FOR_OWNER"
+    assert saved["human_review_details"] == "original reason"
+    assert saved["resume_state"] == "PLANNING"
+    assert "bad config" in capsys.readouterr().out
+
+
 def test_clear_run_artifacts_preserves_the_shared_lock_while_held(tmp_path):
     app = AgentOrchestrator(tmp_path)
     contender = AgentOrchestrator(tmp_path)
