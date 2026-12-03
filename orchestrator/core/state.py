@@ -3224,6 +3224,22 @@ class AgentOrchestrator:
                 self.check_pause_at_step_boundary()
                 return False
 
+    def _reload_after_step(self) -> bool:
+        """Reload after a finished step; never let a reload failure escape the run loop."""
+        try:
+            self.load_config_and_state()
+            return True
+        except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause or logged
+            current = self.state.get("state", "PLANNING")
+            if current in {"COMPLETED", "WAITING_FOR_OWNER", "FAILED"}:
+                # The step already stopped the run; keep its own record.
+                log_error(f"Could not reload workflow state: {describe_error(error)}")
+                return False
+            self.pause_for_human_review(
+                "Orchestrator", describe_error(error), current, current
+            )
+            return False
+
     def run_to_end(self):
         self.load_config_and_state()
         delivery = self.state.get("delivery", {})
@@ -3249,7 +3265,7 @@ class AgentOrchestrator:
                         failed_state,
                     )
                     return
-                self.load_config_and_state()
+                self._reload_after_step()
                 return
             try:
                 self.step()
@@ -3259,7 +3275,8 @@ class AgentOrchestrator:
                     "Orchestrator", describe_error(error), failed_state, failed_state
                 )
                 return
-            self.load_config_and_state()
+            if not self._reload_after_step():
+                return
         if self.state["state"] == "COMPLETED":
             if self.consume_pause_request():
                 return

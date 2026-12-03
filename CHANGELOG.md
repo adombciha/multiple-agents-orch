@@ -3,6 +3,7 @@
 ### Fixed
 
 - The LLM usage summary appended to the human review and final reports no longer disappears or crashes the report when one line of the usage log is torn, is not a JSON object, or is not valid UTF-8. Unreadable lines are skipped and the summary shows how many.
+- `run` no longer crashes when reloading the config or state fails right after a step, for example because `config.json` was broken mid-run. It stops in `WAITING_FOR_OWNER` with the error in `human_report.md`. If the step had already ended the run (`COMPLETED`, `WAITING_FOR_OWNER` or `FAILED`), that record is kept and the reload error is only logged.
 
 ## Testing
 
