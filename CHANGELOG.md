@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- Reloading config and state no longer rewrites `status.json` when nothing but `updated_at` would change, so `updated_at` now keeps the time of the last actual write. Saving state still writes it every time. In a `run` with two stub steps, fsyncs dropped from 11 to 6 (snapshot writes from 7 to 2).
+
 ### Fixed
 
 - The LLM usage summary appended to the human review and final reports no longer disappears or crashes the report when one line of the usage log is torn, is not a JSON object, or is not valid UTF-8. Unreadable lines are skipped and the summary shows how many.
