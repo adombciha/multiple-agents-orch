@@ -129,6 +129,50 @@ def test_usage_summary_markdown_groups_calls_by_model(
     assert "| 6 |" in summary
 
 
+USAGE_LINE = json.dumps(
+    {
+        "model": "m1",
+        "success": True,
+        "input_tokens": 3,
+        "output_tokens": 2,
+        "total_tokens": 5,
+    }
+).encode()
+
+
+def test_usage_summary_keeps_valid_calls_when_last_line_is_torn(
+    initialized_orchestrator,
+):
+    (initialized_orchestrator.ai_dir / "llm_usage.jsonl").write_bytes(
+        USAGE_LINE + b'\n{"model": "m1", "succ'
+    )
+
+    summary = summary_markdown(initialized_orchestrator)
+    assert "- Calls: 1" in summary
+    assert "`m1`" in summary
+    assert "Skipped 1 unreadable usage log line" in summary
+
+
+@pytest.mark.parametrize("bad_line", [b"[]", b"5", b"null", b"\xff\xfe"])
+def test_usage_summary_skips_non_object_and_non_utf8_lines(
+    initialized_orchestrator, bad_line
+):
+    (initialized_orchestrator.ai_dir / "llm_usage.jsonl").write_bytes(
+        b"\n".join([USAGE_LINE, bad_line, USAGE_LINE]) + b"\n"
+    )
+
+    summary = summary_markdown(initialized_orchestrator)
+    assert "- Calls: 2" in summary
+    assert "Skipped 1 unreadable usage log line" in summary
+    assert "| `m1` | 2 | 0 | 6 | 4 | 10 |" in summary
+
+
+def test_usage_summary_is_empty_when_no_line_is_readable(initialized_orchestrator):
+    (initialized_orchestrator.ai_dir / "llm_usage.jsonl").write_bytes(b"[]\n")
+
+    assert summary_markdown(initialized_orchestrator) == ""
+
+
 def test_call_with_usage_records_success_and_failure(initialized_orchestrator):
     assert (
         initialized_orchestrator._call_with_usage(
