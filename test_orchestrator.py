@@ -21,6 +21,7 @@ from conftest import write_ai_company
 from orchestrator import DEFAULT_CONFIG, AgentOrchestrator
 from orchestrator.core import backends, brain, cloud_routing, gpt, roster, scoring
 from orchestrator.core import delivery as delivery_module
+from orchestrator.core import runlock as runlock_module
 from orchestrator.core.backends import quota_exhausted
 from orchestrator.core.delivery import deliver, delivery_preview
 from orchestrator.core.runlock import RunLock, RunLockBusy
@@ -7023,6 +7024,59 @@ def test_run_lock_is_exclusive_and_reports_its_holder(tmp_path):
     assert RunLock.read_holder(tmp_path) is None
     with RunLock(tmp_path, "continue"):
         assert RunLock.read_holder(tmp_path)["command"] == "continue"
+
+
+def _record_fsyncs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+    return calls
+
+
+def test_run_lock_with_flock_does_not_fsync_holder_info(tmp_path, monkeypatch):
+    if runlock_module.fcntl is None:
+        pytest.skip("flock is not available")
+    calls = _record_fsyncs(monkeypatch)
+
+    with RunLock(tmp_path, "run"):
+        holder = RunLock.read_holder(tmp_path)
+        assert holder["pid"] == os.getpid()
+        assert holder["command"] == "run"
+
+    assert calls == []
+
+
+def test_run_to_end_does_not_fsync_run_lock_per_step(
+    initialized_orchestrator, monkeypatch
+):
+    if runlock_module.fcntl is None:
+        pytest.skip("flock is not available")
+    app = initialized_orchestrator
+
+    def move_to(state):
+        app.state["state"] = state
+        app.save_state()
+
+    monkeypatch.setattr(app, "step_planning", lambda: move_to("REVIEWING_PLAN"))
+    monkeypatch.setattr(
+        app, "step_reviewing_plan", lambda: move_to("WAITING_FOR_OWNER")
+    )
+    calls = _record_fsyncs(monkeypatch)
+
+    app.run_to_end()
+
+    assert len(calls) == 4
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+
+
+def test_run_lock_fallback_still_fsyncs_holder_info(tmp_path, monkeypatch):
+    monkeypatch.setattr(runlock_module, "fcntl", None)
+    calls = _record_fsyncs(monkeypatch)
+
+    with RunLock(tmp_path, "run"):
+        assert len(calls) == 1
+        assert RunLock.read_holder(tmp_path)["pid"] == os.getpid()
+
+    assert not (tmp_path / "run.lock").exists()
 
 
 def test_execution_lock_is_shared_across_orchestrators_and_reentrant(tmp_path):

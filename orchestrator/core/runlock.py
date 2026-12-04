@@ -54,8 +54,8 @@ class RunLock:
             self._file.seek(0)
             self._file.truncate()
             self._file.write(json.dumps(holder))
+            # flock dies with the process; the holder text is diagnostic only, so no fsync.
             self._file.flush()
-            os.fsync(self._file.fileno())
             return
 
         self._acquire_exclusive(holder)
