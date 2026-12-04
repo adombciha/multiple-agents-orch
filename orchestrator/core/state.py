@@ -3280,4 +3280,12 @@ class AgentOrchestrator:
         if self.state["state"] == "COMPLETED":
             if self.consume_pause_request():
                 return
-            self.step()
+            try:
+                self.step()
+            except DeliveryRepairQueued:
+                raise
+            except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
+                raise RuntimeError(
+                    f"Could not finish the completed run: {describe_error(error)}. "
+                    "Fix the cause, then run `continue` to retry."
+                ) from error
