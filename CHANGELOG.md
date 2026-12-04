@@ -2,6 +2,7 @@
 
 ### Changed
 
+- On systems with `flock`, taking the execution lock no longer fsyncs the holder info written to `run.lock`, since the kernel drops the lock when the process exits and the text is only diagnostic. The fallback lock used without `flock` still fsyncs. `run_to_end` with two stub steps went from 6 to 4 fsyncs.
 - Reloading config and state no longer rewrites `status.json` when nothing but `updated_at` would change, so `updated_at` now keeps the time of the last actual write. Saving state still writes it every time. In a `run` with two stub steps, fsyncs dropped from 11 to 6 (snapshot writes from 7 to 2).
 
 ### Fixed
