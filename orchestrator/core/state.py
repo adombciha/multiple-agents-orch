@@ -3280,4 +3280,9 @@ class AgentOrchestrator:
         if self.state["state"] == "COMPLETED":
             if self.consume_pause_request():
                 return
-            self.step()
+            try:
+                self.step()
+            except Exception as error:  # noqa: BLE001 - work is done; a pause would be a dead end
+                log_error(
+                    f"Could not finish the completed run: {describe_error(error)}"
+                )

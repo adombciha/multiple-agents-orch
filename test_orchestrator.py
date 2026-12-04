@@ -7317,6 +7317,23 @@ def test_run_to_end_finishes_the_completed_state_once(
     assert calls == 2
 
 
+def test_run_to_end_logs_completed_step_failure_without_pausing(
+    initialized_orchestrator, monkeypatch, capsys
+):
+    app = initialized_orchestrator
+    app.state["state"] = "COMPLETED"
+    app.save_state()
+    before = app.state_path.read_text(encoding="utf-8")
+    app.load_config_and_state = Mock()
+    monkeypatch.setattr(app, "step", Mock(side_effect=RuntimeError("report boom")))
+
+    app.run_to_end()
+
+    assert app.state_path.read_text(encoding="utf-8") == before
+    assert app.state["state"] == "COMPLETED"
+    assert "report boom" in capsys.readouterr().out
+
+
 def _record_status_writes(app, monkeypatch):
     writes = []
     real = os.replace
