@@ -25,6 +25,7 @@ from orchestrator.core import runlock as runlock_module
 from orchestrator.core.backends import quota_exhausted
 from orchestrator.core.delivery import deliver, delivery_preview
 from orchestrator.core.runlock import RunLock, RunLockBusy
+from orchestrator.core.state import DeliveryRepairQueued
 from orchestrator.core.status import next_actions, read_snapshot
 from orchestrator.core.telemetry import record_call, summary_markdown
 from orchestrator.roles.base_agent import is_json_response
@@ -7315,6 +7316,85 @@ def test_run_to_end_finishes_the_completed_state_once(
     app.run_to_end()
 
     assert calls == 2
+
+
+def _fail_final_step(app, monkeypatch, error):
+    app.state["state"] = "IMPLEMENTING"
+    app.load_config_and_state = Mock()
+    calls = 0
+
+    def step():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            app.state["state"] = "COMPLETED"
+            return
+        raise error
+
+    monkeypatch.setattr(app, "step", step)
+
+
+def test_run_to_end_raises_runtime_error_when_completed_final_step_fails(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    cause = ValueError("quota exhausted")
+    _fail_final_step(app, monkeypatch, cause)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        app.run_to_end()
+
+    assert "quota exhausted" in str(excinfo.value)
+    assert "continue" in str(excinfo.value)
+    assert excinfo.value.__cause__ is cause
+    assert "human_review_details" not in app.state
+    assert app.state["state"] == "COMPLETED"
+
+
+def test_run_to_end_lets_delivery_repair_queued_escape_unchanged(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    _fail_final_step(app, monkeypatch, DeliveryRepairQueued("repair queued"))
+
+    with pytest.raises(DeliveryRepairQueued) as excinfo:
+        app.run_to_end()
+
+    assert str(excinfo.value) == "repair queued"
+
+
+def test_cli_run_exits_1_with_retry_hint_when_completed_final_step_fails(
+    tmp_path, no_git, monkeypatch, capsys
+):
+    write_ai_company(tmp_path, state_overrides={"state": "IMPLEMENTING"})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "run"])
+    calls = 0
+
+    def fake(self):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            self.state["state"] = "COMPLETED"
+            self.state["delivery"] = {"delivered": True, "report_done": True}
+            self.save_state()
+            return
+        raise ValueError("quota exhausted")
+
+    monkeypatch.setattr(AgentOrchestrator, "step", fake)
+
+    assert orchestrator_main.main() == 1
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "quota exhausted" in output
+    assert "continue" in output
+    assert "Traceback" not in output
+    state = json.loads(
+        (tmp_path / ".ai-company" / "state.json").read_text(encoding="utf-8")
+    )
+    assert state["state"] == "COMPLETED"
+    assert "human_review_details" not in state
 
 
 def _record_status_writes(app, monkeypatch):
