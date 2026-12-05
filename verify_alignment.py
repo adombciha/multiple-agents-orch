@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 READMES = (
     "README.md",
-    "README_en.md",
+    "README_zh-TW.md",
     "README_ja.md",
     "README_ru.md",
     "README_zh-CN.md",
