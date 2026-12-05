@@ -3172,6 +3172,16 @@ class AgentOrchestrator:
         )
 
     # State Dispatching
+    def _require_known_state(self) -> None:
+        from orchestrator.core.status import STAGE_LABELS
+
+        current = self.state.get("state")
+        if current not in STAGE_LABELS:
+            raise RuntimeError(
+                f"Unknown workflow state {current!r}; inspect .ai-company/state.json "
+                "or use reset to start over."
+            )
+
     def _step_unlocked(self):
         self.load_config_and_state()
         if self.check_pause_at_step_boundary():
@@ -3206,7 +3216,7 @@ class AgentOrchestrator:
         elif current_state == "FAILED":
             log_error("Workflow failed. Please reset or start a new task.")
         else:
-            log_error(f"Unknown state: {current_state}")
+            self._require_known_state()
         return True
 
     def step(self):
@@ -3235,6 +3245,7 @@ class AgentOrchestrator:
 
     def run_to_end(self):
         self.load_config_and_state()
+        self._require_known_state()
         delivery = self.state.get("delivery", {})
         if self.state.get("state") == "COMPLETED" and delivery.get("delivered"):
             log_success("Project already delivered; nothing to continue.")
