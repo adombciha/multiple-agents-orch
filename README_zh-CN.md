@@ -114,7 +114,7 @@ python3 orchestrator.py status
 python3 orchestrator.py continue --clear-route-failures
 ```
 
-参阅[GUI 操作](docs/chairman-gui.md)与[流程状态](docs/workflow-fsm.md)。`python3 verify_alignment.py` 检查共用可执行示例、代码块和本地／共用链接，不能证明翻译语义正确或远程链接可用。离线 CI 使用 Python 3.12／3.13 验证临时 Git worktree 和实际交付；真实模型兼容性需要单独实测。
+参阅[GUI 操作](docs/chairman-gui.md)与[流程状态](docs/workflow-fsm.md)。`python3 verify_alignment.py` 检查共用可执行示例、代码块、本地／共用链接以及 CLI reference 表格中的命令列表，不能证明翻译语义正确或远程链接可用。离线 CI 使用 Python 3.12／3.13 验证临时 Git worktree 和实际交付；真实模型兼容性需要单独实测。
 
 ## CLI reference
 

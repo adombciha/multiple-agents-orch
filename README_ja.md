@@ -112,7 +112,7 @@ python3 orchestrator.py status
 python3 orchestrator.py continue --clear-route-failures
 ```
 
-[GUI 操作](docs/chairman-gui.md)と[状態遷移](docs/workflow-fsm.md)を参照してください。`python3 verify_alignment.py` は共通の実行例、コードフェンス、ローカル／共通リンクを検査します。翻訳の意味や外部 URL の到達性は保証しません。オフライン CI は Python 3.12／3.13 で一時 Git worktree と実際の交付を検証します。実モデルの互換性は別途確認が必要です。
+[GUI 操作](docs/chairman-gui.md)と[状態遷移](docs/workflow-fsm.md)を参照してください。`python3 verify_alignment.py` は共通の実行例、コードフェンス、ローカル／共通リンク、CLI リファレンス表のコマンド一覧を検査します。翻訳の意味や外部 URL の到達性は保証しません。オフライン CI は Python 3.12／3.13 で一時 Git worktree と実際の交付を検証します。実モデルの互換性は別途確認が必要です。
 
 ## CLI リファレンス
 
