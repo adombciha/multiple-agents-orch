@@ -359,6 +359,31 @@ def test_delivery_requires_new_confirmation_when_git_impact_changes(tmp_path):
     assert updated["tracked_files"] == {"app.py": "changed feature\n"}
 
 
+def test_gui_delivery_confirmation_failure_reports_the_cause(tmp_path, monkeypatch):
+    service = make_git_delivery_service(tmp_path)
+    presented = service.delivery(False)
+    monkeypatch.setattr(
+        service.orchestrator,
+        "confirm_delivery",
+        Mock(side_effect=RuntimeError("Workflow execution is already in progress.")),
+    )
+
+    service.delivery(True, presented["delivery_snapshot_id"])
+    result = finish_worker(service)
+
+    assert result["worker_status"]["phase"] == "failed"
+    error = result["worker_status"]["error"]
+    assert (
+        "Delivery confirmation failed: Workflow execution is already in progress."
+        in error
+    )
+    assert "Git impact changed" not in error
+    assert service.orchestrator.state.get("delivery_confirmed", False) is False
+    assert "presented_delivery_snapshot" not in service.orchestrator.state
+    assert service.orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "feature\n"
+
+
 def test_gui_delivery_confirmation_merges_worktree_and_reaches_completed(tmp_path):
     service = make_worktree_delivery_service(tmp_path)
     run_to_end = Mock()
