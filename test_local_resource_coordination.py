@@ -5,12 +5,17 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
+from orchestrator.core.local_resources import (
+    LocalResourceBusy,
+    foreground_slot,
+    supervise_worker,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX flock coordination")
 ROOT = Path(__file__).resolve().parent
@@ -277,6 +282,51 @@ supervise_worker(sys.argv[1], sys.argv[2:], poll_interval=0.01, on_event=event)
             "stopped",
         ]
     assert guard.wait(timeout=3) != 0
+
+
+def test_requested_stop_before_worker_handles_term_is_a_clean_exit(tmp_path):
+    stop = threading.Event()
+    messages = []
+
+    def on_event(message):
+        messages.append(message)
+        if message.startswith("worker_started"):
+            stop.set()
+
+    result = supervise_worker(
+        tmp_path / "locks",
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        poll_interval=0.01,
+        stop_event=stop,
+        on_event=on_event,
+    )
+
+    assert result == 0
+    assert any("returncode=-15" in message for message in messages)
+    with foreground_slot(tmp_path / "locks", timeout=0):
+        pass
+
+
+def test_requested_stop_keeps_worker_failure_exit_code(tmp_path):
+    marker = tmp_path / "ready"
+    source = (
+        "import signal, sys, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, lambda *a: sys.exit(3)); "
+        "Path(sys.argv[1]).touch(); time.sleep(30)"
+    )
+    stop = threading.Event()
+    threading.Thread(
+        target=lambda: (wait_until(marker.exists), stop.set()), daemon=True
+    ).start()
+
+    result = supervise_worker(
+        tmp_path / "locks",
+        [sys.executable, "-c", source, str(marker)],
+        poll_interval=0.01,
+        stop_event=stop,
+    )
+
+    assert result == 3
 
 
 @pytest.mark.parametrize("timeout", [-1, float("inf"), float("nan")])
