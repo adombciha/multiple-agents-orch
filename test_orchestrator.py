@@ -7194,6 +7194,132 @@ def test_locked_handlers_return_1_when_not_initialized(tmp_path, monkeypatch, ar
     assert orchestrator_main.main() == 1
 
 
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["status"], "No valid status snapshot"),
+        (["roster"], "Project not initialized"),
+        (["vendors"], "Project not initialized"),
+        (["weights"], "Project not initialized"),
+        (["brain", "search", "x"], "Project not initialized"),
+    ],
+    ids=["status", "roster", "vendors", "weights", "brain"],
+)
+def test_unlocked_commands_exit_1_when_not_initialized(tmp_path, argv, message):
+    root = Path(__file__).resolve().parent
+
+    result = REAL_SUBPROCESS_RUN(
+        [sys.executable, str(root / "orchestrator.py"), *argv],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert message in output
+    assert "Traceback" not in output
+    assert not (tmp_path / ".ai-company" / "state.json").exists()
+
+
+def test_weights_set_out_of_range_and_bare_brain_exit_1(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    before_config = app.config_path.read_bytes()
+    monkeypatch.chdir(app.workspace)
+
+    monkeypatch.setattr(
+        sys, "argv", ["orchestrator.py", "weights", "set", "rd", "senior", "99"]
+    )
+    assert orchestrator_main.main() == 1
+    assert app.config_path.read_bytes() == before_config
+
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "brain"])
+    assert orchestrator_main.main() == 1
+
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "vendors"])
+    assert not orchestrator_main.main()
+
+
+@pytest.mark.parametrize(
+    ("argv", "snapshot", "message"),
+    [
+        (["status"], "{not json", "No valid status snapshot"),
+        (["weights", "set", "rd", "senior", "5"], None, "Project not initialized"),
+        (["brain", "prune"], None, "Project not initialized"),
+        (["brain"], None, "Project not initialized"),
+    ],
+    ids=["status-corrupt", "weights-set", "brain-prune", "bare-brain"],
+)
+def test_module_entry_point_refusals_exit_1(tmp_path, argv, snapshot, message):
+    if snapshot is not None:
+        write_ai_company(tmp_path)
+        (tmp_path / ".ai-company" / "status.json").write_text(
+            snapshot, encoding="utf-8"
+        )
+    root = Path(__file__).resolve().parent
+
+    result = REAL_SUBPROCESS_RUN(
+        [sys.executable, "-m", "orchestrator.main", *argv],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert message in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["status"],
+        ["roster"],
+        ["weights"],
+        ["weights", "set", "rd", "senior", str(scoring.WEIGHT_MIN)],
+        ["weights", "set", "rd", "senior", str(scoring.WEIGHT_MAX)],
+        ["brain", "search", "no-such-memory"],
+        ["brain", "prune"],
+    ],
+    ids=["status", "roster", "weights", "set-min", "set-max", "search", "prune"],
+)
+def test_unlocked_command_success_paths_still_exit_0(
+    initialized_orchestrator, monkeypatch, argv
+):
+    app = initialized_orchestrator
+    app.save_state()
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", *argv])
+
+    assert not orchestrator_main.main()
+
+
+@pytest.mark.parametrize(
+    "value", [scoring.WEIGHT_MIN - 1, scoring.WEIGHT_MAX + 1], ids=["below", "above"]
+)
+def test_weights_set_just_outside_range_exits_1(
+    initialized_orchestrator, monkeypatch, capsys, value
+):
+    app = initialized_orchestrator
+    before = app.config_path.read_bytes()
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(
+        sys, "argv", ["orchestrator.py", "weights", "set", "rd", "senior", str(value)]
+    )
+
+    assert orchestrator_main.main() == 1
+    output = capsys.readouterr()
+    assert "Weight must be between" in output.out + output.err
+    assert app.config_path.read_bytes() == before
+
+
 def test_start_rejects_bad_image_with_exit_1(
     initialized_orchestrator, monkeypatch, capsys
 ):
