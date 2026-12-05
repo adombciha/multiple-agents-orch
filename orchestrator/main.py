@@ -957,7 +957,7 @@ def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             log_error(
                 f"Each --image must be a PNG, JPEG, or WebP file no larger than {max_image_bytes // 1024 // 1024}MB."
             )
-            return
+            return 1
         image_paths.append(str(path.resolve()))
 
     # Save request prompt, auto-inlining any referenced .md files
@@ -1161,15 +1161,16 @@ def _cmd_approve(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         orchestrator.load_config_and_state()
         if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
             log_error(f"Cannot approve from state: {orchestrator.state.get('state')}")
-            return
+            return 1
         if not apply_approve(orchestrator, args.clear_route_failures):
-            return
+            return 1
         if args.run:
             run_workflow(orchestrator)
     except FileNotFoundError:
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1177,7 +1178,7 @@ def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         orchestrator.load_config_and_state()
         if orchestrator.state.get("state") != "WAITING_FOR_OWNER":
             log_error(f"Cannot review from state: {orchestrator.state.get('state')}")
-            return
+            return 1
         if args.decision == "preview-plan":
             if args.reason is not None or not acceptance.awaiting_plan_review(
                 orchestrator.state
@@ -1204,17 +1205,20 @@ def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_continue(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
-        if apply_continue(orchestrator, args.clear_route_failures):
-            run_workflow(orchestrator)
+        if not apply_continue(orchestrator, args.clear_route_failures):
+            return 1
+        run_workflow(orchestrator)
     except FileNotFoundError:
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1231,6 +1235,7 @@ def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1248,6 +1253,7 @@ def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1271,6 +1277,7 @@ def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
+        return 1
 
 
 def _cmd_set_ollama_url(orchestrator: AgentOrchestrator, args: argparse.Namespace):
