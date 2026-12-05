@@ -214,10 +214,10 @@ def call(
             )
             no_think_models.add(model)
             orchestrator._ollama_no_think_models = no_think_models
-            retry_payload = dict(payload)
-            retry_payload.pop("think")
+            payload = dict(payload)  # rebound so later retries also omit think
+            payload.pop("think")
             response = ollama_post(
-                orchestrator, url, json=retry_payload, timeout=timeout, role=role
+                orchestrator, url, json=payload, timeout=timeout, role=role
             )
         response.raise_for_status()
         content = response.json()["message"]["content"]
