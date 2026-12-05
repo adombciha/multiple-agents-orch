@@ -1241,6 +1241,266 @@ def test_cli_delivery_requires_displayed_snapshot_and_merges_only_fresh_preview(
     assert orchestrator.state["delivery"]["delivered"] is True
 
 
+def test_cli_deliver_confirm_reports_the_confirmation_failure_cause(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    snapshot_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            orchestrator,
+            "confirm_delivery",
+            Mock(
+                side_effect=RuntimeError("Workflow execution is already in progress.")
+            ),
+        )
+        assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    assert "Workflow execution is already in progress." in output
+    assert "Git impact changed" not in output
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+
+    assert orchestrator_main.main() == 0
+    assert orchestrator.state["delivery"]["delivered"] is True
+
+
+def test_cli_deliver_confirm_refreshes_preview_and_reports_real_validation_failure(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    first_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+
+    real_confirm = orchestrator.confirm_delivery
+
+    def mutate_before_confirm(*args, **kwargs):
+        (orchestrator.ai_dir / "worktree" / "app.py").write_text(
+            "changed during confirm\n", encoding="utf-8"
+        )
+        return real_confirm(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", first_id]
+    )
+    with monkeypatch.context() as racing:
+        racing.setattr(orchestrator, "confirm_delivery", mutate_before_confirm)
+        assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    updated_preview = dict(orchestrator.state["delivery_preview"])
+    updated_id = delivery_snapshot_id(updated_preview)
+    assert updated_id != first_id
+    assert (
+        "Delivery confirmation failed: Git or acceptance evidence changed since delivery preview. "
+        "Review the preview above and confirm again."
+    ) in output
+    assert updated_id in output
+    assert orchestrator.state["delivery_preview_presented"] is True
+    assert orchestrator.state["presented_delivery_snapshot"] == updated_preview
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+
+    assert orchestrator_main.main() == 1
+    capsys.readouterr()
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", updated_id]
+    )
+    assert orchestrator_main.main() == 0
+    assert (tmp_path / "app.py").read_text(
+        encoding="utf-8"
+    ) == "changed during confirm\n"
+    assert orchestrator.state["delivery"]["delivered"] is True
+
+
+def test_cli_deliver_confirm_re_raises_acceptance_error_without_retry_preview(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    orchestrator.request_path.write_text("Change app.py.", encoding="utf-8")
+    orchestrator.plan_path.write_text("Update app.py.", encoding="utf-8")
+    orchestrator.state.update(
+        acceptance_criteria=[
+            {
+                "id": "AC-01",
+                "requirement": "Verify app output manually",
+                "kind": "manual",
+                "check": "Run app.py",
+                "task_ids": ["T1"],
+            }
+        ],
+        tasks=[{"id": "T1", "status": "completed", "target_files": ["app.py"]}],
+    )
+    orchestrator.record_implementation_approval("approve")
+    orchestrator.save_state()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    snapshot_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+    assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    assert "Delivery could not proceed safely:" in output
+    assert "Provide a reason to accept pending criteria" in output
+    assert "Delivery confirmation failed:" not in output
+    assert snapshot_id not in output
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_cli_deliver_confirm_re_raises_delivery_repair_queued_to_repair_handler(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import DeliveryRepairQueued, delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    snapshot_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+
+    run_to_end = Mock()
+    monkeypatch.setattr(orchestrator, "run_to_end", run_to_end)
+    monkeypatch.setattr(
+        orchestrator,
+        "confirm_delivery",
+        Mock(
+            side_effect=DeliveryRepairQueued(
+                "Repair queued for trailing whitespace cleanup."
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+    assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    run_to_end.assert_called_once_with()
+    assert "Repair queued for trailing whitespace cleanup." in output
+    assert "Delivery confirmation failed:" not in output
+    assert "Delivery could not proceed safely:" not in output
+    assert snapshot_id not in output
+
+
+def test_cli_deliver_confirm_routes_save_state_os_error_to_outer_handler(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    snapshot_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            orchestrator, "save_state", Mock(side_effect=OSError("disk full"))
+        )
+        assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    assert "Delivery could not proceed safely: disk full" in output
+    assert "Delivery confirmation failed:" not in output
+    assert snapshot_id not in output
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_cli_deliver_confirm_persistent_git_failure_reports_outer_error(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    preview = dict(orchestrator.state["delivery_preview"])
+    snapshot_id = delivery_snapshot_id(preview)
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        orchestrator,
+        "get_delivery_preview",
+        Mock(side_effect=[preview, RuntimeError("git diff failed")]),
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "confirm_delivery",
+        Mock(side_effect=RuntimeError("git diff failed")),
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+    assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    assert "Delivery could not proceed safely: git diff failed" in output
+    assert "Delivery confirmation failed:" not in output
+
+
 def test_cli_start_archives_completed_run_before_clearing_reports(
     tmp_path, monkeypatch
 ):
