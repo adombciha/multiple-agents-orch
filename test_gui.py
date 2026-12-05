@@ -1241,6 +1241,47 @@ def test_cli_delivery_requires_displayed_snapshot_and_merges_only_fresh_preview(
     assert orchestrator.state["delivery"]["delivered"] is True
 
 
+def test_cli_deliver_confirm_reports_the_confirmation_failure_cause(
+    tmp_path, monkeypatch, capsys
+):
+    from orchestrator import main as orchestrator_main
+    from orchestrator.core.state import delivery_snapshot_id
+
+    service = make_worktree_delivery_service(tmp_path)
+    orchestrator = service.orchestrator
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        orchestrator_main, "AgentOrchestrator", lambda _workspace: orchestrator
+    )
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "deliver"])
+    assert orchestrator_main.main() == 0
+    snapshot_id = delivery_snapshot_id(dict(orchestrator.state["delivery_preview"]))
+    capsys.readouterr()
+    monkeypatch.setattr(
+        "sys.argv", ["orchestrator.py", "deliver", "--confirm", snapshot_id]
+    )
+
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            orchestrator,
+            "confirm_delivery",
+            Mock(
+                side_effect=RuntimeError("Workflow execution is already in progress.")
+            ),
+        )
+        assert orchestrator_main.main() == 1
+
+    output = capsys.readouterr().out
+    assert "Workflow execution is already in progress." in output
+    assert "Git impact changed" not in output
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+
+    assert orchestrator_main.main() == 0
+    assert orchestrator.state["delivery"]["delivered"] is True
+
+
 def test_cli_start_archives_completed_run_before_clearing_reports(
     tmp_path, monkeypatch
 ):
