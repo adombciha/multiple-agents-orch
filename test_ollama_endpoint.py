@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from orchestrator.core import backends, ollama_endpoint
+from orchestrator.core import backends, gpt, ollama_endpoint
 from orchestrator.core.config import DEFAULT_CONFIG
 
 
@@ -259,3 +259,25 @@ def test_changing_config_discards_the_previous_endpoint_and_catalog(app, monkeyp
     assert ollama_endpoint.resolve(app) == "http://explicit.example:11434"
     assert not hasattr(app, "_resolved_ollama_url")
     assert not hasattr(app, "_installed_ollama_models_cache")
+
+
+@pytest.mark.parametrize(
+    "call, model, prefix",
+    [
+        (backends.call_ollama, "qwen3:8b", "Ollama"),
+        (gpt.call, "gpt-oss:20b", "GPT Ollama"),
+    ],
+)
+def test_missing_endpoint_is_reported_as_connection_failure(
+    app, monkeypatch, call, model, prefix
+):
+    post = Mock(side_effect=AssertionError("No inference is allowed"))
+    monkeypatch.setattr(ollama_endpoint, "available", Mock(return_value=False))
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: None)
+    monkeypatch.setattr(backends.requests, "post", post)
+
+    message = f"^{prefix} connection failed: No Ollama endpoint detected"
+    with pytest.raises(RuntimeError, match=message) as excinfo:
+        call(app, "prompt", None, "developer", model)
+    assert isinstance(excinfo.value.__cause__, requests.ConnectionError)
+    post.assert_not_called()

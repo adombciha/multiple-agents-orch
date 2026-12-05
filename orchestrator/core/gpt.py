@@ -202,6 +202,7 @@ def call(
     started = time.monotonic()
     mode = "json_sections" if section_mode else "json_files"
     log_info(f"GPT Ollama calling model: {model} mode={mode}")
+    url = orchestrator.config.get("ollama_url", "auto")
     try:
         url = f"{ollama_endpoint.resolve(orchestrator)}/api/chat"
         response = ollama_post(
@@ -258,6 +259,5 @@ def call(
         )
         return result
     except requests.exceptions.RequestException as error:
-        log_error(f"Failed to communicate with GPT Ollama at {url}.")
-        log_error(f"Error detail: {error}")
+        log_error(f"Failed to communicate with GPT Ollama at {url}: {error}")
         raise RuntimeError(f"GPT Ollama connection failed: {error}") from error
