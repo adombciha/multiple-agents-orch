@@ -606,11 +606,11 @@ def _deliver_waiting_workflow(
             )
         except (DeliveryRepairQueued, acceptance.AcceptanceError):
             raise
-        except RuntimeError:
+        except RuntimeError as error:
             fresh_preview = orchestrator.get_delivery_preview()
             _show_waiting_delivery_preview(orchestrator, fresh_preview)
             log_warning(
-                "Git impact changed during confirmation; review and confirm again."
+                f"Delivery confirmation failed: {error} Review the preview above and confirm again."
             )
             return 1
 
