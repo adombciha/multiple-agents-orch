@@ -613,6 +613,47 @@ def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_
     assert config_path.read_text(encoding="utf-8") == original_text
 
 
+@pytest.mark.parametrize(
+    ("role", "routes", "expected"),
+    [
+        pytest.param("manager", [], [], id="empty-list-stays-empty"),
+        pytest.param(
+            "manager",
+            [["agy", "Gemini 3.5 Flash (Medium)"], ["codex", "gpt-5.6-luna"]],
+            [["agy", "auto:gemini-flash-medium"], ["codex", "auto"]],
+            id="old-models-mapped-without-reordering",
+        ),
+        pytest.param(
+            "manager",
+            [["claude", "claude-3-7-sonnet"], ["codex", "model-a"], ["agy", "auto"]],
+            [["codex", "model-a"], ["agy", "auto"]],
+            id="preferred-already-first-after-removal",
+        ),
+        pytest.param(
+            "manager",
+            [["claude", "claude-3-7-sonnet"], ["agy", "gpt-5.6-luna"]],
+            [["codex", "auto"], ["agy", "auto:gemini-flash-medium"]],
+            id="removal-restores-preferred-and-maps-old-model",
+        ),
+        pytest.param(
+            "custom_role",
+            [["grok", "grok-4.5"], ["agy", "model-a"]],
+            [["agy", "model-a"]],
+            id="role-without-default-route",
+        ),
+    ],
+)
+def test_legacy_config_route_migration_edge_cases(role, routes, expected):
+    values = {"role_model_routes": {role: routes}}
+    original = copy.deepcopy(values)
+
+    migrated = migrate_legacy_config(values)
+
+    assert migrated["role_model_routes"][role] == expected
+    assert migrate_legacy_config(migrated) == migrated
+    assert values == original
+
+
 def test_load_config_and_state_loads_config_and_state_from_files(tmp_path, no_git):
     config, state = write_ai_company(
         tmp_path,
