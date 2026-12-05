@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Docs
+
+- `README_en.md` held the Traditional Chinese README, so it is now `README_zh-TW.md`. The language links in all five READMEs and the file list in `verify_alignment.py` use the new name.
+
 ### Changed
 
 - On systems with `flock`, taking the execution lock no longer fsyncs the holder info written to `run.lock`, since the kernel drops the lock when the process exits and the text is only diagnostic. The fallback lock used without `flock` still fsyncs. `run_to_end` with two stub steps went from 6 to 4 fsyncs.
