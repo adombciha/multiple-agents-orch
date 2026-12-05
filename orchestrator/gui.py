@@ -795,7 +795,7 @@ class GuiService:
                     self.orchestrator.state.pop("presented_delivery_snapshot", None)
                     self.orchestrator.save_state()
                     raise RuntimeError(
-                        "Git impact changed or the saved preview is invalid; review the new snapshot and confirm again."
+                        f"Delivery confirmation failed: {error} Review the new snapshot and confirm again."
                     ) from error
                 self.orchestrator.step_waiting_for_delivery()
 
