@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- Tests no longer reach a real Ollama (or any HTTP server) through `requests`. A conftest fixture fails every transport call like an absent server, so `test_quota_exhausted_backend_retries_after_cooldown` no longer fails when Ollama runs on localhost:11434.
 - `python -m orchestrator.main` now exits with the command's status. It used to exit 0 even when the command failed, for example when another command held the execution lock, so a script or unattended run could take the failure for success. `orchestrator.py` already returned the right status.
 - The LLM usage summary appended to the human review and final reports no longer disappears or crashes the report when one line of the usage log is torn, is not a JSON object, or is not valid UTF-8. Unreadable lines are skipped and the summary shows how many.
 - `run` no longer crashes when reloading the config or state fails right after a step, for example because `config.json` was broken mid-run. It stops in `WAITING_FOR_OWNER` with the error in `human_report.md`. If the step had already ended the run (`COMPLETED`, `WAITING_FOR_OWNER` or `FAILED`), that record is kept and the reload error is only logged.
