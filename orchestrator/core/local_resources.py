@@ -1,6 +1,7 @@
 """Coordinate foreground inference with a cooperating local background worker."""
 
 import math
+import signal
 import subprocess
 import threading
 import time
@@ -61,6 +62,13 @@ def foreground_slot(directory, *, timeout=60.0, poll_interval=0.1, on_wait=None)
                         )
                     time.sleep(min(poll_interval, remaining))
             yield
+
+
+def _exit_code(returncode: int, stop_requested: bool) -> int:
+    # Our own TERM on a requested stop can reach the worker before its handler.
+    if stop_requested and returncode == -signal.SIGTERM:
+        return 0
+    return returncode
 
 
 def supervise_worker(
@@ -152,6 +160,6 @@ def supervise_worker(
                     _unlock(resource)
                 emit(f"worker_stopped pid={worker.pid} returncode={worker.returncode}")
                 if not preempted:
-                    return worker.returncode
+                    return _exit_code(worker.returncode, stopping_at is not None)
                 resume_after = time.monotonic() + idle_grace
     return 0
