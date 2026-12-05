@@ -384,6 +384,208 @@ def test_gui_delivery_confirmation_failure_reports_the_cause(tmp_path, monkeypat
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == "feature\n"
 
 
+def test_gui_delivery_confirmation_refreshes_preview_on_real_validation_failure_and_recovers(
+    tmp_path, monkeypatch
+):
+    service = make_worktree_delivery_service(tmp_path)
+    del service._start_worker
+    orchestrator = service.orchestrator
+    first = service.delivery(False)
+    first_id = first["delivery_snapshot_id"]
+
+    real_confirm = orchestrator.confirm_delivery
+
+    def mutate_before_confirm(*args, **kwargs):
+        (orchestrator.ai_dir / "worktree" / "app.py").write_text(
+            "changed during confirm\n", encoding="utf-8"
+        )
+        return real_confirm(*args, **kwargs)
+
+    with monkeypatch.context() as racing:
+        racing.setattr(orchestrator, "confirm_delivery", mutate_before_confirm)
+        service.delivery(True, first_id)
+        result = finish_worker(service)
+
+    assert result["worker_status"]["phase"] == "failed"
+    error = result["worker_status"]["error"]
+    assert (
+        "Delivery confirmation failed: Git or acceptance evidence changed since delivery preview. "
+        "Review the new snapshot and confirm again."
+    ) in error
+    assert result["delivery_confirmed"] is False
+    assert result["delivery_preview_presented"] is False
+    assert "presented_delivery_snapshot" not in orchestrator.state
+    assert orchestrator.state["delivery_preview"]["tracked_files"] == {
+        "app.py": "changed during confirm\n"
+    }
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+
+    page = gui.render_page(result)
+    document = assert_gui_decision(
+        page, "等待展示 Git 影響", "展示 Git 影響", "deliver{}"
+    )
+    assert error in document.by_id("workflow-status")["text"]
+    assert document.by_id("git")["attrs"]["data-validation-error"] == error
+
+    second = service.delivery(False)
+    second_id = second["delivery_snapshot_id"]
+    assert second_id != first_id
+    assert second["git"]["tracked_files"] == {"app.py": "changed during confirm\n"}
+
+    service.delivery(True, second_id)
+    completed = finish_worker(service)
+    assert completed["state"] == "COMPLETED"
+    assert completed["delivery"]["delivered"] is True
+    assert (tmp_path / "app.py").read_text(
+        encoding="utf-8"
+    ) == "changed during confirm\n"
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_gui_delivery_confirmation_git_failure_reports_cause(
+    tmp_path, monkeypatch, persistent
+):
+    service = make_worktree_delivery_service(tmp_path)
+    del service._start_worker
+    orchestrator = service.orchestrator
+    presented = service.delivery(False)
+    preview = dict(orchestrator.state["delivery_preview"])
+    snapshot_id = presented["delivery_snapshot_id"]
+
+    real_build = orchestrator._build_delivery_preview
+    calls = {"count": 0}
+
+    def fail_on_validation(operation):
+        calls["count"] += 1
+        # Call 1: get_delivery_preview() in prepare(); Call 2: validate_delivery_preview() in confirm_delivery(); Call 3+: create_delivery_preview() recovery.
+        if calls["count"] == 2 or (persistent and calls["count"] >= 3):
+            raise RuntimeError("git diff failed")
+        return real_build(operation)
+
+    monkeypatch.setattr(orchestrator, "_build_delivery_preview", fail_on_validation)
+
+    service.delivery(True, snapshot_id)
+    result = finish_worker(service)
+
+    assert result["worker_status"]["phase"] == "failed"
+    error = result["worker_status"]["error"]
+    assert "git diff failed" in error
+    assert "Git impact changed" not in error
+    if persistent:
+        assert "Delivery confirmation failed:" not in error
+    else:
+        assert (
+            "Delivery confirmation failed: git diff failed Review the new snapshot and confirm again."
+            in error
+        )
+        assert result["delivery_preview_presented"] is False
+        assert "presented_delivery_snapshot" not in orchestrator.state
+        assert orchestrator.state["delivery_preview"] == preview
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+
+
+def test_gui_delivery_confirmation_preserves_acceptance_error_and_allows_retry(
+    tmp_path,
+):
+    service = make_worktree_delivery_service(tmp_path)
+    del service._start_worker
+    orchestrator = service.orchestrator
+    orchestrator.request_path.write_text("Change app.py.", encoding="utf-8")
+    orchestrator.plan_path.write_text("Update app.py.", encoding="utf-8")
+    orchestrator.state.update(
+        acceptance_criteria=[
+            {
+                "id": "AC-01",
+                "requirement": "Verify app output manually",
+                "kind": "manual",
+                "check": "Run app.py",
+                "task_ids": ["T1"],
+            }
+        ],
+        tasks=[{"id": "T1", "status": "completed", "target_files": ["app.py"]}],
+    )
+    orchestrator.record_implementation_approval("approve")
+    orchestrator.save_state()
+
+    presented = service.delivery(False)
+    snapshot_id = presented["delivery_snapshot_id"]
+
+    service.delivery(True, snapshot_id)
+    failed = finish_worker(service)
+
+    assert failed["worker_status"]["phase"] == "failed"
+    error = failed["worker_status"]["error"]
+    assert "Provide a reason to accept pending criteria" in error
+    assert "Delivery confirmation failed:" not in error
+    assert "Git impact changed" not in error
+    assert failed["delivery_preview_presented"] is True
+    assert failed["delivery_snapshot_id"] == snapshot_id
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+
+    service.delivery(True, snapshot_id, acceptance_reason="Owner verified manually.")
+    completed = finish_worker(service)
+    assert completed["state"] == "COMPLETED"
+    assert completed["delivery"]["delivered"] is True
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "feature\n"
+
+
+def test_gui_delivery_confirmation_preserves_repair_queued_and_runs_repair(
+    tmp_path, monkeypatch
+):
+    from orchestrator.core.state import DeliveryRepairQueued
+
+    service = make_worktree_delivery_service(tmp_path)
+    del service._start_worker
+    orchestrator = service.orchestrator
+    presented = service.delivery(False)
+    run_to_end = Mock()
+    monkeypatch.setattr(orchestrator, "run_to_end", run_to_end)
+    monkeypatch.setattr(
+        orchestrator,
+        "confirm_delivery",
+        Mock(
+            side_effect=DeliveryRepairQueued(
+                "Repair queued for trailing whitespace cleanup."
+            )
+        ),
+    )
+
+    service.delivery(True, presented["delivery_snapshot_id"])
+    result = finish_worker(service)
+
+    assert result["worker_status"]["phase"] == "idle"
+    assert result["worker_status"]["error"] == ""
+    run_to_end.assert_called_once_with()
+
+
+def test_gui_delivery_confirmation_non_runtime_error_not_wrapped_as_confirmation_failure(
+    tmp_path, monkeypatch
+):
+    service = make_worktree_delivery_service(tmp_path)
+    del service._start_worker
+    orchestrator = service.orchestrator
+    presented = service.delivery(False)
+    snapshot_id = presented["delivery_snapshot_id"]
+
+    monkeypatch.setattr(
+        orchestrator, "save_state", Mock(side_effect=OSError("disk full"))
+    )
+
+    service.delivery(True, snapshot_id)
+    result = finish_worker(service)
+
+    assert result["worker_status"]["phase"] == "failed"
+    error = result["worker_status"]["error"]
+    assert "disk full" in error
+    assert "Delivery confirmation failed:" not in error
+    assert "Git impact changed" not in error
+    assert orchestrator.state.get("delivery_confirmed", False) is False
+    assert orchestrator.state["state"] == "WAITING_FOR_DELIVERY"
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "base\n"
+
+
 def test_gui_delivery_confirmation_merges_worktree_and_reaches_completed(tmp_path):
     service = make_worktree_delivery_service(tmp_path)
     run_to_end = Mock()
