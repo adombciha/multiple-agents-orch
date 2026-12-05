@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- Output contract failures, and errors that contain 429 only inside a path, file name, ID or larger number, are no longer classified as quota exhaustion. Such a misreading disabled the backend for 5 minutes, logged the error as `quota` and hid the real cause. It was also why `test_empty_agy_result_stops_without_fallback_and_records_failure` was flaky.
 - `run` and the GUI no longer loop forever, and `step` no longer exits 0, when `.ai-company/state.json` holds a state that is not a known workflow stage (for example after a hand edit). They now stop with `Unknown workflow state '<name>'; inspect .ai-company/state.json or use reset to start over.` and the CLI exits 1. Nothing is written to the state.
 - When a gpt-oss model rejects `think` and its reply without thinking is truncated JSON, the retry with a larger output limit no longer sends `think` again. It used to get HTTP 400 again and fail with `GPT Ollama connection failed: 400 ...`, which hid the truncation.
 - When no Ollama endpoint can be found (`ollama_url` is `auto` and neither loopback nor the Windows host answers), Ollama and gpt-oss calls now fail with `Ollama connection failed: No Ollama endpoint detected ...` (`GPT Ollama connection failed: ...` for gpt-oss). They used to fail with `cannot access local variable 'url'`, so owner reports and the usage log hid the cause, and the error was not a `RuntimeError`.
