@@ -27,6 +27,7 @@ from orchestrator.core.status import (
     continue_decision,
     next_actions,
     owner_action_target,
+    read_snapshot,
 )
 
 REFERENCE_BLOCK_START = (
@@ -1106,7 +1107,6 @@ def _cmd_gui(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         from orchestrator.core.runlock import RunLock
-        from orchestrator.core.status import read_snapshot
 
         snapshot = read_snapshot(orchestrator.status_path)
         if orchestrator._completed_run_needs_preservation(snapshot):
@@ -1154,6 +1154,7 @@ def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             print(f"\n{delivery_preview}")
     except (FileNotFoundError, json.JSONDecodeError):
         log_error("No valid status snapshot. Run 'python3 orchestrator.py init' first.")
+        return 1
 
 
 def _cmd_approve(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1296,13 +1297,13 @@ def _cmd_weights(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
-        return
+        return 1
     if args.weights_command == "set":
         if not (scoring.WEIGHT_MIN <= args.value <= scoring.WEIGHT_MAX):
             log_error(
                 f"Weight must be between {scoring.WEIGHT_MIN} and {scoring.WEIGHT_MAX}."
             )
-            return
+            return 1
         orchestrator.config.setdefault("worker_weights", {}).setdefault(args.role, {})[
             args.level
         ] = args.value
@@ -1323,7 +1324,7 @@ def _cmd_roster(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
-        return
+        return 1
     from orchestrator.core import roster
 
     data = roster.snapshot(orchestrator)
@@ -1345,7 +1346,7 @@ def _cmd_vendors(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
-        return
+        return 1
     log_header("VENDOR SCORECARD")
     vendor_scores = orchestrator.config.get("vendor_scores", {})
     if not vendor_scores:
@@ -1363,7 +1364,7 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
-        return
+        return 1
     from orchestrator.core import brain
 
     if args.brain_command == "search":
@@ -1377,6 +1378,7 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_success(f"Pruned {deleted} old memories; kept the most recent {args.keep}.")
     else:
         log_error("Specify a brain subcommand: search or prune.")
+        return 1
 
 
 COMMAND_HANDLERS = {
