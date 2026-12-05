@@ -123,7 +123,7 @@ python3 orchestrator.py status
 python3 orchestrator.py continue --clear-route-failures
 ```
 
-See [GUI operations](docs/chairman-gui.md) and [workflow states](docs/workflow-fsm.md). Run `python3 verify_alignment.py` to check shared executable examples, code fences and local/shared links. It does not prove translation accuracy or remote URL availability. Offline CI covers temporary Git worktrees and actual delivery on Python 3.12/3.13; real model compatibility needs a separate smoke test.
+See [GUI operations](docs/chairman-gui.md) and [workflow states](docs/workflow-fsm.md). Run `python3 verify_alignment.py` to check shared executable examples, code fences, local/shared links and the command list of the CLI reference table. It does not prove translation accuracy or remote URL availability. Offline CI covers temporary Git worktrees and actual delivery on Python 3.12/3.13; real model compatibility needs a separate smoke test.
 
 ## CLI reference
 
