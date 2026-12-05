@@ -1,8 +1,10 @@
+import json
 import threading
 from unittest.mock import Mock
 
 import pytest
 
+from conftest import write_ai_company
 from orchestrator import gui
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_review_decision, clear_run_state
@@ -199,3 +201,39 @@ def test_gui_running_only_offers_stop():
     assert "目前步驟完成後停止</button>" in page
     assert "重置任務</button>" not in page
     assert "繼續執行</button>" not in page
+
+
+def test_gui_worker_surfaces_unknown_state_error_and_allows_reset(tmp_path, no_git):
+    write_ai_company(tmp_path, state_overrides={"state": "TYPO_STATE"})
+    service = gui.GuiService(tmp_path)
+
+    service._run_to_decision()
+
+    status = service.status()
+    assert status["worker_status"]["phase"] == "failed"
+    assert "Unknown workflow state 'TYPO_STATE'" in status["worker_status"]["error"]
+    saved = json.loads(
+        (tmp_path / ".ai-company" / "state.json").read_text(encoding="utf-8")
+    )
+    assert saved["state"] == "TYPO_STATE"
+
+    reset_status = service.reset()
+    assert reset_status["state"] == "PLANNING"
+    saved_after = json.loads(
+        (tmp_path / ".ai-company" / "state.json").read_text(encoding="utf-8")
+    )
+    assert saved_after["state"] == "PLANNING"
+
+
+def test_gui_continue_task_surfaces_unknown_state_worker_error(tmp_path, no_git):
+    write_ai_company(tmp_path, state_overrides={"state": "TYPO_STATE"})
+    service = gui.GuiService(tmp_path)
+
+    service.continue_task()
+    worker = service.worker
+    if worker:
+        worker.join(timeout=3)
+
+    status = service.status()
+    assert status["worker_status"]["phase"] == "failed"
+    assert "Unknown workflow state" in status["worker_status"]["error"]
