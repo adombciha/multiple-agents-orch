@@ -7138,6 +7138,106 @@ def test_cli_entry_points_exit_1_when_command_fails(initialized_orchestrator, en
     assert app.state_path.read_text(encoding="utf-8") == before
 
 
+@pytest.mark.parametrize(
+    ("argv", "state", "message"),
+    [
+        (["approve"], "PLANNING", "Cannot approve from state: PLANNING"),
+        (["review", "pass"], "PLANNING", "Cannot review from state: PLANNING"),
+        (["continue"], None, "Project not initialized"),
+    ],
+    ids=["approve", "review", "continue-uninitialized"],
+)
+def test_cli_refusals_exit_1(tmp_path, no_git, argv, state, message):
+    if state:
+        write_ai_company(tmp_path, state_overrides={"state": state})
+    state_path = tmp_path / ".ai-company" / "state.json"
+    before = state_path.read_bytes() if state else None
+    root = Path(__file__).resolve().parent
+
+    result = REAL_SUBPROCESS_RUN(
+        [sys.executable, str(root / "orchestrator.py"), *argv],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert message in output
+    assert "Traceback" not in output
+    if state:
+        assert state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reject"],
+        ["reset"],
+        ["set-backend", "reviewer", "agy"],
+        ["approve"],
+        ["review", "pass"],
+    ],
+    ids=["reject", "reset", "set-backend", "approve", "review"],
+)
+def test_locked_handlers_return_1_when_not_initialized(tmp_path, monkeypatch, argv):
+    monkeypatch.setattr(
+        AgentOrchestrator,
+        "load_config_and_state",
+        Mock(side_effect=FileNotFoundError),
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", *argv])
+
+    assert orchestrator_main.main() == 1
+
+
+def test_start_rejects_bad_image_with_exit_1(
+    initialized_orchestrator, monkeypatch, capsys
+):
+    app = initialized_orchestrator
+    app.state.update(state="COMPLETED", delivery={"delivered": True})
+    app.save_state()
+    image = app.workspace / "a.txt"
+    image.write_text("not an image", encoding="utf-8")
+    monkeypatch.setattr(orchestrator_main, "configure_ollama", Mock())
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(
+        sys, "argv", ["orchestrator.py", "start", "x", "--image", str(image)]
+    )
+
+    assert orchestrator_main.main() == 1
+
+    captured = capsys.readouterr()
+    assert "Each --image must be" in captured.out + captured.err
+
+
+def test_continue_returns_1_when_approve_refuses(initialized_orchestrator, monkeypatch):
+    app = initialized_orchestrator
+    app.config["role_model_routes"]["developer_junior"] = [["agy", "model-a"]]
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        pass_state="IMPLEMENTING",
+        active_task_id="T-1",
+        tasks=[{"id": "T-1", "rd_level": "junior", "revisions": 2}],
+        task_contract_failures={"T-1": {"agy/model-a": {"error": "bad output"}}},
+    )
+    app.save_state()
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    run_to_end = Mock()
+    monkeypatch.setattr(AgentOrchestrator, "run_to_end", run_to_end)
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "continue"])
+
+    assert orchestrator_main.main() == 1
+
+    run_to_end.assert_not_called()
+
+
 def test_start_refuses_to_overwrite_active_workflow(
     initialized_orchestrator, monkeypatch
 ):
