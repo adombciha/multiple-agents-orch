@@ -3287,5 +3287,5 @@ class AgentOrchestrator:
             except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
                 raise RuntimeError(
                     f"Could not finish the completed run: {describe_error(error)}. "
-                    "Fix the cause, then run `continue` to retry."
+                    "Fix the cause, then use `run` to retry."
                 ) from error
