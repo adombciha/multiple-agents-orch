@@ -579,6 +579,162 @@ def test_legacy_config_migrates_removed_backends_but_keeps_manual_agy_model(
     )
 
 
+def _write_legacy_config(tmp_path):
+    config, _ = write_ai_company(tmp_path)
+    config["backends"]["manager"] = "grok"
+    config_path = tmp_path / ".ai-company" / "config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    return config_path
+
+
+def test_legacy_config_rewrite_is_fsynced_before_replace(tmp_path, no_git, monkeypatch):
+    config_path = _write_legacy_config(tmp_path)
+    real_fsync, real_replace = os.fsync, os.replace
+    synced, replaced = set(), {}
+
+    def fsync(fd):
+        synced.add(os.fstat(fd).st_ino)
+        real_fsync(fd)
+
+    def replace(src, dst):
+        replaced[Path(dst)] = os.stat(src).st_ino in synced
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+
+    app = AgentOrchestrator(tmp_path)
+    app.load_config_and_state()
+
+    assert replaced[app.config_path] is True
+    assert app.config_path == config_path
+    assert app.config["backends"]["manager"] != "grok"
+
+
+def test_legacy_config_rewrite_failure_raises_and_leaves_no_temp_file(
+    tmp_path, no_git, monkeypatch
+):
+    config_path = _write_legacy_config(tmp_path)
+    original = config_path.read_text(encoding="utf-8")
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == config_path:
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
+    monkeypatch.setattr(os, "replace", replace)
+    app = AgentOrchestrator(tmp_path)
+    before = sorted(path.name for path in config_path.parent.iterdir())
+
+    with pytest.raises(OSError, match="disk full"):
+        app.load_config_and_state()
+
+    assert sorted(path.name for path in config_path.parent.iterdir()) == before
+    assert config_path.read_text(encoding="utf-8") == original
+
+
+def test_legacy_config_rewrite_flushes_full_content_before_fsync_and_is_idempotent(
+    tmp_path, no_git, monkeypatch
+):
+    config_path = _write_legacy_config(tmp_path)
+    real_replace = os.replace
+    synced_sizes = {}
+    replaced_config_sizes = []
+
+    def fsync(fd):
+        stat = os.fstat(fd)
+        synced_sizes[stat.st_ino] = stat.st_size
+
+    def replace(src, dst):
+        dst_path = Path(dst)
+        if dst_path == config_path:
+            replaced_config_sizes.append(synced_sizes.get(os.stat(src).st_ino))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+
+    AgentOrchestrator(tmp_path).load_config_and_state()
+
+    persisted_bytes = config_path.read_bytes()
+    assert len(replaced_config_sizes) == 1
+    assert replaced_config_sizes[0] == len(persisted_bytes) > 0
+    assert json.loads(persisted_bytes.decode("utf-8"))["backends"]["manager"] != "grok"
+
+    replaced_config_sizes.clear()
+    AgentOrchestrator(tmp_path).load_config_and_state()
+    assert replaced_config_sizes == []
+
+
+def test_legacy_config_rewrite_fsync_failure_propagates_and_cleans_temp_file(
+    tmp_path, no_git, monkeypatch
+):
+    config_path = _write_legacy_config(tmp_path)
+    original = config_path.read_text(encoding="utf-8")
+    real_replace = os.replace
+    replaced = []
+
+    def failing_fsync(fd):
+        raise OSError("io error")
+
+    def spy_replace(src, dst):
+        replaced.append(Path(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    monkeypatch.setattr(os, "replace", spy_replace)
+    app = AgentOrchestrator(tmp_path)
+    before = sorted(path.name for path in config_path.parent.iterdir())
+
+    with pytest.raises(OSError, match="io error"):
+        app.load_config_and_state()
+
+    assert config_path not in replaced
+    assert sorted(path.name for path in config_path.parent.iterdir()) == before
+    assert config_path.read_text(encoding="utf-8") == original
+
+
+def test_load_config_and_state_missing_config_does_not_create_config_or_temp_files(
+    tmp_path, no_git, monkeypatch
+):
+    ai_dir = tmp_path / ".ai-company"
+    ai_dir.mkdir()
+    (ai_dir / "state.json").write_text(
+        json.dumps({"state": "PLANNING"}), encoding="utf-8"
+    )
+    real_replace = os.replace
+    replaced = []
+
+    def spy_replace(src, dst):
+        replaced.append(Path(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy_replace)
+    app = AgentOrchestrator(tmp_path)
+    app.load_config_and_state()
+
+    assert not app.config_path.exists()
+    assert app.config_path not in replaced
+    assert not [path for path in ai_dir.iterdir() if path.name.startswith("tmp")]
+
+
+def test_legacy_config_rewrite_succeeds_while_execution_lock_is_held(tmp_path, no_git):
+    config_path = _write_legacy_config(tmp_path)
+    runner = AgentOrchestrator(tmp_path)
+    reader = AgentOrchestrator(tmp_path)
+
+    with runner.execution_lock():
+        reader.load_config_and_state()
+
+    assert reader.config["backends"]["manager"] != "grok"
+    assert (
+        json.loads(config_path.read_text(encoding="utf-8"))["backends"]["manager"]
+        != "grok"
+    )
+
+
 def test_legacy_config_migration_keeps_user_route_order():
     custom = {
         "role_model_routes": {
