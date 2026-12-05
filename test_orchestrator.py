@@ -24,6 +24,7 @@ from orchestrator.core import backends, brain, cloud_routing, gpt, roster, scori
 from orchestrator.core import delivery as delivery_module
 from orchestrator.core import runlock as runlock_module
 from orchestrator.core.backends import quota_exhausted
+from orchestrator.core.config import migrate_legacy_config
 from orchestrator.core.delivery import deliver, delivery_preview
 from orchestrator.core.runlock import RunLock, RunLockBusy
 from orchestrator.core.state import DeliveryRepairQueued
@@ -576,6 +577,81 @@ def test_legacy_config_migrates_removed_backends_but_keeps_manual_agy_model(
     assert "grok" not in (tmp_path / ".ai-company" / "config.json").read_text(
         encoding="utf-8"
     )
+
+
+def test_legacy_config_migration_keeps_user_route_order():
+    custom = {
+        "role_model_routes": {
+            "manager": [["agy", "auto:gemini-flash-medium"], ["codex", "auto"]],
+            "developer_junior": [["agy", "model-a"]],
+        }
+    }
+
+    assert migrate_legacy_config(custom) == custom
+    assert migrate_legacy_config(
+        {"role_model_routes": {"ra": [["grok", "grok-4.5"]]}}
+    ) == {"role_model_routes": {"ra": [["agy", "auto:gemini-flash-medium"]]}}
+
+
+def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_git):
+    config, _ = write_ai_company(tmp_path)
+    config["role_model_routes"]["manager"] = [
+        ["agy", "auto:gemini-flash-medium"],
+        ["codex", "auto"],
+    ]
+    config_path = tmp_path / ".ai-company" / "config.json"
+    original_text = json.dumps(config)
+    config_path.write_text(original_text, encoding="utf-8")
+
+    app = AgentOrchestrator(tmp_path)
+    app.load_config_and_state()
+
+    assert app.config["role_model_routes"]["manager"] == [
+        ["agy", "auto:gemini-flash-medium"],
+        ["codex", "auto"],
+    ]
+    assert config_path.read_text(encoding="utf-8") == original_text
+
+
+@pytest.mark.parametrize(
+    ("role", "routes", "expected"),
+    [
+        pytest.param("manager", [], [], id="empty-list-stays-empty"),
+        pytest.param(
+            "manager",
+            [["agy", "Gemini 3.5 Flash (Medium)"], ["codex", "gpt-5.6-luna"]],
+            [["agy", "auto:gemini-flash-medium"], ["codex", "auto"]],
+            id="old-models-mapped-without-reordering",
+        ),
+        pytest.param(
+            "manager",
+            [["claude", "claude-3-7-sonnet"], ["codex", "model-a"], ["agy", "auto"]],
+            [["codex", "model-a"], ["agy", "auto"]],
+            id="preferred-already-first-after-removal",
+        ),
+        pytest.param(
+            "manager",
+            [["claude", "claude-3-7-sonnet"], ["agy", "gpt-5.6-luna"]],
+            [["codex", "auto"], ["agy", "auto:gemini-flash-medium"]],
+            id="removal-restores-preferred-and-maps-old-model",
+        ),
+        pytest.param(
+            "custom_role",
+            [["grok", "grok-4.5"], ["agy", "model-a"]],
+            [["agy", "model-a"]],
+            id="role-without-default-route",
+        ),
+    ],
+)
+def test_legacy_config_route_migration_edge_cases(role, routes, expected):
+    values = {"role_model_routes": {role: routes}}
+    original = copy.deepcopy(values)
+
+    migrated = migrate_legacy_config(values)
+
+    assert migrated["role_model_routes"][role] == expected
+    assert migrate_legacy_config(migrated) == migrated
+    assert values == original
 
 
 def test_load_config_and_state_loads_config_and_state_from_files(tmp_path, no_git):
