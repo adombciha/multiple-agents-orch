@@ -12,6 +12,7 @@
 - API 關閉前會先等待 guard 和 native worker 結束，讓 pending 狀態寫回仍在運作的資料庫。
 - guard 異常死亡時，入口程序會先等待其 worker process group 125 秒，讓已開始排空的 worker 自行結束；仍存活才送出一次 SIGTERM，再等待原生關閉。一般異常回復最多約 250 秒；前景仍在 60 秒等待預算用盡時回報忙碌。若 worker 無法退出，入口程序繼續保留 API 與資料庫，不假裝已釋放資源。
 - guard 收到停止要求時，若 worker 在安裝 SIGTERM handler 前就被這次 SIGTERM 結束，視為正常停止並以 0 結束；worker 其他非零結束碼照實回傳。
+- guard 等待前景釋放資源或安靜期時以 time.sleep 輪詢停止旗標；signal handler 只設定旗標，不會因 threading.Event 的鎖而卡住。
 
 ## 部署
 
