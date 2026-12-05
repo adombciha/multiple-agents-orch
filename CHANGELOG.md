@@ -2,6 +2,7 @@
 
 ### Docs
 
+- The four translated READMEs now list `continue`, `pause`, `deliver`, `gui` and `reject` in their CLI reference table, and `verify_alignment.py` fails when a README's CLI reference table lists different commands from `README.md`.
 - `README_en.md` held the Traditional Chinese README, so it is now `README_zh-TW.md`. The language links in all five READMEs and the file list in `verify_alignment.py` use the new name.
 - `README.md` now says that `continue` refuses completed, failed and delivery-pending runs (it used to say `continue` showed the delivery preview). It also covers retrying with `run` after a failing final step, the pause when reloading config or state fails, and exit status 1 for failed locked commands under both `orchestrator.py` and `python3 -m orchestrator.main`.
 
