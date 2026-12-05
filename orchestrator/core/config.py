@@ -246,20 +246,17 @@ def migrate_legacy_config(values: dict) -> dict:
         ]
 
     for role, routes in migrated.get("role_model_routes", {}).items():
-        routes = [route for route in routes if route[0] not in removed]
-        routes = [
-            [
-                backend,
-                DEFAULT_CONFIG["model_tiers"].get(backend, [model])[0]
-                if model in old_models
-                else model,
-            ]
+        tiers = DEFAULT_CONFIG["model_tiers"]
+        kept = [
+            [backend, tiers.get(backend, [model])[0] if model in old_models else model]
             for backend, model in routes
+            if backend not in removed
         ]
+        dropped = len(kept) != len(routes)
         preferred = DEFAULT_CONFIG["role_model_routes"].get(role, [None])[0]
-        if preferred and (not routes or routes[0][0] != preferred[0]):
-            routes.insert(0, deepcopy(preferred))
-        migrated["role_model_routes"][role] = routes
+        if dropped and preferred and (not kept or kept[0][0] != preferred[0]):
+            kept.insert(0, deepcopy(preferred))
+        migrated["role_model_routes"][role] = kept
 
     for backend in removed:
         migrated.get("model_tiers", {}).pop(backend, None)
