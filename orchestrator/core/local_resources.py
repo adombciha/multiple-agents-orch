@@ -71,6 +71,8 @@ def _exit_code(returncode: int, stop_requested: bool) -> int:
     return returncode
 
 
+# Poll with time.sleep + is_set(): a signal handler sets stop_event, and Event.wait
+# holds a non-reentrant lock that set() would deadlock on.
 def supervise_worker(
     directory,
     command,
@@ -101,7 +103,7 @@ def supervise_worker(
             while not stop_event.is_set():
                 if not _try_lock(intent):
                     resume_after = time.monotonic() + idle_grace
-                    stop_event.wait(poll_interval)
+                    time.sleep(poll_interval)
                     continue
                 worker = None
                 try:
@@ -116,7 +118,7 @@ def supervise_worker(
                 finally:
                     _unlock(intent)
                 if worker is None:
-                    stop_event.wait(poll_interval)
+                    time.sleep(poll_interval)
                     continue
 
                 preempted = False
