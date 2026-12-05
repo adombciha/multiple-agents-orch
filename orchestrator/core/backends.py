@@ -686,6 +686,7 @@ def call_ollama(
             base64.b64encode(Path(path).read_bytes()).decode() for path in image_paths
         ]
 
+    url = orchestrator.config.get("ollama_url", "auto")
     try:
         url = f"{ollama_endpoint.resolve(orchestrator)}/api/chat"
         timeout = orchestrator.config.get("ollama_timeout", 1800)
@@ -714,8 +715,7 @@ def call_ollama(
         detail = ""
         if error_response is not None and error_response.status_code == 400:
             detail = f": {error_response.text.strip()[:500]}"
-        log_error(f"Failed to communicate with Ollama at {url}.")
-        log_error(f"Error detail: {e}{detail}")
+        log_error(f"Failed to communicate with Ollama at {url}: {e}{detail}")
         raise RuntimeError(f"Ollama connection failed: {e}{detail}") from e
 
 

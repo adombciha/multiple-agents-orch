@@ -4,13 +4,16 @@ import copy
 import json
 import subprocess
 import time
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 import requests
 
-from orchestrator.core import backends, ollama_endpoint
+from conftest import write_ai_company
+from orchestrator import AgentOrchestrator
+from orchestrator.core import backends, gpt, ollama_endpoint, telemetry
 from orchestrator.core.config import DEFAULT_CONFIG
 
 
@@ -259,3 +262,187 @@ def test_changing_config_discards_the_previous_endpoint_and_catalog(app, monkeyp
     assert ollama_endpoint.resolve(app) == "http://explicit.example:11434"
     assert not hasattr(app, "_resolved_ollama_url")
     assert not hasattr(app, "_installed_ollama_models_cache")
+
+
+@pytest.mark.parametrize(
+    "call, model, prefix",
+    [
+        (backends.call_ollama, "qwen3:8b", "Ollama"),
+        (gpt.call, "gpt-oss:20b", "GPT Ollama"),
+    ],
+)
+def test_missing_endpoint_is_reported_as_connection_failure(
+    app, monkeypatch, call, model, prefix
+):
+    post = Mock(side_effect=AssertionError("No inference is allowed"))
+    monkeypatch.setattr(ollama_endpoint, "available", Mock(return_value=False))
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: None)
+    monkeypatch.setattr(backends.requests, "post", post)
+
+    message = f"^{prefix} connection failed: No Ollama endpoint detected"
+    with pytest.raises(RuntimeError, match=message) as excinfo:
+        call(app, "prompt", None, "developer", model)
+    assert isinstance(excinfo.value.__cause__, requests.ConnectionError)
+    post.assert_not_called()
+
+
+def test_call_ollama_dispatches_gpt_oss_and_reports_missing_endpoint(app, monkeypatch):
+    post = Mock(side_effect=AssertionError("No inference is allowed"))
+    monkeypatch.setattr(ollama_endpoint, "available", Mock(return_value=False))
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: None)
+    monkeypatch.setattr(backends.requests, "post", post)
+
+    with pytest.raises(
+        RuntimeError, match="^GPT Ollama connection failed: No Ollama endpoint detected"
+    ) as excinfo:
+        backends.call_ollama(app, "prompt", None, "developer_senior", "gpt-oss:20b")
+    assert isinstance(excinfo.value.__cause__, requests.ConnectionError)
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "call, model, prefix",
+    [
+        (backends.call_ollama, "qwen3:8b", "Ollama"),
+        (gpt.call, "gpt-oss:20b", "GPT Ollama"),
+    ],
+)
+def test_omitted_ollama_url_defaults_to_auto_in_error_log(
+    app, monkeypatch, capsys, call, model, prefix
+):
+    app.config.pop("ollama_url", None)
+    monkeypatch.setattr(ollama_endpoint, "available", Mock(return_value=False))
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: None)
+    monkeypatch.setattr(
+        backends.requests,
+        "post",
+        Mock(side_effect=AssertionError("No inference is allowed")),
+    )
+
+    with pytest.raises(
+        RuntimeError, match=f"^{prefix} connection failed: No Ollama endpoint detected"
+    ):
+        call(app, "prompt", None, "developer", model)
+
+    output = capsys.readouterr().out
+    assert any(
+        f"Failed to communicate with {prefix} at auto: No Ollama endpoint detected"
+        in line
+        for line in output.splitlines()
+    )
+
+
+def test_http_error_after_auto_resolution_logs_resolved_url(app, monkeypatch, capsys):
+    monkeypatch.setattr(
+        ollama_endpoint, "available", lambda url: "localhost" not in url
+    )
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: "192.0.2.20")
+
+    bad_request = Mock(status_code=400, text='{"error":"context exceeded"}')
+    bad_request.raise_for_status.side_effect = requests.HTTPError(
+        "400 Client Error", response=bad_request
+    )
+    server_error = Mock(status_code=500, text="internal error")
+    server_error.raise_for_status.side_effect = requests.HTTPError(
+        "500 Server Error", response=server_error
+    )
+    monkeypatch.setattr(
+        backends.requests, "post", Mock(side_effect=[bad_request, server_error])
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^Ollama connection failed: 400 Client Error: \{\"error\":\"context exceeded\"\}$",
+    ):
+        backends.call_ollama(app, "prompt", None, "manager", "qwen3:8b")
+
+    with pytest.raises(
+        RuntimeError, match=r"^GPT Ollama connection failed: 500 Server Error$"
+    ):
+        gpt.call(app, "prompt", None, "developer", "gpt-oss:20b")
+
+    lines = capsys.readouterr().out.splitlines()
+    assert any(
+        "Failed to communicate with Ollama at http://192.0.2.20:11434/api/chat: "
+        '400 Client Error: {"error":"context exceeded"}' in line
+        for line in lines
+    )
+    assert any(
+        "Failed to communicate with GPT Ollama at http://192.0.2.20:11434/api/chat: "
+        "500 Server Error" in line
+        for line in lines
+    )
+
+
+@pytest.mark.parametrize(
+    "call, model, prefix",
+    [
+        (backends.call_ollama, "qwen3:8b", "Ollama"),
+        (gpt.call, "gpt-oss:20b", "GPT Ollama"),
+    ],
+)
+def test_explicit_ollama_url_logs_configured_target_on_connection_error(
+    app, monkeypatch, capsys, call, model, prefix
+):
+    app.config["ollama_url"] = "http://explicit.example:11434/"
+    monkeypatch.setattr(
+        ollama_endpoint,
+        "available",
+        Mock(side_effect=AssertionError("Explicit URL must not probe")),
+    )
+    monkeypatch.setattr(
+        backends.requests,
+        "post",
+        Mock(side_effect=requests.ConnectionError("refused")),
+    )
+
+    with pytest.raises(RuntimeError, match=f"^{prefix} connection failed: refused$"):
+        call(app, "prompt", None, "developer", model)
+
+    output = capsys.readouterr().out
+    assert any(
+        f"Failed to communicate with {prefix} at http://explicit.example:11434/api/chat: refused"
+        in line
+        for line in output.splitlines()
+    )
+
+
+def test_fallback_error_list_and_telemetry_record_missing_endpoint_cause(
+    tmp_path, no_git, monkeypatch
+):
+    run_id = uuid.uuid4().hex
+    write_ai_company(
+        tmp_path,
+        config_overrides={"ollama_url": "auto", "ollama_router_enabled": False},
+        state_overrides={"run_id": run_id},
+    )
+    orch = AgentOrchestrator(tmp_path)
+    orch.load_config_and_state()
+
+    monkeypatch.setattr(
+        backends,
+        "discover_ollama_chat_models",
+        Mock(return_value={"gpt-oss:20b": {}, "qwen3:8b": {}}),
+    )
+    monkeypatch.setattr(ollama_endpoint, "available", Mock(return_value=False))
+    monkeypatch.setattr(ollama_endpoint, "get_windows_host_ip", lambda: None)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        orch.call_agent_ollama_fallback("developer_senior", "implement feature")
+
+    message = str(excinfo.value)
+    assert (
+        "gpt-oss:20b: GPT Ollama connection failed: No Ollama endpoint detected"
+        in message
+    )
+    assert "qwen3:8b: Ollama connection failed: No Ollama endpoint detected" in message
+
+    usage_lines = (
+        (orch.ai_dir / "llm_usage.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    records = [json.loads(line) for line in usage_lines]
+    assert [(r["model"], r["success"], r["error_category"]) for r in records] == [
+        ("gpt-oss:20b", False, "RuntimeError"),
+        ("qwen3:8b", False, "RuntimeError"),
+    ]
+    assert telemetry.worker_call_evidence(orch) == []
