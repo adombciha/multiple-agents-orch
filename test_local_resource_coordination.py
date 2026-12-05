@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -327,6 +328,44 @@ def test_requested_stop_keeps_worker_failure_exit_code(tmp_path):
     )
 
     assert result == 3
+
+
+@pytest.mark.parametrize("held", ["foreground", "resource"])
+def test_outer_poll_never_waits_on_the_stop_event_a_signal_handler_sets(tmp_path, held):
+    import fcntl
+
+    class LockFreeStop(threading.Event):
+
+        def wait(self, timeout=None):
+            raise AssertionError(
+                "wait() takes the Event lock; a signal handler calling set() would deadlock"
+            )
+
+    directory = tmp_path / "locks"
+    directory.mkdir()
+    stop = LockFreeStop()
+
+    def stop_soon():
+        time.sleep(0.05)
+        stop.set()
+
+    with (directory / "resource.lock").open("a+b") as resource:
+        # "foreground" takes the busy-intent path, "resource" the idle path.
+        if held == "foreground":
+            holder = foreground_slot(directory, timeout=0)
+        else:
+            fcntl.flock(resource, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            holder = nullcontext()
+        with holder:
+            threading.Thread(target=stop_soon, daemon=True).start()
+            result = supervise_worker(
+                directory,
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                poll_interval=0.01,
+                stop_event=stop,
+            )
+
+    assert result == 0
 
 
 @pytest.mark.parametrize("timeout", [-1, float("inf"), float("nan")])
