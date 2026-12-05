@@ -22,16 +22,17 @@ def _token_count(model: str | None, messages: list[dict]) -> tuple[int | None, s
 def _error_category(error: Exception | None) -> str | None:
     if error is None:
         return None
+    from orchestrator.core.backends import quota_exhausted
     from orchestrator.core.cloud_routing import ModelDiscoveryError
+    from orchestrator.core.state import ResponseContractError
 
     if isinstance(error, ModelDiscoveryError):
         return "discovery"
-    text = str(error).lower()
-    if any(
-        marker in text
-        for marker in ("quota", "rate limit", "429", "spending-limit", "token budget")
-    ):
+    if isinstance(error, ResponseContractError):
+        return "contract"
+    if quota_exhausted(error):
         return "quota"
+    text = str(error).lower()
     if "cancel" in type(error).__name__.lower() or "cancel" in text:
         return "cancelled"
     if "timeout" in text or "timed out" in text:

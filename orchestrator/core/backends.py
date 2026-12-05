@@ -1075,27 +1075,31 @@ def token_fallback_model(orchestrator, role: str, error: Exception) -> str | Non
     return None
 
 
+# 429 as a standalone status code, not inside paths, file names, IDs or numbers (#37).
+_STANDALONE_429 = re.compile(r"(?<![\w./\\-])429(?![\w/\\-]|\.\w)")
+
+
 def quota_exhausted(error: Exception) -> bool:
     from orchestrator.core.cloud_routing import ModelDiscoveryError
+    from orchestrator.core.state import ResponseContractError
 
-    if isinstance(error, ModelDiscoveryError):
+    if isinstance(error, (ModelDiscoveryError, ResponseContractError)):
         return False
     message = str(error).lower()
-    return any(
-        marker in message
-        for marker in (
-            "quota",
-            "rate limit",
-            "rate_limit",
-            "too many requests",
-            "429",
-            "insufficient credit",
-            "insufficient funds",
-            "usage limit",
-            "token budget",
-            "spending-limit",
-            "personal-team-blocked",
-        )
+    markers = (
+        "quota",
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "insufficient credit",
+        "insufficient funds",
+        "usage limit",
+        "token budget",
+        "spending-limit",
+        "personal-team-blocked",
+    )
+    return any(marker in message for marker in markers) or bool(
+        _STANDALONE_429.search(message)
     )
 
 
