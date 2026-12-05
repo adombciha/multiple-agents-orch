@@ -8430,6 +8430,203 @@ def test_run_workflow_does_not_step_past_delivery_gate():
     app.step.assert_not_called()
 
 
+def _unknown_state_app(tmp_path):
+    write_ai_company(tmp_path, state_overrides={"state": "TYPO_STATE"})
+    return AgentOrchestrator(tmp_path)
+
+
+def test_run_to_end_refuses_unknown_state_without_stepping(
+    tmp_path, no_git, monkeypatch
+):
+    app = _unknown_state_app(tmp_path)
+    monkeypatch.setattr(
+        app, "step", Mock(side_effect=AssertionError("step must not run"))
+    )
+
+    with pytest.raises(RuntimeError, match="Unknown workflow state 'TYPO_STATE'"):
+        app.run_to_end()
+
+    app.step.assert_not_called()
+    saved = json.loads((app.ai_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["state"] == "TYPO_STATE"
+    assert not app.human_report_path.exists()
+
+
+def test_step_raises_on_unknown_state(tmp_path, no_git):
+    app = _unknown_state_app(tmp_path)
+
+    with pytest.raises(RuntimeError, match="Unknown workflow state"):
+        app.step()
+
+
+def test_reset_recovers_from_unknown_state(tmp_path, no_git):
+    app = _unknown_state_app(tmp_path)
+    app.load_config_and_state()
+
+    orchestrator_main.clear_run_state(app, "PLANNING", discard_worktree=True)
+
+    assert app.state["state"] == "PLANNING"
+
+
+@pytest.mark.parametrize("command", ["run", "step"])
+def test_cli_run_and_step_exit_1_without_traceback_on_unknown_state(
+    tmp_path, no_git, monkeypatch, capsys, command
+):
+    app = _unknown_state_app(tmp_path)
+    before = app.state_path.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", command])
+
+    assert orchestrator_main.main() == 1
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "Unknown workflow state 'TYPO_STATE'" in output
+    assert "reset" in output
+    assert "Traceback" not in output
+    assert app.state_path.read_bytes() == before
+    assert not app.human_report_path.exists()
+
+
+def test_cli_continue_exits_1_on_unknown_state(tmp_path, no_git, monkeypatch, capsys):
+    app = _unknown_state_app(tmp_path)
+    before = app.state_path.read_bytes()
+    run_to_end = Mock()
+    monkeypatch.setattr(AgentOrchestrator, "run_to_end", run_to_end)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "continue"])
+
+    assert orchestrator_main.main() == 1
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "Unknown workflow state" in output
+    assert "Traceback" not in output
+    assert app.state_path.read_bytes() == before
+    run_to_end.assert_not_called()
+
+
+def test_cli_reset_recovers_from_unknown_state(tmp_path, no_git, monkeypatch):
+    app = _unknown_state_app(tmp_path)
+    app.request_path.write_text("stale task", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reset"])
+
+    assert (orchestrator_main.main() or 0) == 0
+
+    saved = json.loads(app.state_path.read_text(encoding="utf-8"))
+    assert saved["state"] == "PLANNING"
+    assert not app.request_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("state_overrides", "expected_pattern"),
+    [
+        ("MISSING_KEY", r"Unknown workflow state None"),
+        ({"state": None}, r"Unknown workflow state None"),
+        ({"state": ""}, r"Unknown workflow state ''"),
+        ({"state": "planning"}, r"Unknown workflow state 'planning'"),
+        (
+            {"state": "TYPO_STATE", "delivery": {"delivered": True}},
+            r"Unknown workflow state 'TYPO_STATE'",
+        ),
+    ],
+    ids=["missing-key", "none", "empty-string", "lowercase", "unknown-with-delivered"],
+)
+def test_run_to_end_rejects_invalid_and_missing_states_before_pause_or_delivery(
+    tmp_path, no_git, monkeypatch, state_overrides, expected_pattern
+):
+    if state_overrides == "MISSING_KEY":
+        _, state = write_ai_company(tmp_path)
+        state.pop("state", None)
+        (tmp_path / ".ai-company" / "state.json").write_text(
+            json.dumps(state), encoding="utf-8"
+        )
+    else:
+        write_ai_company(tmp_path, state_overrides=state_overrides)
+    app = AgentOrchestrator(tmp_path)
+    app.pause_request_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        app, "step", Mock(side_effect=AssertionError("step must not run"))
+    )
+
+    with pytest.raises(RuntimeError, match=expected_pattern):
+        app.run_to_end()
+
+    app.step.assert_not_called()
+    assert not app.human_report_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("state_value", "expected_pattern"),
+    [
+        (None, r"Unknown workflow state None"),
+        ("", r"Unknown workflow state ''"),
+        ("planning", r"Unknown workflow state 'planning'"),
+    ],
+    ids=["none", "empty-string", "lowercase"],
+)
+def test_step_rejects_none_empty_and_case_mismatched_states(
+    tmp_path, no_git, state_value, expected_pattern
+):
+    write_ai_company(tmp_path, state_overrides={"state": state_value})
+    app = AgentOrchestrator(tmp_path)
+
+    with pytest.raises(RuntimeError, match=expected_pattern):
+        app.step()
+
+
+def test_run_to_end_pauses_instead_of_looping_when_step_writes_unknown_state(
+    tmp_path, no_git, monkeypatch
+):
+    write_ai_company(tmp_path, state_overrides={"state": "PLANNING"})
+    app = AgentOrchestrator(tmp_path)
+
+    def write_unknown():
+        app.state["state"] = "CORRUPT_STAGE"
+        app.save_state()
+
+    monkeypatch.setattr(app, "step_planning", write_unknown)
+
+    app.run_to_end()
+
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["human_review_source"] == "Orchestrator"
+    assert "Unknown workflow state 'CORRUPT_STAGE'" in app.state["human_review_details"]
+    assert app.human_report_path.exists()
+
+
+@pytest.mark.parametrize(
+    "state_overrides",
+    [
+        {
+            "state": "WAITING_FOR_OWNER",
+            "human_review_source": "Owner",
+            "resume_state": "PLANNING",
+            "pass_state": "PLANNING",
+        },
+        {"state": "FAILED"},
+        {"state": "COMPLETED", "delivery": {"delivered": True}},
+    ],
+    ids=["waiting-for-owner", "failed", "delivered-completed"],
+)
+def test_known_non_stepping_states_keep_existing_run_and_step_behavior(
+    tmp_path, no_git, monkeypatch, state_overrides
+):
+    write_ai_company(tmp_path, state_overrides=state_overrides)
+    app = AgentOrchestrator(tmp_path)
+    if state_overrides["state"] == "COMPLETED":
+        monkeypatch.setattr(app, "step_completed", Mock())
+
+    assert app.step() is True
+
+    monkeypatch.setattr(
+        app, "step", Mock(side_effect=AssertionError("step must not run"))
+    )
+    app.run_to_end()
+    app.step.assert_not_called()
+
+
 def test_run_to_end_finishes_the_completed_state_once(
     initialized_orchestrator, monkeypatch
 ):
