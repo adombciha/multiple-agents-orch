@@ -4,6 +4,8 @@ import importlib.util
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,16 +122,16 @@ def test_entrypoint_drains_guard_before_stopping_api(monkeypatch):
         def wait(self):
             events.append(f"wait {self.name}")
 
+    started = []
+
     def start(command, **kwargs):
-        return Process("api" if command[0] == "/app/start-all.sh" else "guard")
+        started.append("api" if command[0] == "/app/start-all.sh" else "guard")
+        return Process(started[-1])
 
     class Event:
 
         def is_set(self):
-            return False
-
-        def wait(self, _):
-            return True
+            return "guard" in started
 
     class Response:
         status = 200
@@ -156,6 +158,86 @@ def test_entrypoint_drains_guard_before_stopping_api(monkeypatch):
         "terminate api",
         "wait api",
     ]
+
+
+def test_entrypoint_never_waits_on_the_stop_event_a_signal_handler_sets(monkeypatch):
+    module = load_script("hindsight_local_entrypoint")
+    events = []
+    sleeps = []
+    requests = []
+
+    class LockFreeStop(threading.Event):
+
+        def wait(self, timeout=None):
+            raise AssertionError(
+                "wait() takes the Event lock; a signal handler calling set() would deadlock"
+            )
+
+    stop = LockFreeStop()
+
+    class Process:
+
+        def __init__(self, name):
+            self.name = name
+            self.pid = 12345
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append(f"terminate {self.name}")
+
+        def wait(self):
+            events.append(f"wait {self.name}")
+
+    def start(command, **kwargs):
+        if command[0] == "/app/start-all.sh":
+            return Process("api")
+        threading.Thread(
+            target=lambda: (time.sleep(0.05), stop.set()), daemon=True
+        ).start()
+        return Process("guard")
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    def urlopen(*_, **__):
+        requests.append(1)
+        if len(requests) == 1:
+            raise OSError("not ready")
+        return Response()
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        time.sleep(0.01)
+
+    # Replace the module's reference only: Thread.start() uses threading.Event.
+    monkeypatch.setattr(module, "threading", SimpleNamespace(Event=lambda: stop))
+    monkeypatch.setattr(
+        module, "time", SimpleNamespace(monotonic=time.monotonic, sleep=fake_sleep)
+    )
+    monkeypatch.setattr(module.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(module.subprocess, "Popen", start)
+    monkeypatch.setattr(module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(module, "os", SimpleNamespace(environ={}))
+    monkeypatch.setattr(
+        module, "_drain_orphans", lambda group: events.append("drain orphans")
+    )
+    assert module.main() == 0
+    assert events == [
+        "terminate guard",
+        "wait guard",
+        "drain orphans",
+        "terminate api",
+        "wait api",
+    ]
+    assert 0.5 in sleeps and 0.2 in sleeps
 
 
 def test_orphan_drain_waits_for_native_backstop_before_sending_one_term(monkeypatch):
