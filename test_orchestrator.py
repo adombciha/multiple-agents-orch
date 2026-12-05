@@ -7345,7 +7345,7 @@ def test_run_to_end_raises_runtime_error_when_completed_final_step_fails(
         app.run_to_end()
 
     assert "quota exhausted" in str(excinfo.value)
-    assert "continue" in str(excinfo.value)
+    assert "`run` to retry" in str(excinfo.value)
     assert excinfo.value.__cause__ is cause
     assert "human_review_details" not in app.state
     assert app.state["state"] == "COMPLETED"
@@ -7388,13 +7388,24 @@ def test_cli_run_exits_1_with_retry_hint_when_completed_final_step_fails(
     captured = capsys.readouterr()
     output = captured.out + captured.err
     assert "quota exhausted" in output
-    assert "continue" in output
+    assert "`run` to retry" in output
     assert "Traceback" not in output
     state = json.loads(
         (tmp_path / ".ai-company" / "state.json").read_text(encoding="utf-8")
     )
     assert state["state"] == "COMPLETED"
     assert "human_review_details" not in state
+
+    # the hint must hold: with delivery still pending, `run` picks the remaining work up
+    # again (a delivered run has nothing left, and `run` just says so)
+    state["delivery"] = {"delivered": False, "report_done": True}
+    (tmp_path / ".ai-company" / "state.json").write_text(
+        json.dumps(state), encoding="utf-8"
+    )
+    retried = Mock()
+    monkeypatch.setattr(AgentOrchestrator, "step", lambda self: retried())
+    assert not orchestrator_main.main()
+    retried.assert_called_once()
 
 
 def _record_status_writes(app, monkeypatch):
