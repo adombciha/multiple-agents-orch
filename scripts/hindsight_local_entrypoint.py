@@ -70,7 +70,9 @@ def main():
                 pass
             if time.monotonic() >= deadline:
                 raise RuntimeError("Hindsight API readiness timed out")
-            stop.wait(0.5)
+            # The signal handler sets stop; Event.wait() holds a non-reentrant lock
+            # and could deadlock it, so poll.
+            time.sleep(0.5)
         if stop.is_set():
             return 0
         if api.poll() is not None:
@@ -96,7 +98,10 @@ def main():
             ],
             start_new_session=True,
         )
-        while not stop.wait(0.2):
+        while True:
+            time.sleep(0.2)
+            if stop.is_set():
+                break
             if api.poll() is not None or guard.poll() is not None:
                 exit_code = 1
                 break
