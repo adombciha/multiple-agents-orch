@@ -1428,6 +1428,228 @@ def test_gpt_oss_truncation_retry_keeps_think_off_after_think_fallback(
     assert requests_sent[2]["options"]["num_predict"] == 16384
 
 
+def test_gpt_oss_subsequent_call_after_think_fallback_never_sends_think(
+    initialized_orchestrator, monkeypatch
+):
+    rejected = Mock(status_code=400)
+    rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
+    replies = []
+    for content in (
+        '{"sections":[{"path":"README_ja.md","content":"cut-1',
+        json.dumps({"sections": [{"path": "README_ja.md", "content": "first"}]}),
+        '{"sections":[{"path":"README_ja.md","content":"cut-2',
+        json.dumps({"sections": [{"path": "README_ja.md", "content": "second"}]}),
+        json.dumps({"sections": [{"path": "README_ja.md", "content": "other"}]}),
+    ):
+        reply = Mock(status_code=200)
+        reply.json.return_value = {"message": {"content": content}}
+        replies.append(reply)
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        if "think" in json and json["model"] == "gpt-oss:20b":
+            return rejected
+        return replies.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+    prompt = 'Machine contract: {"target_files":["README_ja.md"]}\n[SECTION_EDIT_START: README_ja.md]'
+
+    first = backends.call_ollama(
+        initialized_orchestrator, prompt, role="developer_senior", model="gpt-oss:20b"
+    )
+    second = backends.call_ollama(
+        initialized_orchestrator, prompt, role="developer_senior", model="gpt-oss:20b"
+    )
+    other_model = backends.call_ollama(
+        initialized_orchestrator, prompt, role="developer_senior", model="gpt-oss:120b"
+    )
+
+    assert "first" in first
+    assert "second" in second
+    assert "other" in other_model
+    assert [
+        (sent["model"], "think" in sent, sent["options"]["num_predict"])
+        for sent in requests_sent
+    ] == [
+        ("gpt-oss:20b", True, 8192),
+        ("gpt-oss:20b", False, 8192),
+        ("gpt-oss:20b", False, 16384),
+        ("gpt-oss:20b", False, 8192),
+        ("gpt-oss:20b", False, 16384),
+        ("gpt-oss:120b", True, 8192),
+    ]
+
+
+def test_gpt_oss_file_mode_truncation_retry_after_think_fallback(
+    initialized_orchestrator, monkeypatch
+):
+    initialized_orchestrator.config["ollama_num_predict"] = 12000
+    rejected = Mock(status_code=400)
+    rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
+    replies = []
+    for content in (
+        '{"files":[{"path":"app.py","content":"partial',
+        json.dumps({"files": [{"path": "app.py", "content": "print(1)"}]}),
+    ):
+        reply = Mock(status_code=200)
+        reply.json.return_value = {"message": {"content": content}}
+        replies.append(reply)
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        return rejected if "think" in json else replies.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    result = backends.call_ollama(
+        initialized_orchestrator,
+        "write app.py",
+        role="developer_senior",
+        model="gpt-oss:20b",
+    )
+
+    assert result == "[FILE_START: app.py]\nprint(1)\n[FILE_END: app.py]"
+    assert ["think" in sent for sent in requests_sent] == [True, False, False]
+    assert requests_sent[2]["options"]["num_predict"] == 24000
+    assert requests_sent[2]["format"] == gpt.FILE_RESPONSE_SCHEMA
+
+
+def test_gpt_oss_truncation_retry_http_error_after_think_fallback_omits_think(
+    initialized_orchestrator, monkeypatch
+):
+    rejected = Mock(status_code=400)
+    rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
+    truncated = Mock(status_code=200)
+    truncated.json.return_value = {
+        "message": {"content": '{"files":[{"path":"app.py","content":"cut'}
+    }
+    server_error = Mock(status_code=500)
+    server_error.raise_for_status.side_effect = requests.HTTPError("500 Server Error")
+    responses = [rejected, truncated, server_error]
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        return responses.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    with pytest.raises(
+        RuntimeError, match="GPT Ollama connection failed: 500 Server Error"
+    ):
+        backends.call_ollama(
+            initialized_orchestrator,
+            "write app.py",
+            role="developer_senior",
+            model="gpt-oss:20b",
+        )
+
+    assert ["think" in sent for sent in requests_sent] == [True, False, False]
+    assert requests_sent[2]["options"]["num_predict"] == 16384
+
+
+def test_gpt_oss_second_400_after_think_fallback_fails_without_extra_retry(
+    initialized_orchestrator, monkeypatch
+):
+    first_400 = Mock(status_code=400)
+    first_400.raise_for_status.side_effect = requests.HTTPError("400 First Error")
+    second_400 = Mock(status_code=400)
+    second_400.raise_for_status.side_effect = requests.HTTPError("400 Bad Request")
+    responses = [first_400, second_400]
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        return responses.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    with pytest.raises(
+        RuntimeError, match="GPT Ollama connection failed: 400 Bad Request"
+    ):
+        backends.call_ollama(
+            initialized_orchestrator,
+            "write app.py",
+            role="developer_senior",
+            model="gpt-oss:20b",
+        )
+
+    assert ["think" in sent for sent in requests_sent] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("think_value", "no_think_models"),
+    [
+        (None, set()),
+        (False, set()),
+        ("", set()),
+        ("high", {"gpt-oss:20b"}),
+    ],
+)
+def test_gpt_oss_400_without_think_sent_does_not_retry(
+    initialized_orchestrator, monkeypatch, think_value, no_think_models
+):
+    initialized_orchestrator.config["ollama_think"] = think_value
+    initialized_orchestrator._ollama_no_think_models = set(no_think_models)
+    bad_request = Mock(status_code=400)
+    bad_request.raise_for_status.side_effect = requests.HTTPError("400 Bad Request")
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        return bad_request
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    with pytest.raises(
+        RuntimeError, match="GPT Ollama connection failed: 400 Bad Request"
+    ):
+        backends.call_ollama(
+            initialized_orchestrator,
+            "write app.py",
+            role="developer_senior",
+            model="gpt-oss:20b",
+        )
+
+    assert len(requests_sent) == 1
+    assert "think" not in requests_sent[0]
+
+
+def test_gpt_oss_non_truncation_error_after_think_fallback_does_not_retry(
+    initialized_orchestrator, monkeypatch
+):
+    rejected = Mock(status_code=400)
+    rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
+    invalid_path = Mock(status_code=200)
+    invalid_path.json.return_value = {
+        "message": {
+            "content": json.dumps(
+                {"sections": [{"path": "other.md", "content": "wrong"}]}
+            )
+        }
+    }
+    responses = [rejected, invalid_path]
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(dict(json))
+        return responses.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    with pytest.raises(RuntimeError, match="outside task contract"):
+        backends.call_ollama(
+            initialized_orchestrator,
+            'Machine contract: {"target_files":["README_ja.md"]}\n[SECTION_EDIT_START: README_ja.md]',
+            role="developer_senior",
+            model="gpt-oss:20b",
+        )
+
+    assert ["think" in sent for sent in requests_sent] == [True, False]
+
+
 def test_call_ollama_uses_dynamically_selected_model(
     initialized_orchestrator, monkeypatch
 ):
