@@ -12,6 +12,9 @@ READMES = (
     "README_ru.md",
     "README_zh-CN.md",
 )
+CLI_TABLE_ROW = re.compile(
+    r"^\|\s*`([a-z][\w-]*)`\s*\|\s*`python3 orchestrator\.py ", re.MULTILINE
+)
 
 
 def inventory(text):
@@ -50,6 +53,7 @@ def check_readmes(root):
     root = Path(root)
     errors, inventories = [], {}
     commands = {}
+    table_commands = {}
     for name in READMES:
         try:
             text = (root / name).read_text(encoding="utf-8")
@@ -57,6 +61,7 @@ def check_readmes(root):
             commands[name] = set(
                 re.findall(r"python3 orchestrator\.py ([a-z][\w-]*)", text)
             )
+            table_commands[name] = set(CLI_TABLE_ROW.findall(text))
         except (OSError, UnicodeError) as error:
             errors.append(f"{name}: {error}")
             continue
@@ -72,6 +77,7 @@ def check_readmes(root):
                     errors.append(f"{name}: missing local link target {link}")
     if READMES[0] in inventories:
         reference_examples, reference_links, _ = inventories[READMES[0]]
+        reference_table = table_commands[READMES[0]]
         for name, (examples, links, _) in inventories.items():
             for language, example in (reference_examples - examples).elements():
                 errors.append(
@@ -81,6 +87,12 @@ def check_readmes(root):
                 errors.append(f"{name}: missing shared link: {link}")
             for command in commands[READMES[0]] - commands[name]:
                 errors.append(f"{name}: missing CLI command: {command}")
+            for command in sorted(reference_table - table_commands[name]):
+                errors.append(f"{name}: CLI reference table missing command: {command}")
+            for command in sorted(table_commands[name] - reference_table):
+                errors.append(
+                    f"{name}: CLI reference table has extra command: {command}"
+                )
     return errors
 
 
@@ -90,7 +102,7 @@ def main():
         print(error)
     if not errors:
         print(
-            "README examples, code fences and shared links checked. Translation meaning and remote URLs require separate review."
+            "README examples, code fences, shared links and CLI reference table commands checked. Translation meaning and remote URLs require separate review."
         )
     return int(bool(errors))
 
