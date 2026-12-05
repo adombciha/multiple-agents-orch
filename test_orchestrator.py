@@ -8430,6 +8430,44 @@ def test_run_workflow_does_not_step_past_delivery_gate():
     app.step.assert_not_called()
 
 
+def _unknown_state_app(tmp_path):
+    write_ai_company(tmp_path, state_overrides={"state": "TYPO_STATE"})
+    return AgentOrchestrator(tmp_path)
+
+
+def test_run_to_end_refuses_unknown_state_without_stepping(
+    tmp_path, no_git, monkeypatch
+):
+    app = _unknown_state_app(tmp_path)
+    monkeypatch.setattr(
+        app, "step", Mock(side_effect=AssertionError("step must not run"))
+    )
+
+    with pytest.raises(RuntimeError, match="Unknown workflow state 'TYPO_STATE'"):
+        app.run_to_end()
+
+    app.step.assert_not_called()
+    saved = json.loads((app.ai_dir / "state.json").read_text(encoding="utf-8"))
+    assert saved["state"] == "TYPO_STATE"
+    assert not app.human_report_path.exists()
+
+
+def test_step_raises_on_unknown_state(tmp_path, no_git):
+    app = _unknown_state_app(tmp_path)
+
+    with pytest.raises(RuntimeError, match="Unknown workflow state"):
+        app.step()
+
+
+def test_reset_recovers_from_unknown_state(tmp_path, no_git):
+    app = _unknown_state_app(tmp_path)
+    app.load_config_and_state()
+
+    orchestrator_main.clear_run_state(app, "PLANNING", discard_worktree=True)
+
+    assert app.state["state"] == "PLANNING"
+
+
 def test_run_to_end_finishes_the_completed_state_once(
     initialized_orchestrator, monkeypatch
 ):
