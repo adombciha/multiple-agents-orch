@@ -423,16 +423,9 @@ class AgentOrchestrator:
 
         migrated_config = migrate_legacy_config(loaded_config)
         if migrated_config != loaded_config:
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self.config_path.parent, delete=False
-            ) as f:
-                temp_path = Path(f.name)
-                try:
-                    json.dump(migrated_config, f, indent=2)
-                except Exception:
-                    temp_path.unlink(missing_ok=True)
-                    raise
-            os.replace(temp_path, self.config_path)
+            from orchestrator.core.scoring import _write_atomic
+
+            _write_atomic(self.config_path, json.dumps(migrated_config, indent=2))
             loaded_config = migrated_config
 
         self.config = merge_defaults(DEFAULT_CONFIG, loaded_config)

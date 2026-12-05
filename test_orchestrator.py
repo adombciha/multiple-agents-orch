@@ -579,6 +579,62 @@ def test_legacy_config_migrates_removed_backends_but_keeps_manual_agy_model(
     )
 
 
+def _write_legacy_config(tmp_path):
+    config, _ = write_ai_company(tmp_path)
+    config["backends"]["manager"] = "grok"
+    config_path = tmp_path / ".ai-company" / "config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    return config_path
+
+
+def test_legacy_config_rewrite_is_fsynced_before_replace(tmp_path, no_git, monkeypatch):
+    config_path = _write_legacy_config(tmp_path)
+    real_fsync, real_replace = os.fsync, os.replace
+    synced, replaced = set(), {}
+
+    def fsync(fd):
+        synced.add(os.fstat(fd).st_ino)
+        real_fsync(fd)
+
+    def replace(src, dst):
+        replaced[Path(dst)] = os.stat(src).st_ino in synced
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+
+    app = AgentOrchestrator(tmp_path)
+    app.load_config_and_state()
+
+    assert replaced[app.config_path] is True
+    assert app.config_path == config_path
+    assert app.config["backends"]["manager"] != "grok"
+
+
+def test_legacy_config_rewrite_failure_raises_and_leaves_no_temp_file(
+    tmp_path, no_git, monkeypatch
+):
+    config_path = _write_legacy_config(tmp_path)
+    original = config_path.read_text(encoding="utf-8")
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == config_path:
+            raise OSError("disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
+    monkeypatch.setattr(os, "replace", replace)
+    app = AgentOrchestrator(tmp_path)
+    before = sorted(path.name for path in config_path.parent.iterdir())
+
+    with pytest.raises(OSError, match="disk full"):
+        app.load_config_and_state()
+
+    assert sorted(path.name for path in config_path.parent.iterdir()) == before
+    assert config_path.read_text(encoding="utf-8") == original
+
+
 def test_legacy_config_migration_keeps_user_route_order():
     custom = {
         "role_model_routes": {
