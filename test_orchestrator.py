@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
+import requests
 
 import orchestrator
 import orchestrator.main as orchestrator_main
@@ -1392,6 +1393,39 @@ def test_gpt_oss_retries_truncated_json_with_larger_output_limit(
 
     assert "fixed" in result
     assert post.call_args_list[1].kwargs["json"]["options"]["num_predict"] == 16384
+
+
+def test_gpt_oss_truncation_retry_keeps_think_off_after_think_fallback(
+    initialized_orchestrator, monkeypatch
+):
+    rejected = Mock(status_code=400)
+    rejected.raise_for_status.side_effect = requests.HTTPError("400 Client Error")
+    replies = []
+    for content in (
+        '{"sections":[{"path":"README_ja.md","content":"unterminated',
+        json.dumps({"sections": [{"path": "README_ja.md", "content": "fixed"}]}),
+    ):
+        reply = Mock(status_code=200)
+        reply.json.return_value = {"message": {"content": content}}
+        replies.append(reply)
+    requests_sent = []
+
+    def fake_post(url, json=None, **kwargs):
+        requests_sent.append(json)
+        return rejected if "think" in json else replies.pop(0)
+
+    monkeypatch.setattr(gpt.requests, "post", fake_post)
+
+    result = backends.call_ollama(
+        initialized_orchestrator,
+        'Machine contract: {"target_files":["README_ja.md"]}\n[SECTION_EDIT_START: README_ja.md]',
+        role="developer_senior",
+        model="gpt-oss:20b",
+    )
+
+    assert "fixed" in result
+    assert ["think" in sent for sent in requests_sent] == [True, False, False]
+    assert requests_sent[2]["options"]["num_predict"] == 16384
 
 
 def test_call_ollama_uses_dynamically_selected_model(
