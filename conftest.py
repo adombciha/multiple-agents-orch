@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import requests
+import requests.adapters
 
 import orchestrator
 from orchestrator import DEFAULT_CONFIG, AgentOrchestrator
@@ -77,6 +79,19 @@ def skip_fsync(monkeypatch):
     made the suite ~30x slower than on CI. Tests that check fsync failure
     handling still patch os.fsync themselves."""
     monkeypatch.setattr(os, "fsync", lambda fd: None)
+
+
+@pytest.fixture(autouse=True)
+def block_real_http(monkeypatch):
+    """Tests must stay offline. A real Ollama on localhost:11434 used to be
+    reached through the router and reorder routes (issue #24). Fail every
+    requests transport call the way an absent server does; tests that need
+    HTTP mock requests.get/post or Session.request above this layer."""
+
+    def refuse(self, request, *args, **kwargs):
+        raise requests.ConnectionError(f"Tests are offline; blocked {request.url}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse)
 
 
 @pytest.fixture
