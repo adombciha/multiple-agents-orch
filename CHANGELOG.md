@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- When loading a legacy config, the migrated `config.json` is now fsynced before it replaces the original, so a crash or power loss right after the rewrite should not leave it empty or incomplete. If the replacement fails, the error is still raised and no temporary file is left in `.ai-company/`.
 - When confirming delivery in the GUI fails, for example because another process holds the execution lock or a git command fails, the worker error now gives the cause (`Delivery confirmation failed: ...`). It used to say "Git impact changed or the saved preview is invalid" even when nothing had changed. The preview is still regenerated and must be confirmed again.
 - When `deliver --confirm` fails, for example because another process holds the execution lock or a git command fails, the message now gives the cause. It used to say "Git impact changed during confirmation" even when nothing had changed. The exit status (1) and the re-shown preview are unchanged.
 - Loading the config no longer puts the default first backend back in front of a hand-edited `role_model_routes` entry (and duplicates it) and rewrites `config.json`. The default first route is now restored only when migration removes a `claude` or `grok` route from that role.
