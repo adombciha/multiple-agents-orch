@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- When no Ollama endpoint can be found (`ollama_url` is `auto` and neither loopback nor the Windows host answers), Ollama and gpt-oss calls now fail with `Ollama connection failed: No Ollama endpoint detected ...` (`GPT Ollama connection failed: ...` for gpt-oss). They used to fail with `cannot access local variable 'url'`, so owner reports and the usage log hid the cause, and the error was not a `RuntimeError`.
 - When loading a legacy config, the migrated `config.json` is now fsynced before it replaces the original, so a crash or power loss right after the rewrite should not leave it empty or incomplete. If the replacement fails, the error is still raised and no temporary file is left in `.ai-company/`.
 - When confirming delivery in the GUI fails, for example because another process holds the execution lock or a git command fails, the worker error now gives the cause (`Delivery confirmation failed: ...`). It used to say "Git impact changed or the saved preview is invalid" even when nothing had changed. The preview is still regenerated and must be confirmed again.
 - When `deliver --confirm` fails, for example because another process holds the execution lock or a git command fails, the message now gives the cause. It used to say "Git impact changed during confirmation" even when nothing had changed. The exit status (1) and the re-shown preview are unchanged.
