@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import types
@@ -34,6 +35,9 @@ from orchestrator.roles.manager import (
     is_requirements_json_response,
     render_requirements,
 )
+
+# Taken at import time: the no_git fixture replaces subprocess.run globally.
+REAL_SUBPROCESS_RUN = subprocess.run
 
 
 def approve_test_implementation(app):
@@ -7103,6 +7107,34 @@ def test_cli_rejects_concurrent_writer_without_changing_state(
     with RunLock(app.ai_dir, "continue"):
         assert orchestrator_main.main() == 1
 
+    assert app.state_path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ["-m", "orchestrator.main"],
+        [str(Path(__file__).resolve().parent / "orchestrator.py")],
+    ],
+    ids=["module", "script"],
+)
+def test_cli_entry_points_exit_1_when_command_fails(initialized_orchestrator, entry):
+    app = initialized_orchestrator
+    before = app.state_path.read_text(encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent)}
+
+    with RunLock(app.ai_dir, "continue"):
+        result = REAL_SUBPROCESS_RUN(
+            [sys.executable, *entry, "run"],
+            cwd=app.workspace,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Another command is running" in result.stdout + result.stderr
     assert app.state_path.read_text(encoding="utf-8") == before
 
 
