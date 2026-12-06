@@ -4,7 +4,6 @@ import ast
 import difflib
 import json
 import re
-import sys
 from pathlib import Path
 
 from orchestrator.core import acceptance, brain, roster, scoring
@@ -21,6 +20,11 @@ from orchestrator.roles.qa import qa_excerpt, qa_test_excerpt
 # Markdown file the user wants edited.
 _REFERENCE_BLOCK_RE = re.compile(
     r"<!-- REFERENCE-ONLY:START.*?-->.*?<!-- REFERENCE-ONLY:END -->", re.DOTALL
+)
+
+_MISSING_PLAN_ERROR = (
+    "Requirements or plan missing, so IMPLEMENTING cannot run. "
+    "Use 'reject' to re-plan the same request, or 'reset' to start over."
 )
 
 
@@ -1133,7 +1137,6 @@ class DeveloperAgent(BaseAgent):
             DeveloperCallLimitReached,
             ImplementationApprovalError,
             ResponseContractError,
-            log_error,
             log_header,
             log_info,
             log_success,
@@ -1145,8 +1148,7 @@ class DeveloperAgent(BaseAgent):
             not self.orchestrator.requirements_path.exists()
             or not self.orchestrator.plan_path.exists()
         ):
-            log_error("Requirements or Plan missing. Cannot implement.")
-            sys.exit(1)
+            raise RuntimeError(_MISSING_PLAN_ERROR)
 
         tasks = self.orchestrator.state.get("tasks", [])
         for task in tasks:
