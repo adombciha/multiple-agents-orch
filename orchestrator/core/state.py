@@ -2921,9 +2921,10 @@ class AgentOrchestrator:
             return False
         return True
 
-    def revision_task_id(self, prefix: str) -> str:
-        """Return f"{prefix}-{code_revisions}", or the next free number, so a new
-        revision task never reuses an earlier task's id or its per-task counters."""
+    def revision_task_id(self, prefix: str, start: int | None = None) -> str:
+        """Return f"{prefix}-{code_revisions}" (or `start` when given), or the next
+        free number, so a new revision task never reuses an earlier task's id or
+        its per-task counters."""
         used = {str(task.get("id", "")) for task in self.state.get("tasks", [])}
         for key in (
             "task_developer_calls",
@@ -2934,7 +2935,7 @@ class AgentOrchestrator:
             "task_backend_overrides",
         ):
             used.update(str(k) for k in (self.state.get(key) or {}))
-        number = int(self.state.get("code_revisions", 0))
+        number = int(self.state.get("code_revisions", 0)) if start is None else start
         while any(
             i == f"{prefix}-{number}" or i.startswith(f"{prefix}-{number}-")
             for i in used
@@ -2945,14 +2946,11 @@ class AgentOrchestrator:
     def queue_worktree_repair_task(self):
         """Queues a scoped RD task for a failed final worktree merge."""
         tasks = self.state.setdefault("tasks", [])
-        existing_ids = {task.get("id") for task in tasks}
-        revision = 1
-        while f"FIX-MERGE-{revision}" in existing_ids:
-            revision += 1
+        task_id = self.revision_task_id("FIX-MERGE", 1)
         conflict_files = self.state.pop("worktree_conflict_files", [])
         error = self.state.pop("worktree_merge_error", "Unknown Git merge failure.")
         task = {
-            "id": f"FIX-MERGE-{revision}",
+            "id": task_id,
             "description": f"Resolve the Git worktree merge failure before final cleanup:\n{error[:2000]}",
             "target_files": conflict_files,
             "output_contract": {
