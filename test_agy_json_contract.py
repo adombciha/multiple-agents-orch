@@ -260,6 +260,43 @@ def test_plan_mode_call_without_schema_forbids_commands(
     assert "finish tool" not in prompt
 
 
+def test_accept_edits_developer_call_gets_no_plan_mode_instruction(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.state["state"] = "IMPLEMENTING"
+    app.state["tasks"] = [{"id": "T1", "target_files": ["app.py"]}]
+    app.request_path.write_text("Implement app.py after owner approval.")
+    app.plan_path.write_text("Implement app.py using file blocks.")
+    app.record_implementation_approval("approve")
+    response = "[FILE_START: app.py]\nvalue = 1\n[FILE_END: app.py]"
+    run = Mock(return_value=agy_result(response))
+    monkeypatch.setattr(backends, "run_agy_stream", run)
+    app.call_agy("Task", role="developer_senior", model="test-model")
+    command = run.call_args.args[0]
+    assert command[command.index("--mode") + 1] == "accept-edits"
+    prompt = json.loads(run.call_args.kwargs["input"])["message"]["content"]
+    assert "Do not run commands" not in prompt
+    assert "Do not edit files directly" in prompt
+
+
+def test_schema_call_carries_no_commands_instruction_exactly_once(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    run = Mock(return_value=agy_result('{"use_sales": false}'))
+    monkeypatch.setattr(backends, "run_agy_stream", run)
+    app.call_agy(
+        "Decide",
+        role="manager",
+        model="test-model",
+        response_schema=SALES_SELECTION_SCHEMA,
+    )
+    prompt = json.loads(run.call_args.kwargs["input"])["message"]["content"]
+    assert prompt.count("Do not run commands") == 1
+    assert prompt.count("structured-response stage") == 1
+
+
 def test_direct_agy_route_passes_schema_and_does_not_fallback_on_empty(
     initialized_orchestrator, monkeypatch
 ):
