@@ -1,6 +1,7 @@
 """Verify automatic delivery repair using temporary Git repositories and no models."""
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -330,3 +331,79 @@ def test_gui_delivery_starts_queued_repair_without_merging(
     run.assert_called_once()
     cleanup.assert_not_called()
     assert app.state["state"] == "IMPLEMENTING"
+
+
+@pytest.mark.parametrize("setup", ["unpresented", "preview_missing", "preview_changed"])
+def test_delivery_messages_name_an_existing_cli_command(
+    delivery_app, monkeypatch, capsys, setup
+):
+    app = delivery_app
+    if setup == "preview_missing":
+        app.state.update(delivery_preview_presented=True)
+        app.state.pop("delivery_preview", None)
+        app.save_state()
+    elif setup == "preview_changed":
+        preview = app.present_delivery_preview(app.create_delivery_preview())
+        app.confirm_delivery(preview, "merge")
+        monkeypatch.setattr(
+            app,
+            "validate_delivery_preview",
+            Mock(side_effect=RuntimeError("changed")),
+        )
+
+    capsys.readouterr()
+    app.step_waiting_for_delivery()
+    out = capsys.readouterr().out
+
+    assert "'preview'" not in out
+    assert "python3 orchestrator.py deliver" in out
+    cmds = re.findall(r"python3 orchestrator\.py ([a-z][a-z-]*)", out)
+    assert cmds
+    parser = cli._build_parser()
+    for cmd in cmds:
+        parser.parse_args([cmd])
+
+
+def run_cli(monkeypatch, capsys, argv):
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", *argv])
+    capsys.readouterr()
+    code = cli.main() or 0
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("setup", ["unpresented", "preview_missing", "preview_changed"])
+def test_command_named_by_delivery_message_works_in_that_state(
+    delivery_app, monkeypatch, capsys, setup
+):
+    app = delivery_app
+    feature = app.agent_workspace()
+    (feature / "answer.py").write_text("ANSWER = 2\n")
+    git(feature, "commit", "-am", "feature")
+    expected = "ANSWER = 2\n"
+    if setup == "preview_missing":
+        app.state.update(delivery_preview_presented=True)
+        app.save_state()
+    elif setup == "preview_changed":
+        preview = app.present_delivery_preview(app.create_delivery_preview())
+        app.confirm_delivery(preview, "merge")
+        expected = "ANSWER = 3\n"
+        (feature / "answer.py").write_text(expected)
+        git(feature, "commit", "-am", "changed after confirmation")
+    master = git(app.workspace, "rev-parse", "master")
+    capsys.readouterr()
+    app.step_waiting_for_delivery()
+    assert "python3 orchestrator.py deliver" in capsys.readouterr().out
+    monkeypatch.chdir(app.workspace)
+
+    code, out = run_cli(monkeypatch, capsys, ["deliver"])
+
+    assert code == 0, out
+    assert "answer.py" in out
+    assert git(app.workspace, "rev-parse", "master") == master
+    confirm = re.search(r"python3 orchestrator\.py (deliver --confirm [0-9a-f]+)", out)
+    assert confirm, out
+
+    code, out = run_cli(monkeypatch, capsys, confirm.group(1).split())
+
+    assert code == 0, out
+    assert (app.workspace / "answer.py").read_text() == expected
