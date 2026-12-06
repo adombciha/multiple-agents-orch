@@ -974,7 +974,7 @@ def test_run_command_success_returns_stdout_and_stderr(
         cwd=initialized_orchestrator.workspace,
         stdout=orchestrator.subprocess.PIPE,
         stderr=orchestrator.subprocess.PIPE,
-        text=True,
+        errors="replace",
         timeout=1800,
         check=False,
     )
