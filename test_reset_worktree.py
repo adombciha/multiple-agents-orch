@@ -209,6 +209,41 @@ def test_reset_entry_removes_dirty_worktree_only_after_backup(
     assert json.loads(app.state_path.read_text())["state"] == "PLANNING"
 
 
+def _assert_replanned_with_backup(app):
+    state = json.loads(app.state_path.read_text())
+    assert state["state"] == "PLANNING" and state["tasks"] == []
+    assert app.request_path.read_text() == "Old request"
+    assert not (app.ai_dir / "worktree").exists()
+    assert len(list((app.workspace / ".ai-company-archive").glob("reset-*"))) == 1
+
+
+def test_cli_reject_backs_up_dirty_worktree_and_keeps_request(dirty_app, monkeypatch):
+    import subprocess
+    import sys
+
+    app = dirty_app
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject"])
+    assert (main() or 0) == 0
+    _assert_replanned_with_backup(app)
+    probe = subprocess.run(
+        ["git", "rev-parse", "--verify", "refs/heads/ai-feature-branch"],
+        cwd=app.workspace,
+        capture_output=True,
+        check=False,
+    )
+    assert probe.returncode != 0
+
+
+def test_gui_replan_from_failed_backs_up_dirty_worktree(dirty_app):
+    from orchestrator.gui import GuiService
+
+    app = dirty_app
+    result = GuiService(app.workspace).reset(keep_request=True)
+    assert result["state"] == "PLANNING"
+    _assert_replanned_with_backup(app)
+
+
 def test_worktree_changed_during_backup_is_preserved(dirty_app, monkeypatch):
     app = dirty_app
     run = app.run_command
