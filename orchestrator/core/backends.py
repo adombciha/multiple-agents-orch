@@ -839,20 +839,29 @@ def run_agy_stream(cmd, **kwargs):
     return run_model_cli(cmd, stream_result=True, **kwargs)
 
 
-def _feed_stdin(process, text):
+def _feed_stdin(process, text, stop):
     """Write the whole prompt and close stdin from a thread.
 
     communicate() only writes input passed on its first call, so a prompt larger
     than the pipe buffer was cut off when the 1 s poll timed out (issue #48).
     """
-    pipe, process.stdin = process.stdin, None  # keep communicate() from closing it
-    if pipe is None:
+    if process.stdin is None:
         return
+    # Encode in the caller's thread: an encoding error must reach the caller, not
+    # leave the CLI running on an empty prompt.
+    try:
+        data = (
+            text.encode(process.stdin.encoding, process.stdin.errors) if text else b""
+        )
+    except UnicodeError:
+        stop()  # never let the CLI run on a missing or partial prompt
+        raise
+    pipe, process.stdin = process.stdin, None  # keep communicate() from closing it
 
     def write():
         try:
-            if text:
-                pipe.buffer.write(text.encode(pipe.encoding, pipe.errors))
+            if data:
+                pipe.buffer.write(data)
             pipe.close()
         except (
             OSError
@@ -905,7 +914,7 @@ def run_model_cli(
     if orchestrator is not None:
         orchestrator._active_model_call = True
     try:
-        _feed_stdin(process, input)
+        _feed_stdin(process, input, stop)
         while True:
             if orchestrator is not None:
                 orchestrator.check_model_cancellation()
