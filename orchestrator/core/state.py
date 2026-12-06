@@ -1646,7 +1646,7 @@ class AgentOrchestrator:
                     cwd=exec_cwd,
                     stdout=subprocess.PIPE if capture else None,
                     stderr=subprocess.PIPE if capture else None,
-                    text=True,
+                    errors="replace",  # text mode; undecodable bytes become U+FFFD
                     timeout=timeout,
                     check=False,
                 )
@@ -1693,7 +1693,7 @@ class AgentOrchestrator:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                errors="replace",  # text mode; bad bytes become U+FFFD
                 env={**os.environ, "PYTHONUNBUFFERED": "1"},
                 start_new_session=os.name == "posix",
             )
