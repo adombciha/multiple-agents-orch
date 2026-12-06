@@ -9,9 +9,10 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 import requests
@@ -838,6 +839,39 @@ def run_agy_stream(cmd, **kwargs):
     return run_model_cli(cmd, stream_result=True, **kwargs)
 
 
+def _feed_stdin(process, text, stop):
+    """Write the whole prompt and close stdin from a thread.
+
+    communicate() only writes input passed on its first call, so a prompt larger
+    than the pipe buffer was cut off when the 1 s poll timed out (issue #48).
+    """
+    if process.stdin is None:
+        return
+    # Encode in the caller's thread: an encoding error must reach the caller, not
+    # leave the CLI running on an empty prompt.
+    try:
+        data = (
+            text.encode(process.stdin.encoding, process.stdin.errors) if text else b""
+        )
+    except UnicodeError:
+        stop()  # never let the CLI run on a missing or partial prompt
+        raise
+    pipe, process.stdin = process.stdin, None  # keep communicate() from closing it
+
+    def write():
+        try:
+            if data:
+                pipe.buffer.write(data)
+            pipe.close()
+        except (
+            OSError
+        ):  # BrokenPipeError: the CLI exited; its exit code and stderr report why
+            with suppress(OSError):
+                pipe.close()
+
+    threading.Thread(target=write, daemon=True).start()
+
+
 def run_model_cli(
     cmd,
     *,
@@ -877,10 +911,10 @@ def run_model_cli(
 
     deadline = time.monotonic() + timeout
     finished_at = None
-    pending_input = input
     if orchestrator is not None:
         orchestrator._active_model_call = True
     try:
+        _feed_stdin(process, input, stop)
         while True:
             if orchestrator is not None:
                 orchestrator.check_model_cancellation()
@@ -888,16 +922,13 @@ def run_model_cli(
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(cmd, timeout)
             try:
-                stdout, stderr = process.communicate(
-                    input=pending_input, timeout=min(1, remaining)
-                )
+                stdout, stderr = process.communicate(timeout=min(1, remaining))
                 if orchestrator is not None:
                     orchestrator.check_model_cancellation()
                 return subprocess.CompletedProcess(
                     cmd, process.returncode, stdout, stderr
                 )
             except subprocess.TimeoutExpired as error:
-                pending_input = None
                 output = error.output or b""
                 if isinstance(output, bytes):
                     output = output.decode("utf-8", errors="replace")
