@@ -1,8 +1,10 @@
 """Explicit reset backs up dirty work before removing only its owned worktree."""
 
 import copy
+import hashlib
 import json
 import re
+import subprocess
 import tarfile
 from unittest.mock import Mock
 
@@ -486,3 +488,83 @@ def test_cli_reject_without_worktree_mode_keeps_request_and_refuses_orphan_dir(
     )
     assert (ai_dir / "request.md").read_text(encoding="utf-8") == "Old request"
     assert (orphan / "untracked.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def _stage_latin1(app):
+    wt = app.ai_dir / "worktree"
+    staged = "caf\xe9 staged\n".encode("latin-1")
+    working = "caf\xe9 working\n".encode("latin-1")
+    (wt / "tracked.txt").write_bytes(staged)
+    git(wt, "add", "tracked.txt")
+    (wt / "tracked.txt").write_bytes(working)
+    return staged, working
+
+
+def test_reset_backup_patches_restore_non_utf8_staged_and_working_bytes(
+    dirty_app, tmp_path
+):
+    app = dirty_app
+    staged, working = _stage_latin1(app)
+    clear_run_state(app, "PLANNING", discard_worktree=True)
+    (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
+    for name in ("index.patch", "working.patch"):
+        assert b"\xef\xbf\xbd" not in (archive / name).read_bytes()
+    restore = tmp_path / "restored"
+    git(
+        tmp_path,
+        "clone",
+        "-b",
+        "ai-feature-branch",
+        str(archive / "branch.bundle"),
+        str(restore),
+    )
+    git(restore, "apply", "--cached", str(archive / "index.patch"))
+    shown = subprocess.run(
+        ["git", "show", ":tracked.txt"], cwd=restore, capture_output=True, check=True
+    )
+    assert shown.stdout == staged
+    git(restore, "checkout", "--", "tracked.txt")
+    git(restore, "apply", str(archive / "working.patch"))
+    assert (restore / "tracked.txt").read_bytes() == working
+
+
+def test_reset_backup_manifest_patch_hashes_match_file_bytes(dirty_app, tmp_path):
+    app = dirty_app
+    _stage_latin1(app)
+    clear_run_state(app, "PLANNING", discard_worktree=True)
+    (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
+    manifest = json.loads((archive / "manifest.json").read_text())
+    for name in ("index.patch", "working.patch"):
+        data = (archive / name).read_bytes()
+        assert manifest["patches"][name] == hashlib.sha256(data).hexdigest()
+    assert b"caf\xe9 staged" in (archive / "index.patch").read_bytes()
+
+
+def _assert_diff_failure_preserves(app, tmp_path):
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        clear_run_state(app, "PLANNING", discard_worktree=True)
+    assert app.state["state"] == "FAILED"
+    assert (app.ai_dir / "worktree" / "new.bin").exists()
+    assert "ai-feature-branch" in git(tmp_path, "branch", "--list")
+
+
+def test_reset_backup_diff_failure_preserves_worktree(dirty_app, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("diff failed")
+
+    monkeypatch.setattr(AgentOrchestrator, "_checked_git_bytes", boom)
+    _assert_diff_failure_preserves(dirty_app, tmp_path)
+
+
+def test_reset_backup_nonzero_git_diff_becomes_runtime_error(
+    dirty_app, tmp_path, monkeypatch
+):
+    real = subprocess.run
+
+    def fake(args, *a, **kw):
+        if args[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(args, 128, b"", b"fatal: boom")
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr("orchestrator.core.state.subprocess.run", fake)
+    _assert_diff_failure_preserves(dirty_app, tmp_path)

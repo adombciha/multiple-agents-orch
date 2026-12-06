@@ -917,6 +917,22 @@ class AgentOrchestrator:
             )
         return self._git_stdout(output)
 
+    @staticmethod
+    def _checked_git_bytes(args: list[str], cwd: Path) -> bytes:
+        """Raw git stdout for content that must round-trip byte for byte (no decoding)."""
+        try:
+            result = subprocess.run(
+                ["git", *args], cwd=cwd, capture_output=True, timeout=1800, check=False
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"Git command timed out for {' '.join(args)}: {error}"
+            ) from error
+        if result.returncode != 0:
+            stderr = result.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Git command failed for {' '.join(args)}: {stderr}")
+        return result.stdout
+
     def _delivery_workspace(self) -> Path:
         if not self.has_git:
             raise RuntimeError("Git delivery check failed: no Git repository.")
@@ -2685,12 +2701,12 @@ class AgentOrchestrator:
             )
             patches = {}
             for name, options in (("index.patch", ["--cached"]), ("working.patch", [])):
-                content = self._checked_git_output(
+                content = self._checked_git_bytes(
                     ["diff", "--binary", "--no-ext-diff", "--no-textconv", *options],
                     wt_path,
                 )
-                (directory / name).write_text(content, encoding="utf-8")
-                patches[name] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                (directory / name).write_bytes(content)
+                patches[name] = hashlib.sha256(content).hexdigest()
             reports = directory / "run"
             reports.mkdir()
             for path in self.ai_dir.iterdir():
