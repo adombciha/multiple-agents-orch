@@ -1,10 +1,12 @@
 """Revision fix tasks must not reuse an earlier task's id (and its per-task state)."""
 
+import json
 from unittest.mock import Mock
 
 import pytest
 
 from orchestrator import main as orchestrator_main
+from orchestrator.core import backends, delivery
 
 REJECTED = '{"status":"REJECTED","feedback":["fix it"],"process_feedback":[]}'
 
@@ -336,3 +338,224 @@ def test_first_worktree_repair_task_ignores_code_revisions(initialized_orchestra
     app.state["worktree_conflict_files"] = ["a.py"]
 
     assert app.queue_worktree_repair_task()["id"] == "FIX-MERGE-1"
+
+
+def test_queue_worktree_repair_task_skips_plain_fix_merge_and_persists_action_items(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.state["tasks"] = [_done("T-1"), _done("FIX-MERGE-1")]
+    app.state["worktree_conflict_files"] = ["a.py"]
+    app.state["worktree_merge_error"] = "conflict details"
+
+    second = app.queue_worktree_repair_task()
+
+    assert second["id"] == "FIX-MERGE-2"
+    assert second["target_files"] == ["a.py"]
+    assert "conflict details" in second["description"]
+    assert "worktree_conflict_files" not in app.state
+    assert "worktree_merge_error" not in app.state
+    saved_items = json.loads(app.action_items_path.read_text(encoding="utf-8"))
+    assert [t["id"] for t in saved_items] == ["T-1", "FIX-MERGE-1", "FIX-MERGE-2"]
+
+    # A subsequent failure with no optional conflict metadata still gets the next id.
+    third = app.queue_worktree_repair_task()
+    assert third["id"] == "FIX-MERGE-3"
+    assert third["target_files"] == []
+    assert "Unknown Git merge failure." in third["description"]
+
+
+@pytest.mark.parametrize(
+    ("state_key", "entry_value"),
+    [
+        ("task_developer_calls", 6),
+        ("task_contract_failures", {"agy/m": {"count": 1}}),
+        ("task_error_signatures", ["sig-1"]),
+        ("task_failed_model_routes", ["agy/m"]),
+        ("task_developer_promotions", {"developer_junior": "developer_middle"}),
+        ("task_backend_overrides", "codex"),
+    ],
+)
+def test_queue_worktree_repair_task_respects_split_child_in_all_per_task_dicts(
+    initialized_orchestrator, state_key, entry_value
+):
+    app = initialized_orchestrator
+    app.state["tasks"] = [_done("T-1")]
+    app.state[state_key] = {"FIX-MERGE-1-2": entry_value}
+    app.state["worktree_conflict_files"] = ["a.py"]
+
+    assert app.queue_worktree_repair_task()["id"] == "FIX-MERGE-2"
+
+
+def test_queue_worktree_repair_task_ignores_higher_prefix_digits_and_other_prefixes(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.state["tasks"] = [
+        _done("T-1"),
+        _done("FIX-MERGE-10"),
+        _done("FIX-MERGE-10-1"),
+        _done("FIX-DELIVERY-1"),
+        _done("FIX-REV-1"),
+        _done("FIX-QA-1"),
+    ]
+    app.state["task_developer_calls"] = {
+        "FIX-MERGE-10": 6,
+        "FIX-MERGE-10-1": 6,
+        "FIX-DELIVERY-1": 6,
+    }
+    app.state["worktree_conflict_files"] = ["a.py"]
+
+    assert app.queue_worktree_repair_task()["id"] == "FIX-MERGE-1"
+
+
+def test_revision_task_id_explicit_zero_start_overrides_code_revisions(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.state["code_revisions"] = 4
+    app.state["tasks"] = [_done("T-1")]
+
+    assert app.revision_task_id("FIX-MERGE", 0) == "FIX-MERGE-0"
+
+    app.state["tasks"].append(_done("FIX-MERGE-0-1"))
+    assert app.revision_task_id("FIX-MERGE", 0) == "FIX-MERGE-1"
+
+
+def test_second_merge_failure_via_manager_splits_with_fresh_call_budget(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.requirements_path.write_text("Fix merge conflicts.", encoding="utf-8")
+    app.plan_path.write_text("Plan.", encoding="utf-8")
+    (app.workspace / "a.py").write_text("a = 1\n", encoding="utf-8")
+    (app.workspace / "b.py").write_text("b = 1\n", encoding="utf-8")
+    app.config["use_worktree"] = False
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["developer_senior"] = [["codex", "auto"]]
+    app.state.update(
+        {
+            "state": "WAITING_FOR_DELIVERY",
+            "staffing": {"rd": {"senior": 1, "junior": 1}, "qa": {"senior": 1}},
+            "tasks": [_done("T-1"), _done("FIX-MERGE-1-1"), _done("FIX-MERGE-1-2")],
+            "task_developer_calls": {"FIX-MERGE-1-1": 6, "FIX-MERGE-1-2": 6},
+            "worktree_conflict_files": ["a.py", "b.py"],
+            "worktree_merge_error": "merge conflict",
+            "worktree_failure_stage": "merge",
+            "delivery_artifacts_prepared": True,
+            "changelog_written": True,
+            "delivery_preview": {"scheduled_operation": "merge"},
+            "delivery_preview_presented": True,
+            "delivery_confirmed": True,
+        }
+    )
+    monkeypatch.setattr(app.manager, "call_manager", Mock(return_value="summary"))
+    monkeypatch.setattr(
+        app.assistant, "generate_meeting_memory", Mock(return_value="memory")
+    )
+    monkeypatch.setattr(app.assistant, "generate_changelog", Mock(return_value=""))
+    monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=False))
+    monkeypatch.setattr(app, "validate_delivery_preview", Mock(return_value=True))
+    monkeypatch.setattr(
+        app.manager,
+        "_inspect_delivery_state",
+        Mock(return_value=("2 files changed", "diff", "")),
+    )
+
+    app.step_waiting_for_delivery()
+
+    assert app.state["state"] == "IMPLEMENTING"
+    assert app.state["tasks"][-1]["id"] == "FIX-MERGE-2"
+
+    monkeypatch.setattr(app, "prepare_implementation", Mock())
+    monkeypatch.setattr(backends, "backend_available", lambda _orch, b: b == "codex")
+
+    def fake_codex(prompt, system_prompt, role="", model=""):
+        target = (
+            "a.py" if "Target Files: a.py" in prompt or "`a.py`" in prompt else "b.py"
+        )
+        if "b.py" in prompt and "a.py" not in prompt:
+            target = "b.py"
+        elif "a.py" in prompt and "b.py" not in prompt:
+            target = "a.py"
+        return f"[FILE_START: {target}]\nupdated = True\n[FILE_END: {target}]"
+
+    codex_mock = Mock(side_effect=fake_codex)
+    monkeypatch.setattr(app, "call_codex", codex_mock)
+
+    app.step_implementing()
+
+    ids = [t["id"] for t in app.state["tasks"]]
+    assert ids == [
+        "T-1",
+        "FIX-MERGE-1-1",
+        "FIX-MERGE-1-2",
+        "FIX-MERGE-2-1",
+        "FIX-MERGE-2-2",
+    ]
+    assert codex_mock.call_count == 2
+    assert app.state["state"] == "TESTING"
+    assert app.state["task_developer_calls"]["FIX-MERGE-1-1"] == 6
+    assert app.state["task_developer_calls"]["FIX-MERGE-1-2"] == 6
+    assert app.state["task_developer_calls"]["FIX-MERGE-2-1"] == 1
+    assert app.state["task_developer_calls"]["FIX-MERGE-2-2"] == 1
+
+
+def test_delivery_deliver_repeated_merge_failures_queue_unique_fix_merge_ids(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.has_git = True
+    app.config["use_worktree"] = True
+    app.state.update(
+        {
+            "state": "COMPLETED",
+            "tasks": [_done("T-1"), _done("FIX-MERGE-1-1"), _done("FIX-MERGE-1-2")],
+            "task_developer_calls": {"FIX-MERGE-1-1": 6, "FIX-MERGE-1-2": 6},
+            "delivery": {"delivered": False, "token": "abcdef123456"},
+            "worktree_conflict_files": ["a.py"],
+            "worktree_merge_error": "second merge conflict",
+        }
+    )
+    monkeypatch.setattr(
+        delivery,
+        "delivery_preview",
+        Mock(
+            return_value={
+                "target": "master",
+                "feature_head": "abc123",
+                "workspace_changes": [],
+                "files": ["a.py"],
+                "diff_stat": "1 file changed",
+                "changelog_entry": "",
+                "operation": "merge",
+                "token": "abcdef123456",
+            }
+        ),
+    )
+    monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=False))
+
+    assert delivery.deliver(app, "abcdef123456") is False
+
+    ids = [t["id"] for t in app.state["tasks"]]
+    assert ids[-1] == "FIX-MERGE-2"
+    assert len(ids) == len(set(ids))
+    assert app.state["state"] == "IMPLEMENTING"
+    assert app.state["delivery"]["token"] is None
+    assert app.state["delivery"]["preview"] == ""
+    assert app.merge_failure_path.read_text(encoding="utf-8") == "second merge conflict"
+
+
+def test_fix_delivery_numbering_stays_independent_of_fix_merge_and_code_revisions(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    (app.workspace / "app.py").write_text("x = 1  \n", encoding="utf-8")
+    app.state["code_revisions"] = 4
+    app.state["tasks"] = [_done("T-1"), _done("FIX-MERGE-1"), _done("FIX-MERGE-2")]
+    error = RuntimeError(
+        "Git delivery check failed for diff --check master:\napp.py:1: trailing whitespace."
+    )
+
+    assert app.queue_delivery_content_repair(error) is True
+    assert app.state["tasks"][-1]["id"] == "FIX-DELIVERY-1"
