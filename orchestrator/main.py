@@ -454,7 +454,7 @@ def apply_review_decision(
             orchestrator.state["code_revisions"] = n
             orchestrator.state.setdefault("tasks", []).append(
                 {
-                    "id": f"HUMAN-REVIEW-{n}",
+                    "id": orchestrator.revision_task_id("HUMAN-REVIEW"),
                     "description": f"Implement human review revisions:\n{orchestrator.state.get('human_review_details', '')[:2000]}",
                     "target_files": orchestrator.relevant_target_files(
                         orchestrator.state.get("human_review_details", "")

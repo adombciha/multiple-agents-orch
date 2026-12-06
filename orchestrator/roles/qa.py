@@ -673,7 +673,7 @@ class QAAgent(BaseAgent):
             if self.orchestrator.state["code_revisions"] < max_rev:
                 self.orchestrator.state["code_revisions"] += 1
                 self.orchestrator.state["state"] = "IMPLEMENTING"
-                fix_task_id = f"FIX-QA-{self.orchestrator.state['code_revisions']}"
+                fix_task_id = self.orchestrator.revision_task_id("FIX-QA")
                 self.orchestrator.state["tasks"].append(
                     {
                         "id": fix_task_id,
