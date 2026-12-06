@@ -469,3 +469,175 @@ def test_reviewer_pauses_when_untracked_diff_is_unreadable(review_app, monkeypat
 )
 def test_unquote_git_path(quoted, path):
     assert unquote_git_path(quoted) == path
+
+
+@pytest.mark.parametrize(
+    "quoted,path",
+    [
+        ("", ""),
+        ('"', '"'),
+        ('""', ""),
+        ('"unclosed', '"unclosed'),
+        ('unclosed"', 'unclosed"'),
+        ('"back\\\\slash.py"', "back\\slash.py"),
+        ('"a\\ab\\bf\\fn\\nr\\rt\\tv\\v"', "a\ab\bf\fn\nr\rt\tv\v"),
+        (
+            '"sub dir/\\350\\252\\252\\"\\346\\230\\216\\t\\346\\252\\224.py"',
+            'sub dir/說"明\t檔.py',
+        ),
+    ],
+)
+def test_unquote_git_path_edge_cases(quoted, path):
+    assert unquote_git_path(quoted) == path
+
+
+@pytest.mark.parametrize("quote_path", ["true", "false"])
+def test_reviewer_sees_quotes_tabs_nested_empty_and_raw_quotepath(
+    tmp_path, monkeypatch, quote_path
+):
+    git(tmp_path, "init", "-b", "master")
+    git(tmp_path, "config", "user.name", "Offline Test")
+    git(tmp_path, "config", "user.email", "offline@example.com")
+    git(tmp_path, "config", "core.quotePath", quote_path)
+    (tmp_path / ".gitignore").write_text(".ai-company*\nbrain.db*\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "shared baseline")
+
+    app = AgentOrchestrator(tmp_path)
+    app.init_project()
+    worktree = app.ai_dir / "worktree"
+    git(tmp_path, "worktree", "add", "-b", "ai-feature-branch", str(worktree))
+
+    files = {
+        'q"uote.py': "QUOTED_NAME = 1\n",
+        "tab\tx.py": "TABBED_NAME = 1\n",
+        "back\\slash.py": "BACKSLASH_NAME = 1\n",
+        'sub dir/說"明\t檔.py': "NESTED_SPECIAL = 1\n",
+        "-dash.py": "DASH_PREFIX = 1\n",
+        "empty spaced.md": "",
+    }
+    for name, content in files.items():
+        path = worktree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    expected_status = git(worktree, "status", "--short", "--untracked-files=all")
+    app.requirements_path.write_text("Add untracked files with special names")
+    app.plan_path.write_text("Implement requested files")
+    app.test_results_path.write_text("Tests passed in feature worktree")
+    specialists = Mock(return_value="")
+    monkeypatch.setattr(app, "consult_specialists", specialists)
+    call = Mock(return_value=json.dumps(APPROVED))
+    monkeypatch.setattr(app, "call_agent", call)
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network")),
+    )
+
+    app.step_reviewing_code()
+
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
+    prompt = call.call_args.args[1]
+    specialist_ctx = specialists.call_args.kwargs["context"]
+    assert f"Git Status (includes untracked files):\n{expected_status}" in prompt
+    for text in (prompt, specialist_ctx):
+        untracked = text.split("Untracked File Diffs:\n", 1)[1]
+        assert "QUOTED_NAME = 1" in untracked
+        assert "TABBED_NAME = 1" in untracked
+        assert "BACKSLASH_NAME = 1" in untracked
+        assert "NESTED_SPECIAL = 1" in untracked
+        assert "DASH_PREFIX = 1" in untracked
+        assert "empty spaced.md" in untracked
+
+
+@pytest.mark.parametrize(
+    "status_stdout,failing_path,failure_result",
+    [
+        (
+            '?? "missing \\"file\\".py"\n',
+            'missing "file".py',
+            (1, "stdout:\n\nstderr:\nerror: Could not access\n"),
+        ),
+        (
+            '?? "\\350\\252\\252\\346\\230\\216.md"\n',
+            "說明.md",
+            (1, "stdout:\n   \n\t\nstderr:\n"),
+        ),
+        (
+            "?? bad.py\n",
+            "bad.py",
+            (128, "stdout:\npartial output\nstderr:\nfatal: bad object\n"),
+        ),
+        (
+            '?? ok.py\n?? "second bad.py"\n',
+            "second bad.py",
+            (128, "stdout:\n\nstderr:\nfatal: permission denied\n"),
+        ),
+    ],
+)
+def test_reviewer_pauses_on_untracked_diff_error_variants_and_recovers(
+    review_app, monkeypatch, status_stdout, failing_path, failure_result
+):
+    app = review_app
+    app.has_git = True
+    no_index_paths = []
+    fail_mode = True
+
+    def command(args, **kwargs):
+        if args[1] == "merge-base":
+            return 0, "baseline"
+        if args[1] == "status":
+            return 0, f"stdout:\n{status_stdout}stderr:\n"
+        if "--no-index" in args:
+            target = args[-1]
+            no_index_paths.append(target)
+            if fail_mode and target == failing_path:
+                return failure_result
+            return 1, f"diff --git a/{target} b/{target}\n+OK = 1\n"
+        return 0, "diff"
+
+    monkeypatch.setattr(app, "run_command", command)
+
+    app.step_reviewing_code()
+
+    assert failing_path in no_index_paths
+    app.consult_specialists.assert_not_called()
+    app.call_agent.assert_not_called()
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["resume_state"] == app.state["pass_state"] == "REVIEWING_CODE"
+    assert "Git review evidence failed" in app.state["human_review_details"]
+    assert failing_path in app.state["human_review_details"]
+
+    # After the owner resolves the git read failure and retries, review completes.
+    fail_mode = False
+    assert apply_approve(app)
+    app.step_reviewing_code()
+    app.call_agent.assert_called_once()
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_reviewer_skips_no_index_when_status_has_only_tracked_entries(
+    review_app, monkeypatch
+):
+    app = review_app
+    app.has_git = True
+    commands = []
+
+    def command(args, **kwargs):
+        commands.append(args)
+        if args[1] == "merge-base":
+            return 0, "baseline"
+        if args[1] == "status":
+            return (
+                0,
+                "stdout:\nM  app.py\n M modified.py\nA  added.py\nR  old.py -> new.py\nstderr:\n",
+            )
+        return 0, "diff"
+
+    monkeypatch.setattr(app, "run_command", command)
+
+    app.step_reviewing_code()
+
+    assert not any("--no-index" in args for args in commands)
+    assert "Untracked File Diffs:\nNone" in app.call_agent.call_args.args[1]
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
