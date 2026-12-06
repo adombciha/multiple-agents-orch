@@ -95,12 +95,20 @@ def _parse_codex_catalog(output: str) -> dict[str, dict]:
     return models
 
 
+_PROHIBITED_MODEL_WORDS = frozenset({"fable", "carbon", "xhigh", "argon", "astra"})
+# The Carbon orchestrator's ID names no family ("Orchestrator (Carbon)" does); its
+# Neon and Argon siblings are other models, so match its exact words, not "orchestrator".
+_CARBON_ORCHESTRATOR_WORDS = ("gemini", "pro", "orchestrator")
+
+
 def cloud_model_allowed(model: str | None) -> bool:
-    return bool(model and model != "auto" and not model.startswith("auto:")) and not {
-        "fabel",
-        "argon",
-        "astra",
-    }.intersection(re.findall(r"[a-z0-9]+", model.casefold()))
+    if not model or model == "auto" or model.startswith("auto:"):
+        return False
+    words = tuple(re.findall(r"[a-z0-9]+", model.casefold()))
+    return (
+        not _PROHIBITED_MODEL_WORDS.intersection(words)
+        and words != _CARBON_ORCHESTRATOR_WORDS
+    )
 
 
 def codex_model_allowed_for_role(role: str, model: str | None) -> bool:

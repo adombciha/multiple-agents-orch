@@ -13,8 +13,13 @@ from orchestrator.core import backends, cloud_routing
         "gpt-6-astra",
         "gpt-9-astra-preview",
         "Gemini Argon (High)",
-        "claude-fabel-5-5-high",
-        "Claude (Fabel)",
+        "claude-fable-5-2",
+        "Claude (Fable)",
+        "gemini-4-carbon-high",
+        "gemini-pro-orchestrator",
+        "Orchestrator (Carbon)",
+        "gemini-4-neon-xhigh",
+        "Gemini 4 Neon (XHigh)",
         "GPT-6-ASTRA",
         None,
         "auto",
@@ -22,6 +27,23 @@ from orchestrator.core import backends, cloud_routing
 )
 def test_prohibited_families_and_unresolved_defaults_are_not_allowed(model):
     assert not cloud_routing.cloud_model_allowed(model)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gemini-4-neon-high",
+        "gemini-4-hydrogen-high",
+        "claude-sonnet-5-5-high",
+        "gpt-6-luna",
+        "gemini-3.8-flash-medium",
+        # The Carbon orchestrator is blocked by its exact ID; its Neon sibling is not Carbon.
+        "gemini-pro-orchestrator-neon",
+        "Orchestrator (Neon)",
+    ],
+)
+def test_allowed_models_still_pass(model):
+    assert cloud_routing.cloud_model_allowed(model) is True
 
 
 @pytest.mark.parametrize(
@@ -73,7 +95,10 @@ def test_empty_allowed_codex_catalog_never_launches_implicit_default(
     [
         ("codex", "gpt-6-astra"),
         ("agy", "gemini-argon-high"),
-        ("agy", "claude-fabel-5-5-high"),
+        ("agy", "claude-fable-5-2"),
+        ("agy", "gemini-4-carbon-high"),
+        ("agy", "gemini-pro-orchestrator"),
+        ("agy", "gemini-4-neon-xhigh"),
     ],
 )
 def test_explicit_prohibited_models_cannot_launch(
@@ -92,7 +117,7 @@ def test_explicit_prohibited_models_cannot_launch(
 
 
 def test_agy_alias_cannot_bypass_exclusion(monkeypatch):
-    monkeypatch.setitem(backends.AGY_MODEL_ALIASES, "test-alias", "Claude Fabel (High)")
+    monkeypatch.setitem(backends.AGY_MODEL_ALIASES, "test-alias", "Claude Fable (High)")
     with pytest.raises(RuntimeError, match="prohibited"):
         backends.resolve_agy_model("test-alias")
 
@@ -113,7 +138,7 @@ def test_agy_cache_and_ranked_choices_must_stay_in_allowed_candidates(
             side_effect=[
                 "gemini-argon-high",
                 "gemini-3.8-flash-medium",
-                "claude-fabel-5-5-high",
+                "claude-fable-5-2",
             ]
         ),
     )
@@ -127,7 +152,13 @@ def test_agy_cache_and_ranked_choices_must_stay_in_allowed_candidates(
 
 
 @pytest.mark.parametrize(
-    "selector", ["auto:gemini-argon-high", "auto:claude-fabel-high"]
+    "selector",
+    [
+        "auto:gemini-argon-high",
+        "auto:claude-fable-high",
+        "auto:gemini-carbon-high",
+        "auto:gemini-neon-xhigh",
+    ],
 )
 def test_prohibited_agy_families_never_reach_catalog_or_scoring(
     initialized_orchestrator, monkeypatch, selector
@@ -147,7 +178,8 @@ def test_capacity_fallback_skips_all_prohibited_families(initialized_orchestrato
         "gpt-6.1-sol",
         "gpt-6-astra",
         "gemini-argon-high",
-        "claude-fabel-5-5-high",
+        "claude-fable-5-2",
+        "gemini-4-carbon-high",
         "gpt-6-luna",
     ]
     assert (
