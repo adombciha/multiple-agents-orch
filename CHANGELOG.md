@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- A missing `request.md` in `PLANNING`, or missing requirements or plan in `IMPLEMENTING`, now pauses for the owner with the cause (`step` prints the message and exits 1). It used to exit the process, or silently kill the GUI worker so that only "Previous GUI worker stopped; inspect the saved state" was shown. A missing request is now detected before the worktree is created.
 - Code review now includes untracked files whose names contain spaces, non-ASCII characters, quotes or tabs. Git quoted those paths in `git status --short`, and the reviewer received an empty diff for them. Review now pauses for the owner when Git cannot read an untracked file, instead of sending the reviewer an empty diff.
 - Output contract failures, and errors that contain 429 only inside a path, file name, ID or larger number, are no longer classified as quota exhaustion. Such a misreading disabled the backend for 5 minutes, logged the error as `quota` and hid the real cause. It was also why `test_empty_agy_result_stops_without_fallback_and_records_failure` was flaky.
 - `run` and the GUI no longer loop forever, and `step` no longer exits 0, when `.ai-company/state.json` holds a state that is not a known workflow stage (for example after a hand edit). They now stop with `Unknown workflow state '<name>'; inspect .ai-company/state.json or use reset to start over.` and the CLI exits 1. Nothing is written to the state.
