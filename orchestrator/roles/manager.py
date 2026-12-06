@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import sys
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -183,18 +182,17 @@ def render_requirements(data: dict) -> str:
 class ManagerAgent(BaseAgent):
 
     def step_planning(self):
-        from orchestrator.core.state import log_error, log_header, log_success
+        from orchestrator.core.state import log_header, log_success
 
         log_header("1. PLANNING (Ollama Manager)")
 
+        if not self.orchestrator.request_path.exists():
+            raise RuntimeError(
+                f"No request file found at {self.orchestrator.request_path}. Use 'reset', then 'start' with a request."
+            )
+
         if self.orchestrator.state.get("workflow_mode") != "research":
             self.orchestrator.setup_worktree()
-
-        if not self.orchestrator.request_path.exists():
-            log_error(
-                f"No request file found at {self.orchestrator.request_path}. Please run 'start' command first."
-            )
-            sys.exit(1)
 
         with open(self.orchestrator.request_path, "r", encoding="utf-8") as f:
             request = f.read()
