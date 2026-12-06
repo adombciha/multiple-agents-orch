@@ -455,13 +455,13 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             preview = self.orchestrator.state.get("delivery_preview")
             log_info("Prepared the persistent delivery snapshot.")
             log_warning(
-                "Review the complete Git impact with 'preview' or the GUI before confirming delivery."
+                "Review the complete Git impact with 'python3 orchestrator.py deliver' or the GUI before confirming delivery."
             )
             return
 
         if not isinstance(preview, dict):
             log_warning(
-                "The saved Git impact is unavailable. Review it with 'preview' or the GUI before confirming."
+                "The saved Git impact is unavailable. Review it with 'python3 orchestrator.py deliver' or the GUI before confirming."
             )
             return
 
@@ -479,7 +479,7 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             log_warning(f"Delivery snapshot is no longer valid: {error}")
             create_preview(operation)
             log_warning(
-                "The Git impact changed. Review the refreshed snapshot with 'preview' or the GUI before confirming again."
+                "The Git impact changed. Review the refreshed snapshot with 'python3 orchestrator.py deliver' or the GUI before confirming again."
             )
             return
 
