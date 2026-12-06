@@ -351,7 +351,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
         if self.orchestrator.state["code_revisions"] < max_rev:
             self.orchestrator.state["code_revisions"] += 1
             self.orchestrator.state["state"] = "IMPLEMENTING"
-            fix_task_id = f"FIX-REV-{self.orchestrator.state['code_revisions']}"
+            fix_task_id = self.orchestrator.revision_task_id("FIX-REV")
             self.orchestrator.state["tasks"].append(
                 {
                     "id": fix_task_id,
