@@ -1225,7 +1225,7 @@ def _cmd_continue(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
-        clear_run_state(orchestrator, "PLANNING")
+        clear_run_state(orchestrator, "PLANNING", discard_worktree=True)
         orchestrator.save_state()
         log_success(
             "Project sent back to PLANNING; the original request prompt was kept."
