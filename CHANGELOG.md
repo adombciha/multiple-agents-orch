@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- After `continue`, `review revise --reset-revisions` or a Manager replan, a new FIX-QA, FIX-REV or HUMAN-REVIEW task could reuse an earlier task's id, because those ids were built from `code_revisions`, which these paths reset to a lower number. The new task inherited that id's Developer call count and contract failure records, so it could stop with "reached its request limit (6/6)" without a single model call. It could also leave two tasks with the same id. New tasks now take the next number that no task or per-task record uses.
 - When a CLI `run` reaches delivery, or a delivery snapshot is missing or has changed, the message now tells you to run `python3 orchestrator.py deliver` instead of the nonexistent `preview` command. `start` during an in-progress run now tells you to use `pause` instead of the nonexistent `stop` command.
 - A missing `request.md` in `PLANNING`, or missing requirements or plan in `IMPLEMENTING`, now pauses for the owner with the cause (`step` prints the message and exits 1). It used to exit the process, or silently kill the GUI worker so that only "Previous GUI worker stopped; inspect the saved state" was shown. A missing request is now detected before the worktree is created.
 - Code review now includes untracked files whose names contain spaces, non-ASCII characters, quotes or tabs. Git quoted those paths in `git status --short`, and the reviewer received an empty diff for them. Review now pauses for the owner when Git cannot read an untracked file, instead of sending the reviewer an empty diff.
