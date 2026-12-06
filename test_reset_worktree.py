@@ -568,3 +568,178 @@ def test_reset_backup_nonzero_git_diff_becomes_runtime_error(
 
     monkeypatch.setattr("orchestrator.core.state.subprocess.run", fake)
     _assert_diff_failure_preserves(dirty_app, tmp_path)
+
+
+def test_gui_replan_restores_big5_staged_file_with_empty_working_patch(
+    dirty_app, tmp_path
+):
+    from orchestrator.gui import GuiService
+
+    app = dirty_app
+    wt = app.ai_dir / "worktree"
+    git(wt, "checkout", "--", "deleted.txt")
+    git(wt, "add", "tracked.txt")
+    git(wt, "commit", "-m", "clean baseline before big5")
+    big5_bytes = "功許蓋測試\r\n".encode("big5")
+    (wt / "big5.txt").write_bytes(big5_bytes)
+    git(wt, "add", "big5.txt")
+
+    result = GuiService(app.workspace).reset(keep_request=True)
+    assert result["state"] == "PLANNING"
+    assert app.request_path.read_text(encoding="utf-8") == "Old request"
+
+    (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
+    manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    assert (archive / "working.patch").read_bytes() == b""
+    assert manifest["patches"]["working.patch"] == hashlib.sha256(b"").hexdigest()
+    index_bytes = (archive / "index.patch").read_bytes()
+    assert manifest["patches"]["index.patch"] == hashlib.sha256(index_bytes).hexdigest()
+
+    restore = tmp_path / "restored_big5_staged"
+    git(
+        tmp_path,
+        "clone",
+        "-b",
+        "ai-feature-branch",
+        str(archive / "branch.bundle"),
+        str(restore),
+    )
+    subprocess.run(
+        ["git", "apply", "--index", str(archive / "index.patch")],
+        cwd=restore,
+        capture_output=True,
+        check=True,
+    )
+    shown = subprocess.run(
+        ["git", "show", ":big5.txt"], cwd=restore, capture_output=True, check=True
+    )
+    assert shown.stdout == big5_bytes
+    assert (restore / "big5.txt").read_bytes() == big5_bytes
+
+
+def test_cli_reset_restores_big5_working_changes_with_empty_index_patch(
+    dirty_app, tmp_path, monkeypatch
+):
+    import sys
+
+    app = dirty_app
+    wt = app.ai_dir / "worktree"
+    git(wt, "reset", "HEAD", "--", "tracked.txt")
+    big5_bytes = "繁體中文\n無換行".encode("big5")
+    (wt / "tracked.txt").write_bytes(big5_bytes)
+
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reset"])
+    assert (main() or 0) == 0
+
+    (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
+    manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    assert (archive / "index.patch").read_bytes() == b""
+    assert manifest["patches"]["index.patch"] == hashlib.sha256(b"").hexdigest()
+    working_bytes = (archive / "working.patch").read_bytes()
+    assert (
+        manifest["patches"]["working.patch"]
+        == hashlib.sha256(working_bytes).hexdigest()
+    )
+
+    restore = tmp_path / "restored_big5_working"
+    git(
+        tmp_path,
+        "clone",
+        "-b",
+        "ai-feature-branch",
+        str(archive / "branch.bundle"),
+        str(restore),
+    )
+    subprocess.run(
+        ["git", "apply", str(archive / "working.patch")],
+        cwd=restore,
+        capture_output=True,
+        check=True,
+    )
+    assert (restore / "tracked.txt").read_bytes() == big5_bytes
+    assert not (restore / "deleted.txt").exists()
+
+
+def test_retry_after_remove_failure_reuses_non_utf8_backup_and_detects_tampering(
+    dirty_app, tmp_path, monkeypatch
+):
+    app = dirty_app
+    _stage_latin1(app)
+    orig_run = app.run_command
+
+    def fail_remove(cmd, **kwargs):
+        if cmd[:3] == ["git", "worktree", "remove"]:
+            return 1, "remove denied"
+        return orig_run(cmd, **kwargs)
+
+    monkeypatch.setattr(app, "run_command", fail_remove)
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        clear_run_state(app, "PLANNING", discard_worktree=True)
+
+    (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
+    original_index = (archive / "index.patch").read_bytes()
+
+    monkeypatch.setattr(app, "run_command", orig_run)
+    (archive / "index.patch").write_bytes(b"corrupted")
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        clear_run_state(app, "PLANNING", discard_worktree=True)
+    assert (app.ai_dir / "worktree" / "new.bin").exists()
+
+    (archive / "index.patch").write_bytes(original_index)
+    clear_run_state(app, "PLANNING", discard_worktree=True)
+    assert len(list((tmp_path / ".ai-company-archive").glob("reset-*"))) == 1
+    assert not (app.ai_dir / "worktree").exists()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.TimeoutExpired(["git", "diff"], 1800),
+        FileNotFoundError("git"),
+    ],
+    ids=["timeout", "missing-git"],
+)
+def test_reset_backup_diff_timeout_and_missing_git_preserve_worktree(
+    dirty_app, tmp_path, monkeypatch, error
+):
+    real = subprocess.run
+
+    def fake(args, *a, **kw):
+        if args[:2] == ["git", "diff"]:
+            raise error
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr("orchestrator.core.state.subprocess.run", fake)
+    _assert_diff_failure_preserves(dirty_app, tmp_path)
+
+
+def test_cli_reject_with_non_utf8_git_diff_stderr_exits_cleanly_and_preserves_worktree(
+    dirty_app, tmp_path, monkeypatch, capsys
+):
+    import sys
+
+    app = dirty_app
+    before_state = app.state_path.read_bytes()
+    real = subprocess.run
+
+    def fake(args, *a, **kw):
+        if args[:2] == ["git", "diff"]:
+            return subprocess.CompletedProcess(
+                args, 128, b"", b"fatal: invalid utf8 \xff\xfe\n"
+            )
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr("orchestrator.core.state.subprocess.run", fake)
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject"])
+
+    assert main() == 1
+    output = capsys.readouterr()
+    combined = output.out + output.err
+    assert "Traceback" not in combined
+    assert "cleanup failed" in combined
+    assert app.state_path.read_bytes() == before_state
+    assert app.request_path.read_text(encoding="utf-8") == "Old request"
+    assert (app.ai_dir / "worktree" / "new.bin").exists()
+    assert "ai-feature-branch" in git(tmp_path, "branch", "--list")
