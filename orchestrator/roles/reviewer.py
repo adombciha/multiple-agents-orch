@@ -343,9 +343,8 @@ Return the verdict and concise feedback using the supplied JSON schema."""
         rd_role = self.orchestrator.state.get("last_developer_role", "developer_senior")
         rd_level = rd_role.rsplit("_", 1)[-1]
         rd_backend = self.orchestrator.get_backend(rd_role)
-        rd_model = self.orchestrator.get_active_model_for_role(rd_role, rd_backend)
-        scoring.record_event(
-            self.orchestrator, "rd", rd_level, rd_backend, rd_model, -0.5
+        scoring.record_worker_event(
+            self.orchestrator, "rd", rd_level, rd_backend, rd_role, -0.5
         )
         max_rev = self.orchestrator.config.get("max_revisions", 2)
         if self.orchestrator.state["code_revisions"] < max_rev:
