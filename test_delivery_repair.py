@@ -84,6 +84,49 @@ def test_generated_changelog_is_clean_and_not_duplicated(
     assert not app.state.get("delivery_confirmed")
 
 
+@pytest.mark.parametrize("stage", ["step_waiting_for_delivery", "step_completed"])
+def test_final_report_prompt_includes_qa_report_and_review(
+    delivery_app, monkeypatch, stage
+):
+    app = delivery_app
+    app.state.update(delivery_artifacts_prepared=False, changelog_written=False)
+    call_manager = Mock(return_value="summary")
+    monkeypatch.setattr(app.manager, "call_manager", call_manager)
+    monkeypatch.setattr(app.manager, "_review_worker_weights", Mock())
+    monkeypatch.setattr(
+        app.assistant, "generate_meeting_memory", Mock(return_value="memory")
+    )
+    monkeypatch.setattr(app.assistant, "call_agent", Mock(return_value="## Changes\n"))
+    app.qa_report_path.write_text("QA-EVIDENCE-MARKER: 42 passed")
+    app.reviewer_output_path.write_text("REVIEW-MARKER: APPROVED")
+
+    getattr(app.manager, stage)()
+
+    prompt = call_manager.call_args_list[0].args[0]
+    assert "QA-EVIDENCE-MARKER: 42 passed" in prompt
+    assert "REVIEW-MARKER: APPROVED" in prompt
+
+
+def test_final_report_prompt_says_when_evidence_is_missing(delivery_app, monkeypatch):
+    app = delivery_app
+    app.state.update(delivery_artifacts_prepared=False, changelog_written=False)
+    call_manager = Mock(return_value="summary")
+    monkeypatch.setattr(app.manager, "call_manager", call_manager)
+    monkeypatch.setattr(app.manager, "_review_worker_weights", Mock())
+    monkeypatch.setattr(
+        app.assistant, "generate_meeting_memory", Mock(return_value="memory")
+    )
+    monkeypatch.setattr(app.assistant, "call_agent", Mock(return_value="## Changes\n"))
+    app.qa_report_path.unlink(missing_ok=True)
+    app.reviewer_output_path.unlink(missing_ok=True)
+
+    app.manager.step_waiting_for_delivery()
+
+    prompt = call_manager.call_args_list[0].args[0]
+    assert "No QA report available." in prompt
+    assert "No code review available." in prompt
+
+
 def test_content_failure_queues_scoped_repair_and_invalidates_confirmation(
     delivery_app,
 ):
