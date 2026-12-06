@@ -1,9 +1,13 @@
+import hashlib
+import subprocess
 import sys
+import threading
 import time
 
 import pytest
 
 from orchestrator.core import backends
+from orchestrator.core.state import ModelCallCancelled
 
 PROMPT = "x" * 300_000
 SLOW_READER = "import sys,time; time.sleep(1.5); print(len(sys.stdin.read()))"
@@ -55,3 +59,102 @@ def test_empty_input_still_closes_stdin(tmp_path, prompt):
 
     assert result.returncode == 0
     assert result.stdout.strip() == "''"
+
+
+def test_large_utf8_prompt_preserves_exact_bytes_and_newlines(tmp_path):
+    prompt = "START\r\n" + ("繁體中文測試🚀\nline\r\n" * 12_000) + "END"
+    expected = prompt.encode("utf-8")
+    code = (
+        "import hashlib,sys,time; time.sleep(1.2); "
+        "data=sys.stdin.buffer.read(); "
+        "print(len(data), hashlib.sha256(data).hexdigest())"
+    )
+    result, elapsed = run(backends.run_model_cli, code, tmp_path, input=prompt)
+
+    assert elapsed < 6
+    assert result.returncode == 0
+    assert result.stdout.strip() == (
+        f"{len(expected)} {hashlib.sha256(expected).hexdigest()}"
+    )
+
+
+def test_stdin_file_handle_is_read_without_interference(tmp_path):
+    content = "from file\n" * 10_000
+    expected = content.encode("utf-8")
+    prompt_file = tmp_path / "prompt.txt"
+    prompt_file.write_text(content, encoding="utf-8")
+    code = (
+        "import hashlib,sys; data=sys.stdin.buffer.read(); "
+        "print(len(data), hashlib.sha256(data).hexdigest())"
+    )
+    with prompt_file.open("r", encoding="utf-8") as handle:
+        result, _ = run(backends.run_model_cli, code, tmp_path, stdin=handle)
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == (
+        f"{len(expected)} {hashlib.sha256(expected).hexdigest()}"
+    )
+
+
+def test_timeout_while_writer_blocked_on_full_pipe_raises_and_cleans_up(tmp_path):
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        backends.run_model_cli(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            cwd=tmp_path,
+            input=PROMPT,
+            timeout=1.5,
+        )
+
+    assert time.monotonic() - started < 5
+
+
+def test_cancellation_while_writer_blocked_on_full_pipe_stops_promptly(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    ready = threading.Event()
+    original_check = app.check_model_cancellation
+
+    def observe():
+        if getattr(app, "_active_model_call", False):
+            ready.set()
+        original_check()
+
+    monkeypatch.setattr(app, "check_model_cancellation", observe)
+
+    def trigger_cancel():
+        if ready.wait(5):
+            app.request_pause(cancel_model=True)
+
+    canceller = threading.Thread(target=trigger_cancel, daemon=True)
+    canceller.start()
+    started = time.monotonic()
+    with pytest.raises(ModelCallCancelled):
+        backends.run_model_cli(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            cwd=app.workspace,
+            input=PROMPT,
+            timeout=10,
+            orchestrator=app,
+        )
+    elapsed = time.monotonic() - started
+    canceller.join(2)
+
+    assert elapsed < 5
+    assert not app._active_model_call
+
+
+def test_stream_result_early_exit_works_when_cli_never_reads_large_stdin(tmp_path):
+    code = (
+        "import json,time; "
+        "print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':'early'}}), flush=True); "
+        "time.sleep(60)"
+    )
+    result, elapsed = run(
+        backends.run_agy_stream, code, tmp_path, input=PROMPT, exit_grace=0.5
+    )
+
+    assert elapsed < 5
+    assert result.returncode == 0
+    assert '"response": "early"' in result.stdout
