@@ -158,3 +158,21 @@ def test_stream_result_early_exit_works_when_cli_never_reads_large_stdin(tmp_pat
     assert elapsed < 5
     assert result.returncode == 0
     assert '"response": "early"' in result.stdout
+
+
+def test_unencodable_prompt_raises_and_never_runs_the_cli_on_a_partial_prompt(tmp_path):
+    marker = tmp_path / "cli-read-stdin"
+    reader = (
+        f"import sys; data = sys.stdin.read(); open({str(marker)!r}, 'w').write(data)"
+    )
+
+    with pytest.raises(UnicodeEncodeError):
+        backends.run_model_cli(
+            [sys.executable, "-c", reader],
+            cwd=tmp_path,
+            timeout=8,
+            input="abc\udc80def",
+        )
+
+    time.sleep(0.5)  # a CLI left running would see EOF and write the marker by now
+    assert not marker.exists()
