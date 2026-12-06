@@ -299,3 +299,40 @@ def test_repeated_continue_cycles_produce_unique_human_review_and_fix_ids(
     assert ids[-1] == "FIX-REV-4"
     assert len(ids) == len(set(ids))
     assert app.state["task_developer_calls"].get("FIX-REV-4", 0) == 0
+
+
+def test_worktree_repair_task_skips_split_children_and_per_task_records(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.state["tasks"] = [_done("T-1"), _done("FIX-MERGE-1-1"), _done("FIX-MERGE-1-2")]
+    app.state["task_developer_calls"] = {"FIX-MERGE-1-1": 6, "FIX-MERGE-1-2": 6}
+    app.state["worktree_conflict_files"] = ["a.py", "b.py"]
+    app.state["worktree_merge_error"] = "conflict"
+
+    task = app.queue_worktree_repair_task()
+
+    ids = [t["id"] for t in app.state["tasks"]]
+    assert task["id"] == "FIX-MERGE-2"
+    assert len(ids) == len(set(ids))
+    assert app.state["state"] == "IMPLEMENTING"
+
+
+def test_worktree_repair_task_skips_ids_only_left_in_per_task_state(
+    initialized_orchestrator,
+):
+    app = initialized_orchestrator
+    app.state["tasks"] = [_done("T-1")]
+    app.state["task_developer_calls"] = {"FIX-MERGE-1": 3}
+    app.state["worktree_conflict_files"] = ["a.py"]
+
+    assert app.queue_worktree_repair_task()["id"] == "FIX-MERGE-2"
+
+
+def test_first_worktree_repair_task_ignores_code_revisions(initialized_orchestrator):
+    app = initialized_orchestrator
+    app.state["tasks"] = [_done("T-1")]
+    app.state["code_revisions"] = 3
+    app.state["worktree_conflict_files"] = ["a.py"]
+
+    assert app.queue_worktree_repair_task()["id"] == "FIX-MERGE-1"
