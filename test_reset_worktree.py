@@ -209,6 +209,41 @@ def test_reset_entry_removes_dirty_worktree_only_after_backup(
     assert json.loads(app.state_path.read_text())["state"] == "PLANNING"
 
 
+def _assert_replanned_with_backup(app):
+    state = json.loads(app.state_path.read_text())
+    assert state["state"] == "PLANNING" and state["tasks"] == []
+    assert app.request_path.read_text() == "Old request"
+    assert not (app.ai_dir / "worktree").exists()
+    assert len(list((app.workspace / ".ai-company-archive").glob("reset-*"))) == 1
+
+
+def test_cli_reject_backs_up_dirty_worktree_and_keeps_request(dirty_app, monkeypatch):
+    import subprocess
+    import sys
+
+    app = dirty_app
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject"])
+    assert (main() or 0) == 0
+    _assert_replanned_with_backup(app)
+    probe = subprocess.run(
+        ["git", "rev-parse", "--verify", "refs/heads/ai-feature-branch"],
+        cwd=app.workspace,
+        capture_output=True,
+        check=False,
+    )
+    assert probe.returncode != 0
+
+
+def test_gui_replan_from_failed_backs_up_dirty_worktree(dirty_app):
+    from orchestrator.gui import GuiService
+
+    app = dirty_app
+    result = GuiService(app.workspace).reset(keep_request=True)
+    assert result["state"] == "PLANNING"
+    _assert_replanned_with_backup(app)
+
+
 def test_worktree_changed_during_backup_is_preserved(dirty_app, monkeypatch):
     app = dirty_app
     run = app.run_command
@@ -261,3 +296,193 @@ def test_pause_named_by_start_refusal_works_during_that_run(
     monkeypatch.setattr("sys.argv", ["orchestrator.py", "pause"])
     assert not main(), capsys.readouterr().out
     assert dirty_app.request_path.read_text() == "Old request"
+
+
+def test_next_action_reject_for_failed_run_succeeds(dirty_app, monkeypatch):
+    import sys
+
+    from orchestrator.core.status import next_actions, read_snapshot
+
+    app = dirty_app
+    assert next_actions(app.state)[0]["command"] == "reject"
+    command = read_snapshot(app.status_path)["next_actions"][0]["command"]
+    assert command == "reject"
+
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", command])
+    assert (main() or 0) == 0
+    _assert_replanned_with_backup(app)
+    assert [a["command"] for a in read_snapshot(app.status_path)["next_actions"]] == [
+        "run"
+    ]
+
+
+@pytest.mark.parametrize(
+    "state_overrides",
+    [
+        {"state": "IMPLEMENTING"},
+        {
+            "state": "WAITING_FOR_OWNER",
+            "human_review_source": "Reviewer",
+            "human_review_kind": "review",
+            "resume_state": "IMPLEMENTING",
+        },
+        {"state": "WAITING_FOR_DELIVERY"},
+    ],
+    ids=["implementing", "waiting-for-owner", "waiting-for-delivery"],
+)
+def test_cli_reject_from_mid_run_states_backs_up_dirty_worktree(
+    dirty_app, monkeypatch, state_overrides
+):
+    import sys
+
+    app = dirty_app
+    app.state.update(state_overrides)
+    app.save_state()
+
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject"])
+    assert (main() or 0) == 0
+
+    _assert_replanned_with_backup(app)
+    assert "ai-feature-branch" not in git(app.workspace, "branch", "--list")
+    (archive,) = (app.workspace / ".ai-company-archive").glob("reset-*")
+    assert (archive / "run" / "request.md").read_text() == "Old request"
+    assert (archive / "run" / "test_results.txt").read_text() == "Old test evidence"
+
+
+def test_cli_reject_failure_preserves_state_request_and_dirty_worktree(
+    dirty_app, monkeypatch, capsys
+):
+    import sys
+
+    app = dirty_app
+    wt = app.ai_dir / "worktree"
+    git(wt, "checkout", "-b", "user-branch")
+    before_state = app.state_path.read_bytes()
+    run_workflow = Mock(side_effect=AssertionError("must not run on failed reject"))
+    monkeypatch.setattr("orchestrator.main.run_workflow", run_workflow)
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject", "--run"])
+
+    assert main() == 1
+    output = capsys.readouterr()
+    assert "Traceback" not in output.out + output.err
+    assert "cleanup failed" in output.out + output.err
+    assert app.state_path.read_bytes() == before_state
+    assert app.request_path.read_text() == "Old request"
+    assert (wt / "new.bin").exists()
+    assert "user-branch" in git(app.workspace, "branch", "--list")
+    assert not (app.workspace / ".ai-company-archive").exists()
+    run_workflow.assert_not_called()
+
+
+def test_cli_reject_with_run_flag_cleans_dirty_worktree_then_starts_workflow(
+    dirty_app, monkeypatch
+):
+    import sys
+
+    app = dirty_app
+    seen = {}
+
+    def fake_run_workflow(orch):
+        seen["state"] = orch.state["state"]
+        seen["tasks"] = list(orch.state["tasks"])
+        seen["request"] = orch.request_path.read_text()
+
+    monkeypatch.setattr("orchestrator.main.run_workflow", fake_run_workflow)
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject", "--run"])
+
+    assert (main() or 0) == 0
+    _assert_replanned_with_backup(app)
+    assert seen == {"state": "PLANNING", "tasks": [], "request": "Old request"}
+
+
+def test_http_reject_backs_up_dirty_worktree_and_preserves_state_on_failure(
+    dirty_app, monkeypatch
+):
+    from orchestrator.gui import GuiService
+    from test_gui import post_action
+
+    app = dirty_app
+    app.state["state"] = "IMPLEMENTING"
+    app.save_state()
+    service = GuiService(app.workspace)
+
+    code, body = post_action(service, "/api/reject")
+    assert code == 409
+    assert "failed" in body["error"].lower()
+    assert (app.ai_dir / "worktree" / "new.bin").exists()
+    assert not (app.workspace / ".ai-company-archive").exists()
+
+    app.state["state"] = "FAILED"
+    app.save_state()
+    before_state = app.state_path.read_bytes()
+    orig_run = service.orchestrator.run_command
+
+    def fail_bundle(cmd, **kwargs):
+        if cmd[:3] == ["git", "bundle", "create"]:
+            return 1, "bundle denied"
+        return orig_run(cmd, **kwargs)
+
+    monkeypatch.setattr(service.orchestrator, "run_command", fail_bundle)
+    code, body = post_action(service, "/api/reject")
+    assert code == 409
+    assert "cleanup failed" in body["error"].lower()
+    assert app.state_path.read_bytes() == before_state
+    assert app.request_path.read_text() == "Old request"
+    assert (app.ai_dir / "worktree" / "new.bin").exists()
+    assert "ai-feature-branch" in git(app.workspace, "branch", "--list")
+
+    monkeypatch.setattr(service.orchestrator, "run_command", orig_run)
+    code, response = post_action(service, "/api/reject")
+    assert code == 200
+    assert response["state"] == "PLANNING"
+    _assert_replanned_with_backup(app)
+    assert "ai-feature-branch" not in git(app.workspace, "branch", "--list")
+
+
+def test_cli_reject_without_worktree_mode_keeps_request_and_refuses_orphan_dir(
+    tmp_path, no_git, monkeypatch, capsys
+):
+    import sys
+
+    from conftest import write_ai_company
+
+    write_ai_company(
+        tmp_path,
+        config_overrides={"use_worktree": False},
+        state_overrides={
+            "state": "FAILED",
+            "tasks": [{"id": "T1", "status": "pending"}],
+        },
+    )
+    ai_dir = tmp_path / ".ai-company"
+    (ai_dir / "request.md").write_text("Old request", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reject"])
+    assert (main() or 0) == 0
+    state = json.loads((ai_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["state"] == "PLANNING" and state["tasks"] == []
+    assert (ai_dir / "request.md").read_text(encoding="utf-8") == "Old request"
+    assert not (tmp_path / ".ai-company-archive").exists()
+
+    write_ai_company_state = {**state, "state": "FAILED", "tasks": [{"id": "T2"}]}
+    (ai_dir / "state.json").write_text(
+        json.dumps(write_ai_company_state), encoding="utf-8"
+    )
+    orphan = ai_dir / "worktree"
+    orphan.mkdir()
+    (orphan / "untracked.txt").write_text("keep me", encoding="utf-8")
+
+    assert main() == 1
+    output = capsys.readouterr()
+    assert "Traceback" not in output.out + output.err
+    assert (
+        json.loads((ai_dir / "state.json").read_text(encoding="utf-8"))["state"]
+        == "FAILED"
+    )
+    assert (ai_dir / "request.md").read_text(encoding="utf-8") == "Old request"
+    assert (orphan / "untracked.txt").read_text(encoding="utf-8") == "keep me"
