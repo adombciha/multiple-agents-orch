@@ -9,7 +9,12 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core.state import AgentOrchestrator
-from orchestrator.main import _build_parser, archive_previous_run, clear_run_state
+from orchestrator.main import (
+    _build_parser,
+    archive_previous_run,
+    clear_run_state,
+    main,
+)
 from test_workflow_e2e import git
 
 
@@ -241,3 +246,18 @@ def test_start_refusal_during_a_run_names_existing_commands(dirty_app, capsys):
         parser.parse_args([cmd])
     assert "'pause'" in out
     assert "'stop'" not in out
+
+
+def test_pause_named_by_start_refusal_works_during_that_run(
+    dirty_app, monkeypatch, capsys
+):
+    dirty_app.state["state"] = "IMPLEMENTING"
+    dirty_app.save_state()
+    monkeypatch.chdir(dirty_app.workspace)
+    capsys.readouterr()
+    assert archive_previous_run(dirty_app) is False
+    assert "'pause'" in capsys.readouterr().out
+
+    monkeypatch.setattr("sys.argv", ["orchestrator.py", "pause"])
+    assert not main(), capsys.readouterr().out
+    assert dirty_app.request_path.read_text() == "Old request"
