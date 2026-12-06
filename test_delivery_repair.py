@@ -1,6 +1,7 @@
 """Verify automatic delivery repair using temporary Git repositories and no models."""
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -330,3 +331,34 @@ def test_gui_delivery_starts_queued_repair_without_merging(
     run.assert_called_once()
     cleanup.assert_not_called()
     assert app.state["state"] == "IMPLEMENTING"
+
+
+@pytest.mark.parametrize("setup", ["unpresented", "preview_missing", "preview_changed"])
+def test_delivery_messages_name_an_existing_cli_command(
+    delivery_app, monkeypatch, capsys, setup
+):
+    app = delivery_app
+    if setup == "preview_missing":
+        app.state.update(delivery_preview_presented=True)
+        app.state.pop("delivery_preview", None)
+        app.save_state()
+    elif setup == "preview_changed":
+        preview = app.present_delivery_preview(app.create_delivery_preview())
+        app.confirm_delivery(preview, "merge")
+        monkeypatch.setattr(
+            app,
+            "validate_delivery_preview",
+            Mock(side_effect=RuntimeError("changed")),
+        )
+
+    capsys.readouterr()
+    app.step_waiting_for_delivery()
+    out = capsys.readouterr().out
+
+    assert "'preview'" not in out
+    assert "python3 orchestrator.py deliver" in out
+    cmds = re.findall(r"python3 orchestrator\.py ([a-z][a-z-]*)", out)
+    assert cmds
+    parser = cli._build_parser()
+    for cmd in cmds:
+        parser.parse_args([cmd])
