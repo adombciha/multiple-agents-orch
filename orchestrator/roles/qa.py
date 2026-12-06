@@ -663,11 +663,8 @@ class QAAgent(BaseAgent):
             } - {None}:
                 rd_role = f"developer_{rd_level}"
                 rd_backend = self.orchestrator.get_backend(rd_role)
-                rd_model = self.orchestrator.get_active_model_for_role(
-                    rd_role, rd_backend
-                )
-                scoring.record_event(
-                    self.orchestrator, "rd", rd_level, rd_backend, rd_model, -0.5
+                scoring.record_worker_event(
+                    self.orchestrator, "rd", rd_level, rd_backend, rd_role, -0.5
                 )
             max_rev = self.orchestrator.config.get("max_revisions", 2)
             if self.orchestrator.state["code_revisions"] < max_rev:

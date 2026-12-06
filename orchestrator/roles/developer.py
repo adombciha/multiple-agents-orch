@@ -1663,15 +1663,12 @@ class DeveloperAgent(BaseAgent):
             task["status"] = "completed"
             if int(task.get("revisions", 0)) == 0:
                 effective_level = effective_role.rsplit("_", 1)[-1]
-                effective_model = self.orchestrator.get_active_model_for_role(
-                    effective_role, backend
-                )
-                scoring.record_event(
+                scoring.record_worker_event(
                     self.orchestrator,
                     "rd",
                     effective_level,
                     backend,
-                    effective_model,
+                    effective_role,
                     1.0,
                 )
             self.orchestrator.state.pop("active_task_id", None)
