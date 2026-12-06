@@ -970,6 +970,17 @@ def run_model_cli(
                 pipe.close()
 
 
+AGY_NO_COMMANDS_INSTRUCTION = (
+    "\n\nDo not run commands, inspect the filesystem, create artifacts, or request "
+    "interactive confirmation; the project context you need is supplied in this request."
+)
+AGY_SCHEMA_INSTRUCTION = (
+    "\n\nThis is a structured-response stage. Use only the context supplied in this "
+    "request. The AGY finish tool is permitted and must be used to submit the final "
+    "JSON matching the supplied schema. Do not use other tools."
+)
+
+
 def call_agy(
     orchestrator,
     prompt: str,
@@ -998,13 +1009,10 @@ def call_agy(
             "\n\nDo not edit files directly or use workspace tools. "
             "Return only the machine-readable file blocks required by the task."
         )
+    if mode == "plan" or response_schema is not None:
+        full_prompt += AGY_NO_COMMANDS_INSTRUCTION
     if response_schema is not None:
-        full_prompt += (
-            "\n\nThis is a structured-response stage. Use only the context supplied in this request. "
-            "Do not run commands, inspect the filesystem, create artifacts, "
-            "or request interactive confirmation. The AGY finish tool is permitted and must be used "
-            "to submit the final JSON matching the supplied schema. Do not use other tools."
-        )
+        full_prompt += AGY_SCHEMA_INSTRUCTION
 
     cmd = ["agy", "--sandbox", "--mode", mode]
     model = model or orchestrator.get_active_model_for_role(role, "agy")

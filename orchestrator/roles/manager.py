@@ -179,6 +179,32 @@ def render_requirements(data: dict) -> str:
     )
 
 
+def final_report_prompt(
+    request: str,
+    requirements: str,
+    diff_stat: str,
+    qa_report: str,
+    review: str,
+    git_status: str | None = None,
+) -> str:
+    status_block = f"\n\nGit Status:\n{git_status}" if git_status is not None else ""
+    return (
+        "We have successfully completed the tasks.\n"
+        f"Original Request:\n{request}\n\n"
+        f"Requirements:\n{requirements}\n\n"
+        f"Git Diff Stat:\n{diff_stat}"
+        f"{status_block}\n\n"
+        f"QA Report:\n{qa_report}\n\n"
+        f"Code Review:\n{review}\n\n"
+        "Write in the same language as the original request. Use exactly these Markdown sections:\n"
+        "## Outcome\n"
+        "## Changes Delivered\n"
+        "## Verification\n"
+        "## Scope and Follow-ups\n"
+        "Be specific: name changed files, cite the QA report and code review above as test evidence, and distinguish completed work from follow-ups."
+    )
+
+
 class ManagerAgent(BaseAgent):
 
     def step_planning(self):
@@ -315,6 +341,19 @@ class ManagerAgent(BaseAgent):
             git_status = ""
         return diff_stat, diff_patch, git_status
 
+    def _delivery_evidence(self) -> tuple[str, str]:
+        qa_report = (
+            self.orchestrator.qa_report_path.read_text(encoding="utf-8")
+            if self.orchestrator.qa_report_path.exists()
+            else "No QA report available."
+        )
+        review = (
+            self.orchestrator.reviewer_output_path.read_text(encoding="utf-8")
+            if self.orchestrator.reviewer_output_path.exists()
+            else "No code review available."
+        )
+        return qa_report, review
+
     def step_waiting_for_delivery(self):
         from orchestrator.core.state import (
             DeliveryRepairQueued,
@@ -342,25 +381,15 @@ class ManagerAgent(BaseAgent):
             with open(self.orchestrator.requirements_path, "r", encoding="utf-8") as f:
                 requirements = f.read()
 
-            prompt = f"""We have successfully completed the tasks.
-Original Request:
-{request}
-
-Requirements:
-{requirements}
-
-Git Diff Stat:
-{diff_stat}
-
-Git Status:
-{git_status}
-
-Write in the same language as the original request. Use exactly these Markdown sections:
-## Outcome
-## Changes Delivered
-## Verification
-## Scope and Follow-ups
-Be specific: name changed files, cite available test evidence, and distinguish completed work from follow-ups."""
+            qa_report, review = self._delivery_evidence()
+            prompt = final_report_prompt(
+                request,
+                requirements,
+                diff_stat,
+                qa_report,
+                review,
+                git_status=git_status,
+            )
 
             summary = self.call_manager(
                 prompt,
@@ -377,16 +406,6 @@ Be specific: name changed files, cite available test evidence, and distinguish c
                 f"Final project report generated at {self.orchestrator.final_report_path}"
             )
 
-            qa_report = (
-                self.orchestrator.qa_report_path.read_text(encoding="utf-8")
-                if self.orchestrator.qa_report_path.exists()
-                else "No QA report available."
-            )
-            review = (
-                self.orchestrator.reviewer_output_path.read_text(encoding="utf-8")
-                if self.orchestrator.reviewer_output_path.exists()
-                else "No code review available."
-            )
             meeting_memory = self.orchestrator.assistant.generate_meeting_memory(
                 request,
                 summary,
@@ -611,7 +630,10 @@ Be specific: name changed files, cite available test evidence, and distinguish c
             diff_stat = "No git repository."
             diff_patch = "No git repository."
 
-        prompt = f"""We have successfully completed the tasks.\nOriginal Request:\n{request}\n\nRequirements:\n{requirements}\n\nGit Diff Stat:\n{diff_stat}\n\nWrite in the same language as the original request. Use exactly these Markdown sections:\n## Outcome\n## Changes Delivered\n## Verification\n## Scope and Follow-ups\nBe specific: name changed files, cite available test evidence, and distinguish completed work from follow-ups."""
+        qa_report, review = self._delivery_evidence()
+        prompt = final_report_prompt(
+            request, requirements, diff_stat, qa_report, review
+        )
 
         system_prompt = (
             "You are a Project Manager. Write a beautiful project final report."
@@ -629,16 +651,6 @@ Be specific: name changed files, cite available test evidence, and distinguish c
                 f"Final project report generated at {self.orchestrator.final_report_path}"
             )
 
-            qa_report = (
-                self.orchestrator.qa_report_path.read_text(encoding="utf-8")
-                if self.orchestrator.qa_report_path.exists()
-                else "No QA report available."
-            )
-            review = (
-                self.orchestrator.reviewer_output_path.read_text(encoding="utf-8")
-                if self.orchestrator.reviewer_output_path.exists()
-                else "No code review available."
-            )
             meeting_memory = self.orchestrator.assistant.generate_meeting_memory(
                 request,
                 summary,

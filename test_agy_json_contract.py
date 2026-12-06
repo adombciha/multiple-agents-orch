@@ -239,6 +239,27 @@ def test_file_block_calls_do_not_receive_json_schema(
     assert "structured-response stage" not in run.call_args.kwargs["input"]
 
 
+def test_plan_mode_call_without_schema_forbids_commands(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.state["state"] = "WAITING_FOR_DELIVERY"
+    run = Mock(return_value=agy_result("report text"))
+    monkeypatch.setattr(backends, "run_agy_stream", run)
+    result = app.call_agy("Write the final report", role="manager", model="test-model")
+    assert result == "report text"
+    command = run.call_args.args[0]
+    mode_index = command.index("--mode")
+    assert command[mode_index : mode_index + 2] == ["--mode", "plan"]
+    assert "--json-schema" not in command
+    prompt = json.loads(run.call_args.kwargs["input"])["message"]["content"]
+    assert "Do not run commands" in prompt
+    assert "inspect the filesystem" in prompt
+    assert "request interactive confirmation" in prompt
+    assert "structured-response stage" not in prompt
+    assert "finish tool" not in prompt
+
+
 def test_direct_agy_route_passes_schema_and_does_not_fallback_on_empty(
     initialized_orchestrator, monkeypatch
 ):
