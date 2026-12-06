@@ -37,6 +37,9 @@ def test_prohibited_families_and_unresolved_defaults_are_not_allowed(model):
         "claude-sonnet-5-5-high",
         "gpt-6-luna",
         "gemini-3.8-flash-medium",
+        # The Carbon orchestrator is blocked by its exact ID; its Neon sibling is not Carbon.
+        "gemini-pro-orchestrator-neon",
+        "Orchestrator (Neon)",
     ],
 )
 def test_allowed_models_still_pass(model):
