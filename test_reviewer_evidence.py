@@ -5,8 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
+from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_approve, apply_review_decision
-from orchestrator.roles.reviewer import REVIEW_SCHEMA, is_code_review
+from orchestrator.roles.reviewer import (
+    REVIEW_SCHEMA,
+    is_code_review,
+    unquote_git_path,
+)
+from test_workflow_e2e import git
 
 REQUEST = (
     "Only modify app.py. Run full offline regression using isolated temporary fixtures. "
@@ -388,3 +394,78 @@ def test_accepted_mixed_review_keeps_revision_limits(review_app):
     assert "unsafe call" in app.state["human_review_details"]
     assert "approval timing" not in app.state["human_review_details"]
     assert len(app.state["tasks"]) == 1
+
+
+def test_reviewer_sees_untracked_files_with_quoted_names(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-b", "master")
+    git(tmp_path, "config", "user.name", "Offline Test")
+    git(tmp_path, "config", "user.email", "offline@example.com")
+    (tmp_path / ".gitignore").write_text(".ai-company*\nbrain.db*\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "shared baseline")
+    app = AgentOrchestrator(tmp_path)
+    app.init_project()
+    worktree = app.ai_dir / "worktree"
+    git(tmp_path, "worktree", "add", "-b", "ai-feature-branch", str(worktree))
+    files = {
+        "test answer.py": "SPACED = 1",
+        "說明.md": "UNICODE_DOC",
+        "plain.py": "PLAIN = 1",
+    }
+    for name, content in files.items():
+        (worktree / name).write_text(content + "\n", encoding="utf-8")
+    app.requirements_path.write_text("Add the three files")
+    app.plan_path.write_text("Implement the requested files")
+    app.test_results_path.write_text("Tests passed in feature worktree")
+    monkeypatch.setattr(app, "consult_specialists", Mock(return_value=""))
+    call = Mock(return_value=json.dumps(APPROVED))
+    monkeypatch.setattr(app, "call_agent", call)
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network")),
+    )
+
+    app.step_reviewing_code()
+
+    untracked = call.call_args.args[1].split("Untracked File Diffs:\n", 1)[1]
+    for content in files.values():
+        assert content in untracked
+
+
+def test_reviewer_pauses_when_untracked_diff_is_unreadable(review_app, monkeypatch):
+    app = review_app
+    app.has_git = True
+
+    def command(args, **kwargs):
+        if args[1] == "merge-base":
+            return 0, "baseline"
+        if args[1] == "status":
+            return 0, "stdout:\n?? new.py\nstderr:\n"
+        if "--no-index" in args:
+            return 1, "stdout:\n\nstderr:\nerror: Could not access 'new.py'\n"
+        return 0, "diff"
+
+    monkeypatch.setattr(app, "run_command", command)
+
+    app.step_reviewing_code()
+
+    app.call_agent.assert_not_called()
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["resume_state"] == "REVIEWING_CODE"
+    assert "Git review evidence failed" in app.state["human_review_details"]
+    assert "new.py" in app.state["human_review_details"]
+
+
+@pytest.mark.parametrize(
+    "quoted,path",
+    [
+        ("plain.py", "plain.py"),
+        ('"test answer.py"', "test answer.py"),
+        ('"\\350\\252\\252\\346\\230\\216.md"', "說明.md"),
+        ('"q\\"uote.py"', 'q"uote.py'),
+        ('"tab\\tx.py"', "tab\tx.py"),
+        ('"說 明.md"', "說 明.md"),
+    ],
+)
+def test_unquote_git_path(quoted, path):
+    assert unquote_git_path(quoted) == path

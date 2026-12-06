@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 
 from orchestrator.core import scoring
@@ -50,7 +51,30 @@ def render_code_review(data: dict) -> str:
     return f"{data['status']}\n\n{feedback}\n"
 
 
+def unquote_git_path(path: str) -> str:
+    """Undo Git's C-style quoting of paths in `git status --short` output."""
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    return codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8")
+
+
 class ReviewerAgent(BaseAgent):
+
+    def _untracked_diffs(self, git_status: str) -> list[str]:
+        diffs = []
+        for line in git_status.splitlines():
+            if not line.startswith("?? "):
+                continue
+            path = unquote_git_path(line[3:])
+            code, diff = self.orchestrator.run_command(
+                ["git", "diff", "--no-index", "--", "/dev/null", path], capture=True
+            )
+            stdout = self.orchestrator._git_stdout(diff)
+            # Git prints a header even for an empty file; no stdout means unread.
+            if code not in {0, 1} or not stdout.strip():
+                raise RuntimeError(f"Cannot read untracked diff for {path}: {diff}")
+            diffs.append(stdout)
+        return diffs
 
     def step_reviewing_code(self):
         from orchestrator.core.state import (
@@ -174,22 +198,7 @@ If authorization remains unresolved, identify the specific evidence or owner dec
                 git_status = self.orchestrator._checked_git_output(
                     ["status", "--short", "--untracked-files=all"], workspace
                 )
-                untracked_files = [
-                    line[3:]
-                    for line in git_status.splitlines()
-                    if line.startswith("?? ")
-                ]
-                untracked_diffs = []
-                for path in untracked_files:
-                    code, diff = self.orchestrator.run_command(
-                        ["git", "diff", "--no-index", "--", "/dev/null", path],
-                        capture=True,
-                    )
-                    if code not in {0, 1}:
-                        raise RuntimeError(
-                            f"Cannot read untracked diff for {path}: {diff}"
-                        )
-                    untracked_diffs.append(self.orchestrator._git_stdout(diff))
+                untracked_diffs = self._untracked_diffs(git_status)
             except RuntimeError as error:
                 self.orchestrator.pause_for_human_review(
                     "Orchestrator",

@@ -71,5 +71,5 @@
   "orchestrator/roles/manager.py::ManagerAgent.step_planning": 109,
   "orchestrator/roles/manager.py::ManagerAgent.step_waiting_for_delivery": 190,
   "orchestrator/roles/qa.py::QAAgent.step_testing": 425,
-  "orchestrator/roles/reviewer.py::ReviewerAgent.step_reviewing_code": 263
+  "orchestrator/roles/reviewer.py::ReviewerAgent.step_reviewing_code": 248
 }
