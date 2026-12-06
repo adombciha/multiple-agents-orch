@@ -2921,6 +2921,27 @@ class AgentOrchestrator:
             return False
         return True
 
+    def revision_task_id(self, prefix: str) -> str:
+        """Return f"{prefix}-{code_revisions}", or the next free number, so a new
+        revision task never reuses an earlier task's id or its per-task counters."""
+        used = {str(task.get("id", "")) for task in self.state.get("tasks", [])}
+        for key in (
+            "task_developer_calls",
+            "task_contract_failures",
+            "task_error_signatures",
+            "task_failed_model_routes",
+            "task_developer_promotions",
+            "task_backend_overrides",
+        ):
+            used.update(str(k) for k in (self.state.get(key) or {}))
+        number = int(self.state.get("code_revisions", 0))
+        while any(
+            i == f"{prefix}-{number}" or i.startswith(f"{prefix}-{number}-")
+            for i in used
+        ):
+            number += 1
+        return f"{prefix}-{number}"
+
     def queue_worktree_repair_task(self):
         """Queues a scoped RD task for a failed final worktree merge."""
         tasks = self.state.setdefault("tasks", [])
