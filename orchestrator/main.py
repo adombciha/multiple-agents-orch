@@ -168,7 +168,7 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
     if state not in {"COMPLETED", "FAILED"}:
         log_error(
             f"Cannot start a new task while workflow is in progress ({state}). "
-            "Use 'stop' to request a safe pause, then 'reject' or 'reset'."
+            "Use 'pause' to request a safe pause, then 'reject' or 'reset'."
         )
         return False
 
