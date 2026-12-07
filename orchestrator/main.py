@@ -828,9 +828,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reset_parser.add_argument(
         "--state",
-        type=str,
+        choices=sorted(STAGE_LABELS),
         default="PLANNING",
-        help="Reset state to specific value (default: PLANNING)",
+        help="Reset state to a known workflow state (default: PLANNING)",
     )
 
     backend_parser = subparsers.add_parser(
