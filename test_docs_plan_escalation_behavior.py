@@ -1,7 +1,6 @@
 """Check the documented re-plan step against the docs and the real code."""
 
 from pathlib import Path
-import re
 
 import pytest
 
