@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -8457,6 +8458,74 @@ def test_step_raises_on_unknown_state(tmp_path, no_git):
 
     with pytest.raises(RuntimeError, match="Unknown workflow state"):
         app.step()
+
+
+def test_unknown_state_error_names_the_real_state_path_in_a_git_project(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.email", "test@example.com"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.name", "Test User"],
+        check=True,
+    )
+    app = AgentOrchestrator(tmp_path)
+    assert app.ai_dir.name != ".ai-company"
+    app.init_project()
+    state = json.loads(app.state_path.read_text(encoding="utf-8"))
+    state["state"] = "TYPO_STATE"
+    app.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as err:
+        app.step()
+
+    assert str(app.state_path) in str(err.value)
+    assert ".ai-company/state.json" not in str(err.value)
+
+
+@pytest.mark.parametrize("command", ["step", "run"])
+def test_cli_unknown_state_in_git_project_points_to_the_current_branch_run_dir(
+    tmp_path, monkeypatch, capsys, command
+):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    project = tmp_path / "myapp"
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    subprocess.run(
+        ["git", "-C", str(project), "symbolic-ref", "HEAD", "refs/heads/feature/x"],
+        check=True,
+    )
+    monkeypatch.chdir(project)
+    # The directory name README documents: "/" in the branch becomes "-".
+    run_dir = project.resolve() / ".ai-company-myapp-feature-x"
+    state_path = run_dir / "state.json"
+
+    def cli(name):
+        monkeypatch.setattr(sys, "argv", ["orchestrator.py", name])
+        code = orchestrator_main.main() or 0
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    code, output = cli("init")
+    assert code == 0
+    assert str(run_dir / "config.json") in output
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state_path.write_text(
+        json.dumps({**state, "state": "TYPO_STATE"}), encoding="utf-8"
+    )
+
+    code, output = cli(command)
+    assert code == 1
+    assert str(state_path) in output
+    assert "Traceback" not in output
+
+    # The other remedy the message names must work on that same directory.
+    code, _ = cli("reset")
+    assert code == 0
+    assert json.loads(state_path.read_text(encoding="utf-8"))["state"] == "PLANNING"
 
 
 def test_reset_recovers_from_unknown_state(tmp_path, no_git):
