@@ -33,7 +33,7 @@ PM 产生需求，Architect 审核计划，Developer 实作，QA 验证，Review
 
 ## 配置
 
-编辑 `.ai-company/config.json` 前先运行 `python3 orchestrator.py init`。缺少的键会使用 `orchestrator/core/config.py` 中的默认值。
+编辑 `.ai-company-*/config.json` 前先运行 `python3 orchestrator.py init`。缺少的键会使用 `orchestrator/core/config.py` 中的默认值。
 
 | Key                                                                     | 用途与默认行为                                                                                                     |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -80,7 +80,7 @@ Automatic review 与 owner review 使用不同的 result 名称和 transition。
 | Reviewer  | `REJECTED`    | 创建 reviewer fix task 并返回 `IMPLEMENTING`；达到 `max_revisions` 后暂停在 `WAITING_FOR_OWNER`。 |
 | Architect | plan revision | 修订计划直到 `max_revisions`，再暂停于 `WAITING_FOR_OWNER`，等待所有者明确决策。                  |
 
-`max_revisions` 默认是 `2`，但实际值由当前 `.ai-company/config.json` 控制。QA 和 Reviewer 失败会增加 `code_revisions`；达到 retry limit 后才创建 owner review。AI backend failure、test command 非零 exit status 或其他 command error 属于 execution failure，不等同于 owner 明确作出的 `reject` decision。
+`max_revisions` 默认是 `2`，但实际值由当前 `.ai-company-*/config.json` 控制。QA 和 Reviewer 失败会增加 `code_revisions`；达到 retry limit 后才创建 owner review。AI backend failure、test command 非零 exit status 或其他 command error 属于 execution failure，不等同于 owner 明确作出的 `reject` decision。
 
 在 `WAITING_FOR_OWNER` 中使用 `approve` 或 `review`：
 
@@ -118,12 +118,12 @@ python3 orchestrator.py continue --clear-route-failures
 
 ## CLI reference
 
-运行 `python3 orchestrator.py --help` 查看当前 command list。以下每条命令都从 repository root 执行；除 `init`、`start` 和 `--help` 外，其他命令都需要已初始化的 `.ai-company/` 目录。
+运行 `python3 orchestrator.py --help` 查看当前 command list。以下每条命令都从 repository root 执行；除 `init`、`start` 和 `--help` 外，其他命令都需要已初始化的 `.ai-company-*/` 目录（即上文所述的 run directory）。
 
 | Command       | Syntax                                                        | Required arguments                       | Optional arguments / defaults                             | Output, prerequisites, and example                                                                                                                                                                                                                                                            |
 | ------------- | ------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Help          | `python3 orchestrator.py --help`                              | None                                     | `-h`、`--help`                                            | 输出 commands 并退出。`python3 orchestrator.py --help`                                                                                                                                                                                                                                        |
-| `init`        | `python3 orchestrator.py init`                                | None                                     | None                                                      | 创建 `.ai-company/config.json` 和 state files。`python3 orchestrator.py init`                                                                                                                                                                                                                 |
+| `init`        | `python3 orchestrator.py init`                                | None                                     | None                                                      | 创建 `.ai-company-*/config.json` 和 state files。`python3 orchestrator.py init`                                                                                                                                                                                                               |
 | `start`       | `python3 orchestrator.py start <prompt>`                      | `prompt`: development request            | None                                                      | 初始化、保存 request 并重置为 `PLANNING`；不会运行 agents。`python3 orchestrator.py start "Add a command and tests"`                                                                                                                                                                          |
 | `step`        | `python3 orchestrator.py step`                                | None                                     | None                                                      | 执行一个 state-machine step；可能需要选定的 AI CLIs、Ollama 和 Git worktree。`python3 orchestrator.py step`                                                                                                                                                                                   |
 | `run`         | `python3 orchestrator.py run`                                 | None                                     | None                                                      | 运行直到 `COMPLETED`、`WAITING_FOR_OWNER` 或 `FAILED`。若刚进入 `COMPLETED` 的运行在最后一步失败，会打印 `Could not finish the completed run: ...` 并以退出码 1 结束；修复原因后再次运行（`continue` 不接受已完成的运行）。`python3 orchestrator.py run`                                      |
@@ -138,7 +138,7 @@ python3 orchestrator.py continue --clear-route-failures
 | `reset`       | `python3 orchestrator.py reset [--state STATE]`               | None                                     | `--state STATE`；默认 `PLANNING`，接受 string state value | 清除 revision/runtime routing data，移除 worktree 但不合并，并保存选定 state。`python3 orchestrator.py reset --state DEVELOPING_PLAN`                                                                                                                                                         |
 | `set-backend` | `python3 orchestrator.py set-backend <role> <backend>`        | `role`、`backend`                        | None                                                      | 更新 config 中的 `backends`。roles：`manager`、`architect`、`developer`、`reviewer`、`qa`、`assistant`、`ra`、`security`、`sales`、`sre`。backends：`ollama`、`codex`、`agy`。`developer` 和 `qa` 会更新 senior/middle/junior routes。`python3 orchestrator.py set-backend reviewer agy`      |
 
-每个 subcommand 也支持 `--help`，例如 `python3 orchestrator.py review --help`。无效的 role/backend/decision 值会被 argparse 拒绝。`.ai-company/` 缺失时，`status`、`approve`、`review`、`reset`、`set-backend`、`weights`、`roster`、`vendors` 和 `brain` 会报告需要初始化；`approve` 和 `review` 也会拒绝非 `WAITING_FOR_OWNER` state。state 拒绝、缺少 `.ai-company/`（或无效的 status snapshot）时对 `status`、`approve`、`review`、`continue`、`reject`、`reset`、`set-backend`、`weights`、`roster`、`vendors` 或 `brain` 的调用、无效的 `start --image`、超出范围的 `weights set` 值，以及不带子命令的 `brain`，都以退出码 1 退出。当需要执行锁的命令被其他命令阻塞（`Another command is running: ...`）或因运行时错误失败（例如 `continue` 被拒绝）时，它会打印原因且不输出 traceback，并以退出码 1 退出。`python3 -m orchestrator.main` 返回与 `orchestrator.py` 相同的退出码。
+每个 subcommand 也支持 `--help`，例如 `python3 orchestrator.py review --help`。无效的 role/backend/decision 值会被 argparse 拒绝。`.ai-company-*/` 缺失时，`status`、`approve`、`review`、`reset`、`set-backend`、`weights`、`roster`、`vendors` 和 `brain` 会报告需要初始化；`approve` 和 `review` 也会拒绝非 `WAITING_FOR_OWNER` state。state 拒绝、缺少 `.ai-company-*/`（或无效的 status snapshot）时对 `status`、`approve`、`review`、`continue`、`reject`、`reset`、`set-backend`、`weights`、`roster`、`vendors` 或 `brain` 的调用、无效的 `start --image`、超出范围的 `weights set` 值，以及不带子命令的 `brain`，都以退出码 1 退出。当需要执行锁的命令被其他命令阻塞（`Another command is running: ...`）或因运行时错误失败（例如 `continue` 被拒绝）时，它会打印原因且不输出 traceback，并以退出码 1 退出。`python3 -m orchestrator.main` 返回与 `orchestrator.py` 相同的退出码。
 
 ### Common CLI sequences
 
@@ -162,7 +162,7 @@ python3 orchestrator.py run
 ```bash
 python3 orchestrator.py init
 python3 orchestrator.py set-backend reviewer agy
-# Edit .ai-company/config.json to pin role_model_routes.ra[0][1] if needed.
+# Edit .ai-company-*/config.json to pin role_model_routes.ra[0][1] if needed.
 agy models
 ```
 
@@ -241,7 +241,7 @@ git diff --check
 
 测试使用 mocks、fixtures 和 temporary directories，不需要外部 AI 认证。pytest 成功时退出码为 `0`；`git diff --check` 可检查基本空白问题。
 
-真实 workflow 执行仍需要选定的 backend CLI 和登录状态、可访问的 `ollama` role 所需 Ollama server，以及 `use_worktree` 为 true 时的 Git worktree 支持。目标项目需要其他测试时，可在 `.ai-company/config.json` 中通过 `test_command` 修改 test command。
+真实 workflow 执行仍需要选定的 backend CLI 和登录状态、可访问的 `ollama` role 所需 Ollama server，以及 `use_worktree` 为 true 时的 Git worktree 支持。目标项目需要其他测试时，可在 `.ai-company-*/config.json` 中通过 `test_command` 修改 test command。
 
 ## Scope and limitations
 
