@@ -1,5 +1,12 @@
 from copy import deepcopy
 
+DEFAULT_AGY_SELECTOR = "auto:gemini-neon-medium"
+# `agy models` no longer lists any Flash model, so saved selectors move to Neon.
+RETIRED_AGY_SELECTORS = {
+    f"auto:gemini-flash-{effort}": f"auto:gemini-neon-{effort}"
+    for effort in ("low", "medium", "high")
+}
+
 DEFAULT_CONFIG = {
     "ollama_url": "auto",
     "ollama_model": "gemma4:latest",
@@ -59,7 +66,7 @@ DEFAULT_CONFIG = {
     "vendor_quota_check_threshold_pct": 95,
     "model_tiers": {
         "ollama": ["gemma4:latest", "qwen3.8:latest", "deepseek-r1:7b"],
-        "agy": ["auto:gemini-flash-medium"],
+        "agy": [DEFAULT_AGY_SELECTOR],
         "codex": ["auto"],
     },
     "role_models": {
@@ -73,15 +80,15 @@ DEFAULT_CONFIG = {
         "qa_junior": "gemma4:latest",
         "assistant": "gemma4:latest",
         "architect": "auto",
-        "ra": "auto:gemini-flash-medium",
+        "ra": DEFAULT_AGY_SELECTOR,
         "security": "deepseek-r1:7b",
         "devops": "qwen3.8:latest",
         "uiux": "qwen3.5:9b",
         "uiux_visual_review": "gemma4:latest",
         "fae": "qwen3.5:9b",
         "integration": "granite4.2:8b",
-        "sales": "auto:gemini-flash-medium",
-        "sre": "auto:gemini-flash-medium",
+        "sales": DEFAULT_AGY_SELECTOR,
+        "sre": DEFAULT_AGY_SELECTOR,
     },
     "role_model_backends": {
         "manager": "codex",
@@ -105,36 +112,36 @@ DEFAULT_CONFIG = {
         "sre": "agy",
     },
     "role_model_tiers": {
-        "manager": ["auto", "auto:gemini-flash-medium"],
-        "reviewer": ["auto", "auto:gemini-flash-medium"],
+        "manager": ["auto", DEFAULT_AGY_SELECTOR],
+        "reviewer": ["auto", DEFAULT_AGY_SELECTOR],
         "qa_senior": ["deepseek-r1:7b", "gemma4:latest"],
         "qa_middle": ["ornith:9b", "gemma4:latest"],
-        "architect": ["auto", "auto:gemini-flash-medium"],
+        "architect": ["auto", DEFAULT_AGY_SELECTOR],
         "developer_senior": ["auto"],
-        "developer_middle": ["auto", "auto:gemini-flash-medium"],
+        "developer_middle": ["auto", DEFAULT_AGY_SELECTOR],
         "developer_junior": [],
-        "ra": ["auto:gemini-flash-medium"],
-        "sales": ["auto:gemini-flash-medium"],
+        "ra": [DEFAULT_AGY_SELECTOR],
+        "sales": [DEFAULT_AGY_SELECTOR],
     },
     "role_model_routes": {
         "manager": [
             ["codex", "auto"],
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "architect": [
             ["codex", "auto"],
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "developer_senior": [
             ["codex", "auto"],
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "developer_middle": [
             ["codex", "auto"],
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "developer_junior": [
@@ -151,7 +158,7 @@ DEFAULT_CONFIG = {
         ],
         "reviewer": [
             ["codex", "auto"],
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "security": [
@@ -169,15 +176,15 @@ DEFAULT_CONFIG = {
             ["ollama", "auto"],
         ],
         "ra": [
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "sales": [
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "sre": [
-            ["agy", "auto:gemini-flash-medium"],
+            ["agy", DEFAULT_AGY_SELECTOR],
             ["ollama", "auto"],
         ],
         "assistant": [
@@ -237,7 +244,7 @@ def migrate_legacy_config(values: dict) -> dict:
 
     for role, models in migrated.get("role_model_tiers", {}).items():
         migrated["role_model_tiers"][role] = [
-            "auto:gemini-flash-medium"
+            DEFAULT_AGY_SELECTOR
             if model.startswith("Gemini") and model in old_models
             else "auto"
             if model in old_models
@@ -262,7 +269,7 @@ def migrate_legacy_config(values: dict) -> dict:
         migrated.get("model_tiers", {}).pop(backend, None)
     for backend, models in migrated.get("model_tiers", {}).items():
         migrated["model_tiers"][backend] = [
-            "auto:gemini-flash-medium"
+            DEFAULT_AGY_SELECTOR
             if model == "Gemini 3.5 Flash (Medium)"
             else "auto"
             if model == "gpt-5.6-luna"
@@ -275,4 +282,30 @@ def migrate_legacy_config(values: dict) -> dict:
             for backend in migrated["backend_escalation_path"]
             if backend not in removed
         ]
-    return migrated
+    return _replace_retired_agy_selectors(migrated)
+
+
+def _replace_retired_agy_selectors(config: dict) -> dict:
+    def current(model: str) -> str:
+        return RETIRED_AGY_SELECTORS.get(model, model)
+
+    replaced = dict(config)
+    if "role_models" in config:
+        replaced["role_models"] = {
+            role: current(model) for role, model in config["role_models"].items()
+        }
+    for field in ("role_model_tiers", "model_tiers"):
+        if field in config:
+            replaced[field] = {
+                key: [current(model) for model in models]
+                for key, models in config[field].items()
+            }
+    if "role_model_routes" in config:
+        replaced["role_model_routes"] = {
+            role: [
+                [backend, current(model) if backend == "agy" else model]
+                for backend, model in routes
+            ]
+            for role, routes in config["role_model_routes"].items()
+        }
+    return replaced
