@@ -27,11 +27,11 @@ PLANNING → DEVELOPING_PLAN → REVIEWING_PLAN → IMPLEMENTING
 
 PM は要件を分析して任意の specialists を配置します。その結果は Architect の plan review に渡されます。RD はタスクを実装し、QA は設定済みの test command を実行して結果を報告します。Reviewer は要件、計画、tests、specialist の結果、Git diff を評価し、Assistant は完了時に `CHANGELOG.md` を作成します。
 
-`init` は `.ai-company/` を作成します。これには `config.json`、`state.json`、`request.md`、`requirements.json`、プログラムが生成する人間向けの `requirements.md`、`implementation_plan.md`、`action_items.json`、agent outputs、`test_results.txt`、`qa_report.md`、`reviewer_output.json`、`reviewer_output.md`、`specialist_reviews.md`、`human_report.md`、`final_report.md` が含まれます。機械間のデータ交換には可能な限り JSON を使い、人間向けの出力には Markdown を使います。
+`init` は実行ディレクトリを作成します: Git repository 内では `.ai-company-<folder>-<branch>/`（例: folder `myapp`、branch `main` の場合は `.ai-company-myapp-main/`。`A-Za-z0-9._-` 以外の文字は `-` になります）、Git の外では `.ai-company/` です。branch を切り替えると別のディレクトリが選ばれます。`init` は正確なパスを表示し（`Created config: …`）、`ls -d .ai-company*` で一覧できます。これには `config.json`、`state.json`、`request.md`、`requirements.json`、プログラムが生成する人間向けの `requirements.md`、`implementation_plan.md`、`action_items.json`、agent outputs、`test_results.txt`、`qa_report.md`、`reviewer_output.json`、`reviewer_output.md`、`specialist_reviews.md`、`human_report.md`、`final_report.md` が含まれます。機械間のデータ交換には可能な限り JSON を使い、人間向けの出力には Markdown を使います。
 
 ## 設定
 
-`.ai-company/config.json` を編集する前に `python3 orchestrator.py init` を実行してください。存在しない key には `orchestrator/core/config.py` のデフォルト値が使用されます。
+`.ai-company-*/config.json` を編集する前に `python3 orchestrator.py init` を実行してください。存在しない key には `orchestrator/core/config.py` のデフォルト値が使用されます。
 
 | Key                                                                     | 用途とデフォルト動作                                                                                                                 |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -78,7 +78,7 @@ Automatic review と owner review は異なる result 名と transition を使�
 | Reviewer  | `REJECTED`    | reviewer fix task を作成して `IMPLEMENTING` に戻ります。`max_revisions` 到達時は `WAITING_FOR_OWNER` で停止します。 |
 | Architect | plan revision | `max_revisions` まで計画を修正し、その後は `WAITING_FOR_OWNER` で所有者の明示的な判断を待ちます。                   |
 
-`max_revisions` のデフォルトは `2` ですが、実際の値は現在の `.ai-company/config.json` が制御します。QA と Reviewer の失敗は `code_revisions` を増やし、retry limit 到達が owner review を作成する条件です。AI backend failure、test-command の非ゼロ exit status、その他の command error は execution failure です。owner による明示的な `reject` decision とは異なります。
+`max_revisions` のデフォルトは `2` ですが、実際の値は現在の `.ai-company-*/config.json` が制御します。QA と Reviewer の失敗は `code_revisions` を増やし、retry limit 到達が owner review を作成する条件です。AI backend failure、test-command の非ゼロ exit status、その他の command error は execution failure です。owner による明示的な `reject` decision とは異なります。
 
 `WAITING_FOR_OWNER` では `approve` または `review` を使用します。
 
@@ -116,12 +116,12 @@ python3 orchestrator.py continue --clear-route-failures
 
 ## CLI リファレンス
 
-現在の command list は `python3 orchestrator.py --help` で確認します。以下の command はすべて repository root から実行します。`init`、`start`、`--help` 以外は初期化済みの `.ai-company/` directory が必要です。
+現在の command list は `python3 orchestrator.py --help` で確認します。以下の command はすべて repository root から実行します。`init`、`start`、`--help` 以外は初期化済みの `.ai-company-*/` directory（上記の run directory）が必要です。
 
 | コマンド      | 構文                                                          | 必須 arguments                         | 任意 arguments / デフォルト                                         | 出力、前提条件、例                                                                                                                                                                                                                                                                                                                                                |
 | ------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Help          | `python3 orchestrator.py --help`                              | None                                   | `-h`, `--help`                                                      | commands を出力して終了します。`python3 orchestrator.py --help`                                                                                                                                                                                                                                                                                                   |
-| `init`        | `python3 orchestrator.py init`                                | None                                   | None                                                                | `.ai-company/config.json` と state files を作成します。`python3 orchestrator.py init`                                                                                                                                                                                                                                                                             |
+| `init`        | `python3 orchestrator.py init`                                | None                                   | None                                                                | `.ai-company-*/config.json` と state files を作成します。`python3 orchestrator.py init`                                                                                                                                                                                                                                                                           |
 | `start`       | `python3 orchestrator.py start <prompt>`                      | `prompt`: development request          | None                                                                | 初期化して request を保存し、`PLANNING` に reset します。agents は実行しません。`python3 orchestrator.py start "Add a command and tests"`                                                                                                                                                                                                                         |
 | `step`        | `python3 orchestrator.py step`                                | None                                   | None                                                                | state-machine step を 1 回実行します。選択した AI CLIs、Ollama、Git worktree support が必要になる場合があります。`python3 orchestrator.py step`                                                                                                                                                                                                                   |
 | `run`         | `python3 orchestrator.py run`                                 | None                                   | None                                                                | `COMPLETED`、`WAITING_FOR_OWNER`、`FAILED` まで実行します。`COMPLETED` に到達した直後の run の最終ステップが失敗した場合は `Could not finish the completed run: ...` を出力して終了コード 1 で終了します。原因を修正してから再度実行してください（`continue` は完了済みの run を受け付けません）。`python3 orchestrator.py run`                                   |
@@ -136,7 +136,7 @@ python3 orchestrator.py continue --clear-route-failures
 | `reset`       | `python3 orchestrator.py reset [--state STATE]`               | None                                   | `--state STATE`: デフォルトは `PLANNING`、string state value を受理 | revision/runtime routing data を消去し、worktree を merge せず削除して、選択した state を保存します。`python3 orchestrator.py reset --state DEVELOPING_PLAN`                                                                                                                                                                                                      |
 | `set-backend` | `python3 orchestrator.py set-backend <role> <backend>`        | `role`、`backend`                      | None                                                                | config の `backends` を更新します。roles: `manager`、`architect`、`developer`、`reviewer`、`qa`、`assistant`、`ra`、`security`、`sales`、`sre`。backends: `ollama`、`codex`、`agy`。`developer` と `qa` は senior/middle/junior routes を更新します。`python3 orchestrator.py set-backend reviewer agy`                                                           |
 
-各 subcommand も `--help` をサポートします。例: `python3 orchestrator.py review --help`。無効な role/backend/decision の値は argparse に拒否されます。`.ai-company/` がない場合、`status`、`approve`、`review`、`reset`、`set-backend`、`weights`、`roster`、`vendors`、`brain` は初期化が必要だと報告します。`approve` と `review` は `WAITING_FOR_OWNER` 以外の state も拒否します。state による拒否、`.ai-company/`（または不正な status snapshot）がない場合の `status`、`approve`、`review`、`continue`、`reject`、`reset`、`set-backend`、`weights`、`roster`、`vendors`、`brain`、不正な `start --image`、範囲外の `weights set` 値、およびサブコマンドなしの `brain` は、終了コード 1 で終了します。実行ロックを取る別のコマンドにブロックされた場合（`Another command is running: ...`）や、実行時エラー（例: `continue` が拒否された場合）で失敗した場合、トレースバックなしで理由を表示し、終了コード 1 で終了します。`python3 -m orchestrator.main` は `orchestrator.py` と同じ終了コードを返します。
+各 subcommand も `--help` をサポートします。例: `python3 orchestrator.py review --help`。無効な role/backend/decision の値は argparse に拒否されます。`.ai-company-*/` がない場合、`status`、`approve`、`review`、`reset`、`set-backend`、`weights`、`roster`、`vendors`、`brain` は初期化が必要だと報告します。`approve` と `review` は `WAITING_FOR_OWNER` 以外の state も拒否します。state による拒否、`.ai-company-*/`（または不正な status snapshot）がない場合の `status`、`approve`、`review`、`continue`、`reject`、`reset`、`set-backend`、`weights`、`roster`、`vendors`、`brain`、不正な `start --image`、範囲外の `weights set` 値、およびサブコマンドなしの `brain` は、終了コード 1 で終了します。実行ロックを取る別のコマンドにブロックされた場合（`Another command is running: ...`）や、実行時エラー（例: `continue` が拒否された場合）で失敗した場合、トレースバックなしで理由を表示し、終了コード 1 で終了します。`python3 -m orchestrator.main` は `orchestrator.py` と同じ終了コードを返します。
 
 ### よく使う CLI の手順
 
@@ -239,7 +239,7 @@ git diff --check
 
 tests は mocks、fixtures、temporary directories を使用し、外部 AI 認証は不要です。pytest 成功時の終了コードは `0` です。`git diff --check` で基本的な空白を確認できます。
 
-実際の workflow 実行には、選択した backend CLI と login、`ollama` roles 用にアクセス可能な Ollama server、`use_worktree` が true の場合の Git worktree support が必要です。対象プロジェクトに別の command が必要な場合は、`.ai-company/config.json` の `test_command` で test commands を変更できます。
+実際の workflow 実行には、選択した backend CLI と login、`ollama` roles 用にアクセス可能な Ollama server、`use_worktree` が true の場合の Git worktree support が必要です。対象プロジェクトに別の command が必要な場合は、`.ai-company-*/config.json` の `test_command` で test commands を変更できます。
 
 ## 範囲と制限
 
