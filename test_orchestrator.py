@@ -8486,6 +8486,48 @@ def test_unknown_state_error_names_the_real_state_path_in_a_git_project(tmp_path
     assert ".ai-company/state.json" not in str(err.value)
 
 
+@pytest.mark.parametrize("command", ["step", "run"])
+def test_cli_unknown_state_in_git_project_points_to_the_current_branch_run_dir(
+    tmp_path, monkeypatch, capsys, command
+):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    project = tmp_path / "myapp"
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    subprocess.run(
+        ["git", "-C", str(project), "symbolic-ref", "HEAD", "refs/heads/feature/x"],
+        check=True,
+    )
+    monkeypatch.chdir(project)
+    # The directory name README documents: "/" in the branch becomes "-".
+    run_dir = project.resolve() / ".ai-company-myapp-feature-x"
+    state_path = run_dir / "state.json"
+
+    def cli(name):
+        monkeypatch.setattr(sys, "argv", ["orchestrator.py", name])
+        code = orchestrator_main.main() or 0
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    code, output = cli("init")
+    assert code == 0
+    assert str(run_dir / "config.json") in output
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state_path.write_text(
+        json.dumps({**state, "state": "TYPO_STATE"}), encoding="utf-8"
+    )
+
+    code, output = cli(command)
+    assert code == 1
+    assert str(state_path) in output
+    assert "Traceback" not in output
+
+    # The other remedy the message names must work on that same directory.
+    code, _ = cli("reset")
+    assert code == 0
+    assert json.loads(state_path.read_text(encoding="utf-8"))["state"] == "PLANNING"
+
+
 def test_reset_recovers_from_unknown_state(tmp_path, no_git):
     app = _unknown_state_app(tmp_path)
     app.load_config_and_state()
