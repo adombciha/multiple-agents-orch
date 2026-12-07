@@ -97,3 +97,20 @@ def record_event(
     if backend == "ollama":
         return record_staff_event(orchestrator, role, level, score)
     return record_vendor_event(orchestrator, backend, model, score)
+
+
+def record_worker_event(
+    orchestrator,
+    kind: str,
+    level: str,
+    backend: str,
+    worker_role: str,
+    score: float,
+) -> float:
+    """Score a worker; look up the vendor model only when a vendor delivered."""
+    model = (
+        None
+        if backend == "ollama"
+        else orchestrator.get_active_model_for_role(worker_role, backend)
+    )
+    return record_event(orchestrator, kind, level, backend, model, score)

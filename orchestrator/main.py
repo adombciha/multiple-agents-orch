@@ -467,9 +467,8 @@ def apply_review_decision(
         for qa_level in orchestrator.state.get("qa_dissenting_levels", []):
             qa_role = f"qa_{qa_level}"
             qa_backend = orchestrator.get_backend(qa_role)
-            qa_model = orchestrator.get_active_model_for_role(qa_role, qa_backend)
-            scoring.record_event(
-                orchestrator, "qa", qa_level, qa_backend, qa_model, -0.5
+            scoring.record_worker_event(
+                orchestrator, "qa", qa_level, qa_backend, qa_role, -0.5
             )
             log_info(
                 f"Recorded QA false-positive for qa_{qa_level} after owner override."
