@@ -56,7 +56,7 @@ python3 orchestrator.py set-ollama-url auto
 
 ## Automatic model selection
 
-Codex roles default to `auto`, which lets the installed Codex CLI select its recommended model. AGY roles default to `auto:gemini-neon-medium`; the orchestrator reads `agy models` and selects the latest Gemini Neon Medium version it lists, caching the list for 5 minutes. For each call, the D3 router may rank the family's low, medium and high versions and pick another effort; if the router gives no ranking, the lowest listed effort is used. Other AGY families can use selectors such as `auto:gemini-neon-low`, `auto:gemini-hydrogen-medium`, `auto:claude-sonnet-medium`, or `auto:claude-opus-medium`.
+Codex roles default to `auto`, which lets the installed Codex CLI select its recommended model. AGY roles default to `auto:gemini-neon-medium`; the orchestrator reads `agy models` and selects the latest Gemini Neon Medium version it lists, caching the list for 5 minutes. For each call, the D3 router may rank the family's low, medium and high versions and pick another effort; if the router gives no ranking, the selector's own effort is used, or the nearest lower listed effort when it is missing. Other AGY families can use selectors such as `auto:gemini-neon-low`, `auto:gemini-hydrogen-medium`, `auto:claude-sonnet-medium`, or `auto:claude-opus-medium`.
 
 Any AGY model ID listed by `agy models` can also be pinned explicitly, including Gemini Neon, Gemini Hydrogen, Claude Sonnet, and Claude Opus. An explicit ID stays pinned. Claude models are available through AGY; the separate Claude Code backend and Grok backend are removed.
 
