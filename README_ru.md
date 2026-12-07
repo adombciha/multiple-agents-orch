@@ -37,15 +37,16 @@ PM анализирует требования и при необходимос�
 
 Run `python3 orchestrator.py init` before editing `.ai-company-*/config.json`. Missing keys use the defaults in `orchestrator/core/config.py`.
 
-| Key                                                                     | Purpose and default behavior                                                                                                                  |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ollama_url`, `ollama_model`                                            | Ollama endpoint and default model (`auto`, `gemma4:latest`).                                                                                  |
-| `test_command`, `max_revisions`                                         | QA command and automatic plan/code revision limit; defaults are `python3 -m pytest -q` and `2`.                                               |
-| `backends`                                                              | Backend assigned to roles.                                                                                                                    |
-| `model_tiers`, `role_models`, `role_model_backends`, `role_model_tiers` | Model lists and per-role model/backend routing.                                                                                               |
-| `use_ponytail`, `use_worktree`                                          | Minimalist prompting and Git-worktree isolation; both default to `false` and `true` respectively.                                             |
-| `backend_escalation_path`, `staffing_limits`                            | Backend escalation and RD/QA staffing limits.                                                                                                 |
-| `telemetry_enabled`, `llm_usage_log`                                    | LiteLLM token metadata logging and JSONL path; defaults to `llm_usage.jsonl` in the workflow directory and does not store prompts or outputs. |
+| Key                                                                     | Purpose and default behavior                                                                                                                        |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ollama_url`, `ollama_model`                                            | Ollama endpoint and default model (`auto`, `gemma4:latest`).                                                                                        |
+| `test_command`, `max_revisions`                                         | QA command and automatic plan/code revision limit; defaults are `python3 -m pytest -q` and `2`.                                                     |
+| `max_plan_escalations`                                                  | Сколько раз Manager может перепланировать работу после исчерпания code revisions, прежде чем приостановить процесс для владельца; по умолчанию `1`. |
+| `backends`                                                              | Backend assigned to roles.                                                                                                                          |
+| `model_tiers`, `role_models`, `role_model_backends`, `role_model_tiers` | Model lists and per-role model/backend routing.                                                                                                     |
+| `use_ponytail`, `use_worktree`                                          | Minimalist prompting and Git-worktree isolation; both default to `false` and `true` respectively.                                                   |
+| `backend_escalation_path`, `staffing_limits`                            | Backend escalation and RD/QA staffing limits.                                                                                                       |
+| `telemetry_enabled`, `llm_usage_log`                                    | LiteLLM token metadata logging and JSONL path; defaults to `llm_usage.jsonl` in the workflow directory and does not store prompts or outputs.       |
 
 По умолчанию `ollama_url: "auto"` сначала проверяет loopback, затем определяет и проверяет текущий шлюз Windows/WSL. Адрес хранится только в памяти; сбой соединения очищает его и кеш моделей для повторного обнаружения. Прерванный запрос инференса автоматически не повторяется. Явно заданный URL сохраняет свой адрес назначения.
 
@@ -74,15 +75,15 @@ agy models
 
 Автоматическая проверка и проверка владельцем используют разные имена результатов и переходы.
 
-| Producer  | Result        | Effect                                                                                                               |
-| --------- | ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| QA        | `PASSED`      | Continue from `TESTING` to `REVIEWING_CODE`.                                                                         |
-| QA        | `FAILED`      | Create a QA fix task and return to `IMPLEMENTING`; at `max_revisions`, pause in `WAITING_FOR_OWNER`.                 |
-| Reviewer  | `APPROVED`    | Continue to completion.                                                                                              |
-| Reviewer  | `REJECTED`    | Create a reviewer fix task and return to `IMPLEMENTING`; at `max_revisions`, pause in `WAITING_FOR_OWNER`.           |
-| Architect | plan revision | План исправляется до `max_revisions`, затем процесс переходит в `WAITING_FOR_OWNER` и ждёт явного решения владельца. |
+| Producer  | Result        | Effect                                                                                                                                                                                                                                 |
+| --------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QA        | `PASSED`      | Continue from `TESTING` to `REVIEWING_CODE`.                                                                                                                                                                                           |
+| QA        | `FAILED`      | Создать QA fix task и вернуться в `IMPLEMENTING`; при `max_revisions` вернуться в `DEVELOPING_PLAN` для перепланирования Manager (до `max_plan_escalations`, по умолчанию `1`); после этого приостановить в `WAITING_FOR_OWNER`.       |
+| Reviewer  | `APPROVED`    | Continue to completion.                                                                                                                                                                                                                |
+| Reviewer  | `REJECTED`    | Создать reviewer fix task и вернуться в `IMPLEMENTING`; при `max_revisions` вернуться в `DEVELOPING_PLAN` для перепланирования Manager (до `max_plan_escalations`, по умолчанию `1`); после этого приостановить в `WAITING_FOR_OWNER`. |
+| Architect | plan revision | План исправляется до `max_revisions`, затем процесс переходит в `WAITING_FOR_OWNER` и ждёт явного решения владельца.                                                                                                                   |
 
-`max_revisions` defaults to `2`, but the active `.ai-company-*/config.json` controls it. QA and Reviewer failures increment `code_revisions`; their retry limit is the condition that creates owner review. An AI backend failure, non-zero test-command exit status, or other command error is an execution failure. It is not the same as the owner's explicit `reject` decision.
+`max_revisions` по умолчанию равен `2`, но фактическое значение определяется текущим `.ai-company-*/config.json`. Ошибки QA и Reviewer увеличивают `code_revisions`. Когда QA или Reviewer исчерпывает `max_revisions`, либо Developer повторяет одну и ту же ошибку 3 раза или исчерпывает лимит вызовов на задачу, workflow сбрасывает `code_revisions` в `0` и возвращается в `DEVELOPING_PLAN` для перепланирования Manager (до `max_plan_escalations` раз, по умолчанию `1`); owner review создаётся только после использования всех перепланирований. Сбой AI backend, ненулевой код завершения test-command или другая ошибка команды является execution failure. Это не то же самое, что явное решение владельца `reject`.
 
 In `WAITING_FOR_OWNER`, use `approve` or `review`:
 
