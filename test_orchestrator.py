@@ -1784,6 +1784,48 @@ def test_reset_clears_saved_request_prompt(tmp_path, no_git, monkeypatch):
     assert not (tmp_path / ".ai-company" / "request.md").exists()
 
 
+def test_reset_rejects_unknown_state_before_touching_anything(
+    tmp_path, no_git, monkeypatch, capsys
+):
+    write_ai_company(tmp_path, state_overrides={"state": "IMPLEMENTING"})
+    request_path = tmp_path / ".ai-company" / "request.md"
+    request_path.write_text("Build the thing.", encoding="utf-8")
+    state_path = tmp_path / ".ai-company" / "state.json"
+    before = state_path.read_bytes()
+    clear_mock = Mock()
+    monkeypatch.setattr(orchestrator_main, "clear_run_state", clear_mock)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "reset", "--state", "PLANING"])
+
+    with pytest.raises(SystemExit) as exc:
+        orchestrator_main.main()
+
+    assert exc.value.code == 2
+    assert state_path.read_bytes() == before
+    assert request_path.read_text(encoding="utf-8") == "Build the thing."
+    clear_mock.assert_not_called()
+    err = capsys.readouterr().err
+    assert "PLANNING" in err
+    assert "invalid choice" in err
+
+
+def test_reset_accepts_a_known_non_default_state(tmp_path, no_git, monkeypatch):
+    write_ai_company(tmp_path)
+    request_path = tmp_path / ".ai-company" / "request.md"
+    request_path.write_text("Build the thing.", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["orchestrator.py", "reset", "--state", "IMPLEMENTING"]
+    )
+
+    result = orchestrator_main.main()
+
+    assert result in (0, None)
+    state = json.loads((tmp_path / ".ai-company" / "state.json").read_text())
+    assert state["state"] == "IMPLEMENTING"
+    assert not request_path.exists()
+
+
 def test_reject_keeps_request_prompt_and_resets_to_planning(
     tmp_path, no_git, monkeypatch
 ):
