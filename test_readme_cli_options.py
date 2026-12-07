@@ -1,4 +1,6 @@
 import argparse
+import re
+import shlex
 from pathlib import Path
 
 from orchestrator.main import _build_parser
@@ -72,3 +74,37 @@ def test_readme_cli_table_lists_every_choice():
 def test_workflow_fsm_doc_does_not_name_retired_tev1_router():
     fsm_doc = (ROOT / "docs" / "workflow-fsm.md").read_text(encoding="utf-8")
     assert "Tev1" not in fsm_doc
+
+
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def test_readme_cli_table_rows_keep_five_columns():
+    # A literal "|" inside a cell silently shifts every column after it.
+    broken = [name for name, row in _readme_cli_rows().items() if len(_cells(row)) != 5]
+
+    assert broken == []
+
+
+def test_readme_cli_syntax_column_matches_parser_options():
+    subparsers = _subparsers()
+
+    for name, row in _readme_cli_rows().items():
+        documented = set(re.findall(r"--[a-z][a-z-]*", _cells(row)[1]))
+        public = {
+            option
+            for action in subparsers[name]._actions
+            if action.help != argparse.SUPPRESS and action.dest != "help"
+            for option in action.option_strings
+        }
+        assert documented == public, name
+
+
+def test_readme_cli_examples_are_accepted_by_the_parser():
+    for name, row in _readme_cli_rows().items():
+        example = re.findall(r"`python3 orchestrator\.py ([^`]*)`", _cells(row)[4])[-1]
+
+        args = _build_parser().parse_args(shlex.split(example))
+
+        assert args.command == name
