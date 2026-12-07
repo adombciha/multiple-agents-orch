@@ -14,13 +14,18 @@ stateDiagram-v2
     REVIEWING_PLAN --> WAITING_FOR_OWNER: rejected; retries exhausted
 
     IMPLEMENTING --> TESTING
+    IMPLEMENTING --> DEVELOPING_PLAN: Developer stuck; re-plan budget remains
+    IMPLEMENTING --> WAITING_FOR_OWNER: Developer stuck; re-plans exhausted
     TESTING --> REVIEWING_CODE: QA_STATUS: PASSED
     TESTING --> IMPLEMENTING: QA_STATUS: FAILED
+    TESTING --> DEVELOPING_PLAN: QA failed at max_revisions; re-plan budget remains
+    TESTING --> WAITING_FOR_OWNER: QA failed; retries and re-plans exhausted
     REVIEWING_CODE --> WAITING_FOR_DELIVERY: approved; prepare artifacts
     WAITING_FOR_DELIVERY --> COMPLETED: preview confirmed and delivery succeeded
     WAITING_FOR_DELIVERY --> IMPLEMENTING: merge failed; preserve worktree and repair
     REVIEWING_CODE --> IMPLEMENTING: revise
-    REVIEWING_CODE --> WAITING_FOR_OWNER: rejected; retries exhausted
+    REVIEWING_CODE --> DEVELOPING_PLAN: rejected at max_revisions; re-plan budget remains
+    REVIEWING_CODE --> WAITING_FOR_OWNER: rejected; retries and re-plans exhausted
 
     WAITING_FOR_OWNER --> IMPLEMENTING: owner approves implementation / code repair
     WAITING_FOR_OWNER --> PLANNING: retry incomplete requirements
@@ -51,6 +56,7 @@ Rules:
 - State snapshots are written atomically; CLI writers are serialized by the shared run lock, while `pause` is recorded separately and consumed at a step boundary.
 - Developer implementation is limited to six model requests per task by default, including corrective retries. Contract-failed routes are skipped for that task; `approve` and `continue` reset the request budget after a Developer pause but preserve those failures unless `--clear-route-failures` is supplied.
 - Three repeated task-level Developer error signatures trigger the existing bounded Manager re-plan path. Dynamic Ollama fallback is capped at two models per call by default.
+- `max_plan_escalations` (default 1) gives the Manager bounded re-plans after QA/Reviewer revisions or Developer stuck-task limits are exhausted; the counter `plan_escalations` is not reset by escalation, and owner review starts only after it is used up.
 - Tev1 ranking requests bound criteria and payload length; context-related HTTP 400 responses retry once with candidate names only. Other HTTP failures open a process-local circuit breaker and fall back to static order.
 
 ## Shared owner decisions

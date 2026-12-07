@@ -41,6 +41,7 @@ Run `python3 orchestrator.py init` before editing `.ai-company-*/config.json`. M
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ollama_url`, `ollama_model`                                            | Ollama endpoint and default model (`auto`, `gemma4:latest`).                                                                                  |
 | `test_command`, `max_revisions`                                         | QA command and automatic plan/code revision limit; defaults are `python3 -m pytest -q` and `2`.                                               |
+| `max_plan_escalations`                                                  | After code revisions are exhausted, how many times the Manager may re-plan before pausing for the owner; default `1`.                         |
 | `backends`                                                              | Backend assigned to roles.                                                                                                                    |
 | `model_tiers`, `role_models`, `role_model_backends`, `role_model_tiers` | Model lists and per-role model/backend routing.                                                                                               |
 | `use_ponytail`, `use_worktree`                                          | Minimalist prompting and Git-worktree isolation; both default to `false` and `true` respectively.                                             |
@@ -81,15 +82,15 @@ On load, legacy config entries using Grok or Claude Code are migrated to the cur
 
 Automatic review and owner review use different result names and transitions.
 
-| Producer  | Result        | Effect                                                                                                     |
-| --------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| QA        | `PASSED`      | Continue from `TESTING` to `REVIEWING_CODE`.                                                               |
-| QA        | `FAILED`      | Create a QA fix task and return to `IMPLEMENTING`; at `max_revisions`, pause in `WAITING_FOR_OWNER`.       |
-| Reviewer  | `APPROVED`    | Continue to completion.                                                                                    |
-| Reviewer  | `REJECTED`    | Create a reviewer fix task and return to `IMPLEMENTING`; at `max_revisions`, pause in `WAITING_FOR_OWNER`. |
-| Architect | plan revision | Revise the plan until `max_revisions`, then pause in `WAITING_FOR_OWNER` for an explicit owner decision.   |
+| Producer  | Result        | Effect                                                                                                                                                                                                                |
+| --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QA        | `PASSED`      | Continue from `TESTING` to `REVIEWING_CODE`.                                                                                                                                                                          |
+| QA        | `FAILED`      | Create a QA fix task and return to `IMPLEMENTING`; at `max_revisions`, return to `DEVELOPING_PLAN` for a Manager re-plan (up to `max_plan_escalations`, default `1`); after that, pause in `WAITING_FOR_OWNER`.       |
+| Reviewer  | `APPROVED`    | Continue to completion.                                                                                                                                                                                               |
+| Reviewer  | `REJECTED`    | Create a reviewer fix task and return to `IMPLEMENTING`; at `max_revisions`, return to `DEVELOPING_PLAN` for a Manager re-plan (up to `max_plan_escalations`, default `1`); after that, pause in `WAITING_FOR_OWNER`. |
+| Architect | plan revision | Revise the plan until `max_revisions`, then pause in `WAITING_FOR_OWNER` for an explicit owner decision.                                                                                                              |
 
-`max_revisions` defaults to `2`, but the active `.ai-company-*/config.json` controls it. QA and Reviewer failures increment `code_revisions`; their retry limit is the condition that creates owner review. An AI backend failure, non-zero test-command exit status, or other command error is an execution failure. It is not the same as the owner's explicit `reject` decision.
+`max_revisions` defaults to `2`, but the active `.ai-company-*/config.json` controls it. QA and Reviewer failures increment `code_revisions`. When QA or Reviewer exhausts `max_revisions`, or when Developer repeats the same error 3 times or exhausts its per-task call limit, the workflow resets `code_revisions` to `0` and returns to `DEVELOPING_PLAN` for a Manager re-plan (up to `max_plan_escalations` times, default `1`); owner review is created only after those re-plans are used up. An AI backend failure, non-zero test-command exit status, or other command error is an execution failure. It is not the same as the owner's explicit `reject` decision.
 
 In `WAITING_FOR_OWNER`, use `approve` or `review`:
 
