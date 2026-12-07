@@ -248,10 +248,10 @@ class AgentOrchestrator:
                 ) from error
         self.ai_dir.mkdir(exist_ok=True)
 
-        # Write config if not exists
         if not self.config_path.exists():
-            with open(self.config_path, "w", encoding="utf-8") as f:
-                json.dump(DEFAULT_CONFIG, f, indent=2)
+            from orchestrator.core.scoring import _write_atomic
+
+            _write_atomic(self.config_path, json.dumps(DEFAULT_CONFIG, indent=2))
             log_success(f"Created config: {self.config_path}")
         else:
             log_info(f"Config already exists: {self.config_path}")
