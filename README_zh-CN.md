@@ -39,6 +39,7 @@ PM 产生需求，Architect 审核计划，Developer 实作，QA 验证，Review
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `ollama_url`、`ollama_model`                                            | Ollama endpoint 与默认 model（`auto`、`gemma4:latest`）。                                                          |
 | `test_command`、`max_revisions`                                         | QA command 与自动 plan/code revision 上限；默认值为 `python3 -m pytest -q` 和 `2`。                                |
+| `max_plan_escalations`                                                  | code revision 用尽后，所有者审核前 Manager 可重新规划的次数；默认 `1`。                                            |
 | `backends`                                                              | 分配给各 role 的 backend。                                                                                         |
 | `model_tiers`、`role_models`、`role_model_backends`、`role_model_tiers` | model 列表及每个 role 的 model/backend 路由。                                                                      |
 | `use_ponytail`、`use_worktree`                                          | 极简提示与 Git-worktree 隔离；默认分别为 `false` 和 `true`。                                                       |
@@ -72,15 +73,15 @@ agy models
 
 Automatic review 与 owner review 使用不同的 result 名称和 transition。
 
-| Producer  | Result        | Effect                                                                                            |
-| --------- | ------------- | ------------------------------------------------------------------------------------------------- |
-| QA        | `PASSED`      | 从 `TESTING` 继续到 `REVIEWING_CODE`。                                                            |
-| QA        | `FAILED`      | 创建 QA fix task 并返回 `IMPLEMENTING`；达到 `max_revisions` 后暂停在 `WAITING_FOR_OWNER`。       |
-| Reviewer  | `APPROVED`    | 继续完成流程。                                                                                    |
-| Reviewer  | `REJECTED`    | 创建 reviewer fix task 并返回 `IMPLEMENTING`；达到 `max_revisions` 后暂停在 `WAITING_FOR_OWNER`。 |
-| Architect | plan revision | 修订计划直到 `max_revisions`，再暂停于 `WAITING_FOR_OWNER`，等待所有者明确决策。                  |
+| Producer  | Result        | Effect                                                                                                                                                                                        |
+| --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| QA        | `PASSED`      | 从 `TESTING` 继续到 `REVIEWING_CODE`。                                                                                                                                                        |
+| QA        | `FAILED`      | 创建 QA fix task 并返回 `IMPLEMENTING`；达到 `max_revisions` 后返回 `DEVELOPING_PLAN` 由 Manager 重新规划（最多 `max_plan_escalations` 次，默认 `1`）；之后暂停在 `WAITING_FOR_OWNER`。       |
+| Reviewer  | `APPROVED`    | 继续完成流程。                                                                                                                                                                                |
+| Reviewer  | `REJECTED`    | 创建 reviewer fix task 并返回 `IMPLEMENTING`；达到 `max_revisions` 后返回 `DEVELOPING_PLAN` 由 Manager 重新规划（最多 `max_plan_escalations` 次，默认 `1`）；之后暂停在 `WAITING_FOR_OWNER`。 |
+| Architect | plan revision | 修订计划直到 `max_revisions`，再暂停于 `WAITING_FOR_OWNER`，等待所有者明确决策。                                                                                                              |
 
-`max_revisions` 默认是 `2`，但实际值由当前 `.ai-company-*/config.json` 控制。QA 和 Reviewer 失败会增加 `code_revisions`；达到 retry limit 后才创建 owner review。AI backend failure、test command 非零 exit status 或其他 command error 属于 execution failure，不等同于 owner 明确作出的 `reject` decision。
+`max_revisions` 默认是 `2`，但实际值由当前 `.ai-company-*/config.json` 控制。QA 和 Reviewer 失败会增加 `code_revisions`。当 QA 或 Reviewer 用尽 `max_revisions`，或 Developer 连续 3 次遇到相同错误、或用尽单个任务的调用上限时，workflow 会把 `code_revisions` 重置为 `0` 并返回 `DEVELOPING_PLAN` 由 Manager 重新规划（最多 `max_plan_escalations` 次，默认 `1`）；只有在这些重新规划用尽后才创建 owner review。AI backend failure、test command 非零 exit status 或其他 command error 属于 execution failure，不等同于 owner 明确作出的 `reject` decision。
 
 在 `WAITING_FOR_OWNER` 中使用 `approve` 或 `review`：
 
