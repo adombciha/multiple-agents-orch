@@ -94,7 +94,7 @@ python3 orchestrator.py start "Review the settings screen" --image /absolute/pat
 
 ## 自動選型說明
 
-Codex role 使用 `auto`，交由已安裝的 Codex CLI 選擇推薦模型。AGY role 預設使用 `auto:gemini-neon-medium`，執行時透過 `agy models` 選擇清單中最新的 Gemini Neon Medium，清單快取 5 分鐘。每次呼叫時，D3 路由器可能會對該系列的 low、medium、high 版本排序並選用其他 effort；若路由器未給出排序，則使用清單中最低的 effort。也可以用 `auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` 等系列選擇器。
+Codex role 使用 `auto`，交由已安裝的 Codex CLI 選擇推薦模型。AGY role 預設使用 `auto:gemini-neon-medium`，執行時透過 `agy models` 選擇清單中最新的 Gemini Neon Medium，清單快取 5 分鐘。每次呼叫時，D3 路由器可能會對該系列的 low、medium、high 版本排序並選用其他 effort；若路由器未給出排序，則使用選擇器指定的 effort；清單中沒有時退到最接近的較低 effort，沒有更低的才用最接近的較高 effort。也可以用 `auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` 等系列選擇器。
 
 AGY 的 Gemini Neon、Gemini Hydrogen、Claude Sonnet 與 Claude Opus 型號也都可以直接指定 ID；手動指定就維持固定版本。Claude 模型可透過 AGY 使用；獨立的 Claude Code 與 Grok backend 已移除。
 
