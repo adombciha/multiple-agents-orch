@@ -21,7 +21,7 @@ from orchestrator.core import ollama_endpoint
 from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
 
 AGY_MODEL_ALIASES = {
-    "gemini-3.5-flash": "auto:gemini-flash-medium",
+    "gemini-3.5-flash": "auto:gemini-neon-medium",
     "gemini-3.1-pro": "Gemini 3.1 Pro (Low)",
     "gpt-oss-120b": "GPT-OSS 120B (Medium)",
     "gemini-3.8-flash-medium": "Gemini 3.8 Flash (Medium)",

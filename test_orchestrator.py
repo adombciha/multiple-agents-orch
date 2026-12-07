@@ -572,7 +572,7 @@ def test_legacy_config_migrates_removed_backends_but_keeps_manual_agy_model(
     assert app.config["backends"]["ra"] == "agy"
     assert app.config["role_model_routes"]["ra"][0] == [
         "agy",
-        "auto:gemini-flash-medium",
+        "auto:gemini-neon-medium",
     ]
     assert app.config["role_models"]["sales"] == "claude-sonnet-5-5-medium"
     assert "grok" not in (tmp_path / ".ai-company" / "config.json").read_text(
@@ -739,7 +739,7 @@ def test_legacy_config_rewrite_succeeds_while_execution_lock_is_held(tmp_path, n
 def test_legacy_config_migration_keeps_user_route_order():
     custom = {
         "role_model_routes": {
-            "manager": [["agy", "auto:gemini-flash-medium"], ["codex", "auto"]],
+            "manager": [["agy", "auto:gemini-hydrogen-medium"], ["codex", "auto"]],
             "developer_junior": [["agy", "model-a"]],
         }
     }
@@ -747,13 +747,13 @@ def test_legacy_config_migration_keeps_user_route_order():
     assert migrate_legacy_config(custom) == custom
     assert migrate_legacy_config(
         {"role_model_routes": {"ra": [["grok", "grok-4.5"]]}}
-    ) == {"role_model_routes": {"ra": [["agy", "auto:gemini-flash-medium"]]}}
+    ) == {"role_model_routes": {"ra": [["agy", "auto:gemini-neon-medium"]]}}
 
 
 def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_git):
     config, _ = write_ai_company(tmp_path)
     config["role_model_routes"]["manager"] = [
-        ["agy", "auto:gemini-flash-medium"],
+        ["agy", "auto:gemini-hydrogen-medium"],
         ["codex", "auto"],
     ]
     config_path = tmp_path / ".ai-company" / "config.json"
@@ -764,7 +764,7 @@ def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_
     app.load_config_and_state()
 
     assert app.config["role_model_routes"]["manager"] == [
-        ["agy", "auto:gemini-flash-medium"],
+        ["agy", "auto:gemini-hydrogen-medium"],
         ["codex", "auto"],
     ]
     assert config_path.read_text(encoding="utf-8") == original_text
@@ -777,7 +777,7 @@ def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_
         pytest.param(
             "manager",
             [["agy", "Gemini 3.5 Flash (Medium)"], ["codex", "gpt-5.6-luna"]],
-            [["agy", "auto:gemini-flash-medium"], ["codex", "auto"]],
+            [["agy", "auto:gemini-neon-medium"], ["codex", "auto"]],
             id="old-models-mapped-without-reordering",
         ),
         pytest.param(
@@ -789,7 +789,7 @@ def test_load_config_and_state_does_not_rewrite_custom_route_order(tmp_path, no_
         pytest.param(
             "manager",
             [["claude", "claude-3-7-sonnet"], ["agy", "gpt-5.6-luna"]],
-            [["codex", "auto"], ["agy", "auto:gemini-flash-medium"]],
+            [["codex", "auto"], ["agy", "auto:gemini-neon-medium"]],
             id="removal-restores-preferred-and-maps-old-model",
         ),
         pytest.param(
@@ -2143,7 +2143,7 @@ def test_role_models_select_the_configured_seniority_model(
     assert initialized_orchestrator.get_backend("developer_junior") == "ollama"
     assert initialized_orchestrator.config["role_model_routes"]["developer_middle"] == [
         ["codex", "auto"],
-        ["agy", "auto:gemini-flash-medium"],
+        ["agy", "auto:gemini-neon-medium"],
         ["ollama", "auto"],
     ]
     assert initialized_orchestrator.config["role_model_routes"]["developer_junior"] == [
@@ -2163,11 +2163,11 @@ def test_role_models_select_the_configured_seniority_model(
     )
     assert (
         initialized_orchestrator.get_active_model_for_role("ra", "agy")
-        == "auto:gemini-flash-medium"
+        == "auto:gemini-neon-medium"
     )
     assert (
         initialized_orchestrator.get_active_model_for_role("sales", "agy")
-        == "auto:gemini-flash-medium"
+        == "auto:gemini-neon-medium"
     )
     assert (
         initialized_orchestrator.get_active_model_for_role("qa_senior", "ollama")
@@ -3955,7 +3955,7 @@ def test_manager_retries_agy_then_ollama_after_token_failure(
     assert initialized_orchestrator.call_manager("prompt") == "fallback"
     codex.assert_called_once_with("prompt", None, role="manager", model="auto")
     agy.assert_called_once_with(
-        "prompt", None, role="manager", model="auto:gemini-flash-medium"
+        "prompt", None, role="manager", model="auto:gemini-neon-medium"
     )
     ollama.assert_called_once_with("manager", "prompt", None, model="new-manager")
 
@@ -3979,7 +3979,7 @@ def test_reviewer_retries_agy_then_ollama_after_token_failure(
     assert initialized_orchestrator.call_agent("reviewer", "prompt") == "fallback"
     codex.assert_called_once_with("prompt", None, role="reviewer", model="auto")
     agy.assert_called_once_with(
-        "prompt", None, role="reviewer", model="auto:gemini-flash-medium"
+        "prompt", None, role="reviewer", model="auto:gemini-neon-medium"
     )
     ollama.assert_called_once_with("reviewer", "prompt", None, model="new-reviewer")
 
@@ -4012,7 +4012,7 @@ def test_token_fallback_promotes_manager_only_for_token_errors(
         initialized_orchestrator.token_fallback_model(
             "manager", RuntimeError("maximum context length")
         )
-        == "auto:gemini-flash-medium"
+        == "auto:gemini-neon-medium"
     )
     assert (
         initialized_orchestrator.get_active_model_for_role("manager", "codex") == "auto"

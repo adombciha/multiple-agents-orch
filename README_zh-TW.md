@@ -59,26 +59,26 @@ python3 orchestrator.py set-ollama-url auto
 
 下表保留早期本機實測的路由範例，不代表目前安裝模型或執行順序。執行時以現有 config、可用模型探索與 D3 排序為準；不要因範例列出某個模型就下載或固定使用它。
 
-| 角色                | 何時 invoke                                | 主要模型                       | 回退 1                         | 回退 2             |
-| ------------------- | ------------------------------------------ | ------------------------------ | ------------------------------ | ------------------ |
-| PM                  | 每次任務                                   | Codex `auto`                   | AGY `auto:gemini-flash-medium` | `qwen3:8b`         |
-| Architect           | 每次任務                                   | Codex `auto`                   | AGY `auto:gemini-flash-medium` | `gemma4:latest`    |
-| RD Senior           | 跨模組／架構／高風險實作                   | Codex `auto` (`low`)           | `gpt-oss:20b`                  | `granite4.1:8b`    |
-| RD Middle           | 一般功能實作                               | `granite4.1:8b`                | `codegemma:7b`                 | `qwen2.5-coder:7b` |
-| RD Junior           | 重複、明確、小修改                         | `gemma4:latest`                | `qwen2.5-coder:7b`             | `codegemma:7b`     |
-| QA Senior           | 安全、架構、複雜流程                       | `gemma4:latest`                | `qwen2.5-coder:7b`             | —                  |
-| QA Middle           | 整合與一般功能驗證                         | `gemma4:latest`                | `qwen2.5-coder:7b`             | —                  |
-| QA Junior           | 格式、文件、基本 regression                | `gemma4:latest`                | `codegemma:7b`                 | `qwen2.5-coder:7b` |
-| Reviewer            | 最終程式碼審查                             | Codex `auto`                   | AGY `auto:gemini-flash-medium` | `gemma4:latest`    |
-| Security            | auth、secrets、PII、payment、攻擊面        | `deepseek-coder:6.7b`          | `gemma4:latest`                | `qwen2.5-coder:7b` |
-| DevOps              | CI/CD、Docker、release、rollback、pipeline | `granite4.1:8b`                | `qwen2.5-coder:7b`             | `gemma4:latest`    |
-| RA                  | 法規、合規、產業規範                       | AGY `auto:gemini-flash-medium` | `qwen3:8b`                     | `gemma4:latest`    |
-| Sales               | 競品、商業需求、客戶價值                   | AGY `auto:gemini-flash-medium` | `qwen3:8b`                     | `gemma4:latest`    |
-| UI/UX               | UI、流程、a11y、wireframe                  | `granite4.1:8b`                | `gemma4:latest`                | —                  |
-| UI/UX Visual Review | 有 screenshot／mockup 時                   | `qwen3-vl:4b`                  | —                              | —                  |
-| FAE                 | 客戶環境、SDK、設備、驗收                  | `granite4.1:8b`                | `gemma4:latest`                | —                  |
-| Integration         | 外部 API、設備協定、第三方平台             | `deepseek-coder:6.7b`          | `granite4.1:8b`                | `gemma4:latest`    |
-| Assistant           | changelog、摘要、文件整理                  | `granite4.1:8b`                | `gemma4:latest`                | `ministral-3:3b`   |
+| 角色                | 何時 invoke                                | 主要模型                      | 回退 1                        | 回退 2             |
+| ------------------- | ------------------------------------------ | ----------------------------- | ----------------------------- | ------------------ |
+| PM                  | 每次任務                                   | Codex `auto`                  | AGY `auto:gemini-neon-medium` | `qwen3:8b`         |
+| Architect           | 每次任務                                   | Codex `auto`                  | AGY `auto:gemini-neon-medium` | `gemma4:latest`    |
+| RD Senior           | 跨模組／架構／高風險實作                   | Codex `auto` (`low`)          | `gpt-oss:20b`                 | `granite4.1:8b`    |
+| RD Middle           | 一般功能實作                               | `granite4.1:8b`               | `codegemma:7b`                | `qwen2.5-coder:7b` |
+| RD Junior           | 重複、明確、小修改                         | `gemma4:latest`               | `qwen2.5-coder:7b`            | `codegemma:7b`     |
+| QA Senior           | 安全、架構、複雜流程                       | `gemma4:latest`               | `qwen2.5-coder:7b`            | —                  |
+| QA Middle           | 整合與一般功能驗證                         | `gemma4:latest`               | `qwen2.5-coder:7b`            | —                  |
+| QA Junior           | 格式、文件、基本 regression                | `gemma4:latest`               | `codegemma:7b`                | `qwen2.5-coder:7b` |
+| Reviewer            | 最終程式碼審查                             | Codex `auto`                  | AGY `auto:gemini-neon-medium` | `gemma4:latest`    |
+| Security            | auth、secrets、PII、payment、攻擊面        | `deepseek-coder:6.7b`         | `gemma4:latest`               | `qwen2.5-coder:7b` |
+| DevOps              | CI/CD、Docker、release、rollback、pipeline | `granite4.1:8b`               | `qwen2.5-coder:7b`            | `gemma4:latest`    |
+| RA                  | 法規、合規、產業規範                       | AGY `auto:gemini-neon-medium` | `qwen3:8b`                    | `gemma4:latest`    |
+| Sales               | 競品、商業需求、客戶價值                   | AGY `auto:gemini-neon-medium` | `qwen3:8b`                    | `gemma4:latest`    |
+| UI/UX               | UI、流程、a11y、wireframe                  | `granite4.1:8b`               | `gemma4:latest`               | —                  |
+| UI/UX Visual Review | 有 screenshot／mockup 時                   | `qwen3-vl:4b`                 | —                             | —                  |
+| FAE                 | 客戶環境、SDK、設備、驗收                  | `granite4.1:8b`               | `gemma4:latest`               | —                  |
+| Integration         | 外部 API、設備協定、第三方平台             | `deepseek-coder:6.7b`         | `granite4.1:8b`               | `gemma4:latest`    |
+| Assistant           | changelog、摘要、文件整理                  | `granite4.1:8b`               | `gemma4:latest`               | `ministral-3:3b`   |
 
 模型分析不能取代實體硬體、客戶環境或實際部署驗證。涉及設備、客戶或 pipeline 發布時，FAE、Integration 和 DevOps 的輸出應列出需由人或執行環境確認的項目。
 
@@ -94,9 +94,9 @@ python3 orchestrator.py start "Review the settings screen" --image /absolute/pat
 
 ## 自動選型說明
 
-Codex role 使用 `auto`，交由已安裝的 Codex CLI 選擇推薦模型。AGY role 預設使用 `auto:gemini-flash-medium`，執行時透過 `agy models` 選擇最新 Gemini Flash Medium（Gemini 3.8 Flash Medium），清單快取一小時。也可以用 `auto:gemini-flash-low`、`auto:gemini-pro-low`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` 等系列選擇器。
+Codex role 使用 `auto`，交由已安裝的 Codex CLI 選擇推薦模型。AGY role 預設使用 `auto:gemini-neon-medium`，執行時透過 `agy models` 選擇清單中最新的 Gemini Neon Medium，清單快取 5 分鐘。也可以用 `auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` 等系列選擇器。
 
-AGY 的 Gemini 3.8 Flash Low、3.7 Flash Low/Medium、3.1 Pro、Claude Sonnet 與 Claude Opus 型號也都可以直接指定 ID；手動指定就維持固定版本。移除的是獨立的 Claude Code 與 Grok backend，不是 AGY 內的 Claude 模型。
+AGY 的 Gemini Neon、Gemini Hydrogen、Claude Sonnet 與 Claude Opus 型號也都可以直接指定 ID；手動指定就維持固定版本。移除的是獨立的 Claude Code 與 Grok backend，不是 AGY 內的 Claude 模型。
 
 ```bash
 agy models
