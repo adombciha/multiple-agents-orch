@@ -3213,7 +3213,7 @@ class AgentOrchestrator:
         current = self.state.get("state")
         if current not in STAGE_LABELS:
             raise RuntimeError(
-                f"Unknown workflow state {current!r}; inspect .ai-company/state.json "
+                f"Unknown workflow state {current!r}; inspect {self.state_path} "
                 "or use reset to start over."
             )
 

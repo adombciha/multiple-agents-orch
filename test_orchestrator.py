@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -8457,6 +8458,32 @@ def test_step_raises_on_unknown_state(tmp_path, no_git):
 
     with pytest.raises(RuntimeError, match="Unknown workflow state"):
         app.step()
+
+
+def test_unknown_state_error_names_the_real_state_path_in_a_git_project(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.email", "test@example.com"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.name", "Test User"],
+        check=True,
+    )
+    app = AgentOrchestrator(tmp_path)
+    assert app.ai_dir.name != ".ai-company"
+    app.init_project()
+    state = json.loads(app.state_path.read_text(encoding="utf-8"))
+    state["state"] = "TYPO_STATE"
+    app.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as err:
+        app.step()
+
+    assert str(app.state_path) in str(err.value)
+    assert ".ai-company/state.json" not in str(err.value)
 
 
 def test_reset_recovers_from_unknown_state(tmp_path, no_git):

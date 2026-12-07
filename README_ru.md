@@ -164,7 +164,7 @@ Set a supported backend or select an AGY model before running the workflow:
 ```bash
 python3 orchestrator.py init
 python3 orchestrator.py set-backend reviewer agy
-# Edit .ai-company/config.json to pin role_model_routes.ra[0][1] if needed.
+# Edit .ai-company-*/config.json to pin role_model_routes.ra[0][1] if needed.
 agy models
 ```
 
