@@ -906,7 +906,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _cmd_init(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.init_project()
-    except RuntimeError as error:
+    except (RuntimeError, OSError) as error:
         log_error(str(error))
         return 1
     orchestrator.load_config_and_state()
@@ -937,7 +937,7 @@ def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             return 1
         orchestrator.clear_run_artifacts()
         orchestrator.init_project()
-    except RuntimeError as error:
+    except (RuntimeError, OSError) as error:
         log_error(str(error))
         return 1
     orchestrator.load_config_and_state()
@@ -1290,7 +1290,11 @@ def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 
 
 def _cmd_set_ollama_url(orchestrator: AgentOrchestrator, args: argparse.Namespace):
-    orchestrator.init_project()
+    try:
+        orchestrator.init_project()
+    except OSError as error:
+        log_error(str(error))
+        return 1
     orchestrator.load_config_and_state()
     orchestrator.config["ollama_url"] = args.url.rstrip("/")
     _save_config_file(orchestrator)
