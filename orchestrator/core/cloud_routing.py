@@ -204,7 +204,7 @@ def select_codex_model(orchestrator, role: str, prompt: str) -> tuple[str, str |
 
 def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str:
     from orchestrator.core import backends
-    from orchestrator.core.state import log_info
+    from orchestrator.core.state import log_info, log_warning
 
     if not cloud_model_allowed(selector.removeprefix("auto:")):
         raise RuntimeError(f"AGY model is prohibited or unresolved: {selector!r}")
@@ -228,9 +228,14 @@ def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str
             candidates.append(model)
     if len(candidates) < 2:
         if not candidates:
-            raise ModelDiscoveryError(
-                "agy", "no_match", f"No allowed AGY model available for {selector}"
+            catalog = (backends._agy_models_cache or (0, ()))[1]
+            available = sorted(set(filter(cloud_model_allowed, catalog)))
+            detail = (
+                f"AGY selector {selector} matches no allowed model in `agy models`; "
+                f"available: {', '.join(available) or 'none'}"
             )
+            log_warning(detail)
+            raise ModelDiscoveryError("agy", "no_match", detail)
         return candidates[0]
     ranked = backends.route_ollama_model_with_router(
         orchestrator,
