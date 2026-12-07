@@ -202,6 +202,35 @@ def select_codex_model(orchestrator, role: str, prompt: str) -> tuple[str, str |
     return model, effort
 
 
+def _agy_family_candidates(family: str) -> dict[str, str]:
+    from orchestrator.core import backends
+
+    by_effort: dict[str, str] = {}
+    seen: set[str] = set()
+    for effort in ("low", "medium", "high"):
+        try:
+            model = backends.resolve_agy_model(f"auto:{family}-{effort}")
+        except ModelDiscoveryError as error:
+            if error.kind != "no_match":
+                raise
+            continue
+        except RuntimeError:
+            continue
+        if cloud_model_allowed(model) and model not in seen:
+            by_effort[effort] = model
+            seen.add(model)
+    return by_effort
+
+
+def _agy_fallback_model(by_effort: dict[str, str], wanted: str) -> str:
+    order = ("low", "medium", "high")
+    index = order.index(wanted)
+    for effort in order[index::-1] + order[index + 1 :]:
+        if effort in by_effort:
+            return by_effort[effort]
+    return next(iter(by_effort.values()))
+
+
 def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str:
     from orchestrator.core import backends
     from orchestrator.core.state import log_info, log_warning
@@ -214,18 +243,8 @@ def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str
     if not family or fallback_effort not in {"low", "medium", "high"}:
         return selector
     summary = orchestrator._get_compact_task_summary(role, prompt)
-    candidates = []
-    for effort in ("low", "medium", "high"):
-        try:
-            model = backends.resolve_agy_model(f"auto:{family}-{effort}")
-        except ModelDiscoveryError as error:
-            if error.kind != "no_match":
-                raise
-            continue
-        except RuntimeError:
-            continue
-        if cloud_model_allowed(model) and model not in candidates:
-            candidates.append(model)
+    by_effort = _agy_family_candidates(family)
+    candidates = list(by_effort.values())
     if len(candidates) < 2:
         if not candidates:
             catalog = (backends._agy_models_cache or (0, ()))[1]
@@ -248,6 +267,8 @@ def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str
         },
         require_installed=False,
     )
-    ranked = [model for model in (ranked or []) if model in candidates] or candidates
+    ranked = [model for model in (ranked or []) if model in candidates] or [
+        _agy_fallback_model(by_effort, fallback_effort)
+    ]
     log_info(f"Runtime AGY selection for {role}: {ranked[0]}.")
     return ranked[0]
