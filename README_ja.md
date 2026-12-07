@@ -51,7 +51,7 @@ python3 orchestrator.py set-ollama-url auto
 
 ## 自動モデル選択
 
-Codex の `auto` は CLI の推奨モデルを使用します。AGY の `auto:gemini-flash-medium` は `agy models` から最新の Gemini Flash Medium を選択し、一覧を 1 時間キャッシュします。`auto:gemini-flash-low`、`auto:gemini-pro-low`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` も使用できます。Gemini 3.8 Flash Low、3.7 Flash Low/Medium、3.1 Pro、Claude Sonnet、Opus のモデル ID は明示指定できます。削除したのは独立した Claude Code と Grok backend であり、AGY 内の Claude モデルではありません。
+Codex の `auto` は CLI の推奨モデルを使用します。AGY の `auto:gemini-neon-medium` は `agy models` を読み、一覧にある最新の Gemini Neon Medium を選択して、一覧を 5 分間キャッシュします。呼び出しごとに D3 ルーターがそのファミリーの low、medium、high のバージョンを順位付けし、別の effort を選ぶことがあります。ルーターが順位を返さない場合は、一覧内で最も低い effort を使用します。`auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium`、`auto:claude-opus-medium` も使用できます。`agy models` に表示される任意の AGY モデル ID は明示指定でき、Gemini Neon、Gemini Hydrogen、Claude Sonnet、Claude Opus を含みます。明示指定した ID は固定されます。Claude モデルは AGY で利用できます。削除したのは独立した Claude Code と Grok backend です。
 
 ```bash
 agy models
