@@ -57,7 +57,7 @@ Rules:
 - Developer implementation is limited to six model requests per task by default, including corrective retries. Contract-failed routes are skipped for that task; `approve` and `continue` reset the request budget after a Developer pause but preserve those failures unless `--clear-route-failures` is supplied.
 - Three repeated task-level Developer error signatures trigger the existing bounded Manager re-plan path. Dynamic Ollama fallback is capped at two models per call by default.
 - `max_plan_escalations` (default 1) gives the Manager bounded re-plans after QA/Reviewer revisions or Developer stuck-task limits are exhausted; the counter `plan_escalations` is not reset by escalation, and owner review starts only after it is used up.
-- Tev1 ranking requests bound criteria and payload length; context-related HTTP 400 responses retry once with candidate names only. Other HTTP failures open a process-local circuit breaker and fall back to static order.
+- Ollama router ranking requests bound criteria and payload length; context-related HTTP 400 responses retry once with candidate names only. Other HTTP failures open a process-local circuit breaker and fall back to static order.
 
 ## Shared owner decisions
 
