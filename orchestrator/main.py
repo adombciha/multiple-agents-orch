@@ -1256,6 +1256,16 @@ def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         return 1
 
 
+def _save_config_file(orchestrator: AgentOrchestrator) -> None:
+    text = json.dumps(orchestrator.config, indent=2)
+    try:
+        scoring._write_atomic(orchestrator.config_path, text)
+    except OSError as error:
+        raise RuntimeError(
+            f"Cannot write {orchestrator.config_path}: {error}; the previous config was kept."
+        ) from error
+
+
 def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
@@ -1268,8 +1278,7 @@ def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         )
         for role in roles:
             orchestrator.config["backends"][role] = args.backend
-        with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-            json.dump(orchestrator.config, f, indent=2)
+        _save_config_file(orchestrator)
         log_success(
             f"Successfully configured '{args.role}' backend to '{args.backend}'"
         )
@@ -1284,8 +1293,7 @@ def _cmd_set_ollama_url(orchestrator: AgentOrchestrator, args: argparse.Namespac
     orchestrator.init_project()
     orchestrator.load_config_and_state()
     orchestrator.config["ollama_url"] = args.url.rstrip("/")
-    with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-        json.dump(orchestrator.config, f, indent=2)
+    _save_config_file(orchestrator)
     log_success(f"Ollama API URL set to {orchestrator.config['ollama_url']}")
 
 
@@ -1306,8 +1314,7 @@ def _cmd_weights(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         orchestrator.config.setdefault("worker_weights", {}).setdefault(args.role, {})[
             args.level
         ] = args.value
-        with open(orchestrator.config_path, "w", encoding="utf-8") as f:
-            json.dump(orchestrator.config, f, indent=2)
+        _save_config_file(orchestrator)
         log_success(f"Set {args.role}/{args.level} trust weight to {args.value}")
     else:
         log_header("INTERNAL STAFF TRUST WEIGHTS")
