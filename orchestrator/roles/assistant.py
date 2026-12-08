@@ -28,19 +28,31 @@ def _relativize_paths(text: str, roots: list[Path]) -> str:
 
 
 def _trim_to_entry(text: str) -> str:
+    """Keep the first entry: stop at a table, or at a #/## heading once body text is kept.
+
+    Leading headings (`# Changelog`, `## [Unreleased]`) never end the entry on their
+    own, and a fenced code block is kept whole and always closed.
+    """
     kept: list[str] = []
-    seen_non_empty = False
+    has_body = False
+    in_fence = False
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("|"):
-            break
-        if seen_non_empty and re.match(r"^#{1,2}\s", stripped):
-            break
-        if stripped:
-            seen_non_empty = True
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            has_body = True
+        elif not in_fence:
+            if stripped.startswith("|"):
+                break
+            if has_body and re.match(r"^#{1,2}\s", stripped):
+                break
+            if stripped and not stripped.startswith("#"):
+                has_body = True
         kept.append(line)
         if len(kept) >= MAX_CHANGELOG_LINES:
             break
+    if in_fence:
+        kept.append("```")
     return "\n".join(kept).strip()
 
 
