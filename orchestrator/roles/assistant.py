@@ -1,15 +1,78 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from orchestrator.roles.base_agent import BaseAgent
+
+MAX_CHANGELOG_LINES = 40
+
+
+def _relativize_paths(text: str, roots: list[Path]) -> str:
+    candidates: set[str] = set()
+    for root in roots:
+        for variant in (root, root.resolve()):
+            cleaned = str(variant).rstrip("/")
+            if cleaned:
+                candidates.add(cleaned)
+    for root_str in sorted(candidates, key=len, reverse=True):
+        text = re.sub(r"(?:file://)?" + re.escape(root_str) + r"/", "", text)
+    home_variants = {
+        str(variant).rstrip("/")
+        for variant in (Path.home(), Path.home().resolve())
+        if str(variant).rstrip("/")
+    }
+    for home_str in sorted(home_variants, key=len, reverse=True):
+        text = re.sub(r"(?:file://)?" + re.escape(home_str), "~", text)
+    return re.sub(r"file://", "", text)
+
+
+def _trim_to_entry(text: str) -> str:
+    kept: list[str] = []
+    seen_non_empty = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            break
+        if seen_non_empty and re.match(r"^#{1,2}\s", stripped):
+            break
+        if stripped:
+            seen_non_empty = True
+        kept.append(line)
+        if len(kept) >= MAX_CHANGELOG_LINES:
+            break
+    return "\n".join(kept).strip()
 
 
 class AssistantAgent(BaseAgent):
 
     def generate_changelog(self, summary: str, diff_patch: str) -> str:
         changelog_prompt = f"""Please generate a CHANGELOG entry for the following completed task.\n\nSummary:\n{summary}\n\nDiff:\n{diff_patch[:5000]}"""
-        changelog_system = "You are the project Assistant. You write concise, professional markdown CHANGELOG entries."
+        changelog_system = (
+            "You are the project Assistant. You write concise, professional "
+            "markdown CHANGELOG entries. Reply with a single short CHANGELOG "
+            "entry only, using repo-relative paths, no tables and no "
+            "verification or token sections."
+        )
         entry = self.call_agent("assistant", changelog_prompt, changelog_system)
-        return "\n".join(line.rstrip() for line in entry.splitlines()).strip()
+        normalized = "\n".join(line.rstrip() for line in entry.splitlines()).strip()
+        sanitized = _trim_to_entry(
+            _relativize_paths(
+                normalized,
+                [
+                    self.orchestrator.ai_dir / "worktree",
+                    self.orchestrator.workspace,
+                ],
+            )
+        )
+        if sanitized != normalized:
+            from orchestrator.core.state import log_warning
+
+            log_warning(
+                "Assistant CHANGELOG reply looked like a full report; kept only"
+                " the first entry."
+            )
+        return sanitized
 
     def generate_meeting_memory(
         self,
