@@ -121,6 +121,7 @@ def test_approved_plan_through_qa_and_review(
     monkeypatch.setattr(app, "call_agent", call_agent)
     monkeypatch.setattr(app, "run_command", run_command)
 
+    (app.workspace / "answer.py").touch()
     app.step_developing_plan()
     assert app.state["state"] == "REVIEWING_PLAN"
     plan = app.plan_path.read_text(encoding="utf-8")
