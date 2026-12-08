@@ -54,3 +54,22 @@ def test_warns_only_when_the_reply_was_altered(
     assert "CHANGELOG reply" not in capsys.readouterr().out
     _generate(app, monkeypatch, "- Done.\n| a |")
     assert "CHANGELOG reply" in capsys.readouterr().out
+
+
+def test_leading_headings_do_not_drop_the_entry(initialized_orchestrator, monkeypatch):
+    reply = "# Changelog\n\n## [Unreleased]\n### Fixed\n- foo\n\n## Delivery Report\n- noise"
+    result = _generate(initialized_orchestrator, monkeypatch, reply)
+    assert result == "# Changelog\n\n## [Unreleased]\n### Fixed\n- foo"
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("```\n# x\n| y |\n```", "```\n# x\n| y |\n```"),
+        ("- Fixed.\n```\n" + "line\n" * 60, "- Fixed.\n```\n" + "line\n" * 38 + "```"),
+    ],
+)
+def test_fenced_code_is_kept_whole_and_closed(
+    initialized_orchestrator, monkeypatch, reply, expected
+):
+    assert _generate(initialized_orchestrator, monkeypatch, reply) == expected
