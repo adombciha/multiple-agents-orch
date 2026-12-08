@@ -750,6 +750,21 @@ class AgentOrchestrator:
 
         return owner_review_kind(state) == "accept_existing"
 
+    def _orchestrator_owned(self, cwd: Path, relative: str) -> bool:
+        """Files the orchestrator writes in the workspace (run dir, company memory), not user changes."""
+        from orchestrator.core.brain import _db_path
+
+        path = cwd / relative
+        internal = self.ai_dir.resolve()
+        if internal.is_relative_to(cwd.resolve()) and path.absolute().is_relative_to(
+            internal
+        ):
+            return True
+        database = _db_path(self)
+        return path.parent.resolve() == database.parent.resolve() and path.name in {
+            database.name + suffix for suffix in ("", "-journal", "-wal", "-shm")
+        }
+
     def existing_changes_snapshot(self, *, include_baseline: bool = False) -> dict:
         """Bind task files and, in Git workspaces, all tracked and untracked changes."""
         cwd = self.agent_workspace()
@@ -791,15 +806,7 @@ class AgentOrchestrator:
                 if path
             )
             paths.update(changed_paths)
-        internal = self.ai_dir.resolve()
-        paths = {
-            path
-            for path in paths
-            if not (
-                internal.is_relative_to(cwd.resolve())
-                and (cwd / path).absolute().is_relative_to(internal)
-            )
-        }
+        paths = {path for path in paths if not self._orchestrator_owned(cwd, path)}
         try:
             contents = self._delivery_file_contents(cwd, list(paths))
             modes = {
