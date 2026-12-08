@@ -87,6 +87,8 @@ python3 orchestrator.py deliver --confirm <SNAPSHOT_ID>
 
 Chairman GUI 不會自動確認、提交或合併 Git 變更。請先點擊「展示 Git 影響」檢視持久化預覽，再點擊「確認二次交付」完成人工確認；若工作樹、索引、分支或預覽內容改變，系統會要求重新建立預覽並確認。
 
+以上是預設行為（`require_delivery_confirmation: true`）。設定為 `false` 且本次沒有驗收條件時，Reviewer 通過後直接進入 `COMPLETED`，Manager 寫完最終報告就 merge，不展示預覽也不等待確認；有驗收條件時仍須展示預覽並確認。
+
 符號連結在預覽中只能記錄連結本身及其 Git 模式，不得追隨連結讀取工作樹外的檔案，也不得把外部目標內容納入交付快照。任何超出來源 worktree 邊界的連結目標都必須被拒絕或排除。
 
 ## 任務流程
@@ -103,7 +105,7 @@ Chairman GUI 不會自動確認、提交或合併 Git 變更。請先點擊「�
 
 ## 二次交付確認
 
-任務完成不代表 Git 變更已交付。系統會先準備完整成果，再展示 Git 影響；只有用戶完成二次確認、所有快照驗證通過且 commit／merge 成功後才會標記 `COMPLETED`。
+任務完成不代表 Git 變更已交付。在預設設定（`require_delivery_confirmation: true`）或本次具有驗收條件時，系統會先準備完整成果，再展示 Git 影響；只有用戶完成二次確認、所有快照驗證通過且 commit／merge 成功後才會標記 `COMPLETED`（關閉確認且無驗收條件時的例外見上方「Git 影響確認」）。
 
 確認時不得刪除或忽略 `git_status` 比對。若來源 worktree 分支、目標分支、追蹤檔模式、索引、工作樹、Git status 或任何交付檔案內容在確認前改變，原預覽會失效，必須重新展示並確認。
 
