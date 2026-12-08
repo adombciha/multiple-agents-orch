@@ -87,11 +87,10 @@ def clear_run_state(
     *,
     discard_worktree: bool = False,
 ) -> None:
-    """Shared by `reset` and `reject`: wipe revision counters, staffing, and
-    the worktree so a run can start over from `target_state`. Does not touch
-    the saved request prompt -- callers decide separately whether to keep it
-    (`reject`, so the same ask gets re-planned) or clear it too (`reset`,
-    so a fresh `start` is required)."""
+    """Shared by `reset` and `reject`: wipe revision counters, staffing, any
+    pending owner pause, and the worktree so a run can start over from
+    `target_state`. Does not touch the saved request prompt -- callers decide
+    whether to keep it (`reject`, re-plan) or clear it (`reset`, new `start`)."""
     if (
         orchestrator.cleanup_worktree(
             merge=False, **({"discard": True} if discard_worktree else {})
@@ -99,6 +98,7 @@ def clear_run_state(
         is False
     ):
         raise RuntimeError("Git worktree cleanup failed; run state was preserved.")
+    orchestrator.clear_pause_request()
     orchestrator.state["state"] = target_state
     orchestrator.state["plan_revisions"] = 0
     orchestrator.state["code_revisions"] = 0
