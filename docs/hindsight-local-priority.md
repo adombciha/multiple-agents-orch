@@ -31,7 +31,7 @@ python3 scripts/deploy_hindsight_local.py --apply
 
 工具會保留原 image ID、環境中的私密值、既有掛載、port binding、網路、使用者、資源限制與 restart policy；私密值不會輸出至終端。原容器先改名為 `hindsight-before-local-priority-<UTC timestamp>`，保持停止狀態，再建立替代容器。
 
-共享鎖目錄預設是 `/home/oss-gp/.local/state/ollama-coordination`，須由主機使用者與容器使用者共同存取（此機器皆 UID 1000）。Orchestrator 設定必須將 `ollama_resource_dir` 指向相同的主機路徑，背景容器會將它掛載至 `/opt/hindsight-coordination`。API 與 guard 的原始碼僅掛載三個所需檔案，為唯讀掛載；不要在執行中編輯它們。
+共享鎖目錄預設是 `~/.local/state/ollama-coordination`（即 `Path.home()` 底下），須由主機使用者與容器使用者共同存取（兩者 UID 須相同）。Orchestrator 設定必須將 `ollama_resource_dir` 指向相同的主機路徑，背景容器會將它掛載至 `/opt/hindsight-coordination`。API 與 guard 的原始碼僅掛載三個所需檔案，為唯讀掛載；不要在執行中編輯它們。
 
 在 `~/.hindsight/coding-agent.json` 保留既有欄位並設定 `"autoInject": "pages"`，避免 prompt hook 自動呼叫同步 reflect。此客戶端設定須另外套用，部署工具不改動外部設定檔。`retainSessions` 保持啟用；背景暫停期間接受的非同步 retain 留在資料庫等待處理。
 
