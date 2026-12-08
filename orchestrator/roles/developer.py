@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 
 from orchestrator.core import acceptance, brain, roster, scoring
+from orchestrator.core.project_files import (
+    missing_target_files,
+    project_file_inventory,
+)
 from orchestrator.roles.base_agent import (
     BaseAgent,
     declared_request_files,
@@ -456,7 +460,7 @@ class DeveloperAgent(BaseAgent):
                 for t in existing_tasks
             ]
             existing_tasks_rule = f"\n\nThis is a plan revision, not a fresh start -- these tasks already exist from the current plan (some may already be 'completed'):\n{json.dumps(existing_tasks_summary, ensure_ascii=False)}\n\nFor every existing task whose status is 'completed' and whose files are not implicated by the feedback above, copy its 'id' and 'description' byte-for-byte unchanged into the new plan so it is recognized as already done and is not re-implemented or re-tested. Only add new tasks, or change the id/description of tasks that must actually change to address the feedback. Do not regenerate the whole plan from scratch."
-        parse_prompt = f"""Read these project requirements:\n\n{planning_input}\n\nCreate a JSON object with:\n- 'tasks': a flat array of coding tasks. Each has 'id', 'description', non-empty 'target_files' (relative paths), 'status': 'pending', 'complexity' ('routine', 'moderate', or 'complex'), plus independent 'rd_level' and 'qa_level' fields ('junior', 'middle', or 'senior'). Include only tasks that modify one or more project files. Never emit planning, inventory, inspection, research, or verification-only tasks. {markdown_task_rule} {file_coverage_rule} Assign isolated repetitive implementation to junior RD, ordinary known-pattern features to middle RD, and architecture, cross-module, security, migration, ambiguity, or design work to senior RD. Set QA level independently based on the testing risk. The Workload below includes today's 'roster': only assign rd_level/qa_level values whose role has status 'available'; if the intended level is 'offline', pick the nearest available level instead. Prefer a level with a higher 'weight' (staff) or 'rating' (vendor) when otherwise equally suited to the task.\n- 'staffing': an allocation based on task count/scope, available capacity, capabilities, and workload below. Include only workers required by the rd_level and qa_level assignments.\n- 'specialists': only include relevant roles: 'sales' for business scope, 'security' for auth/secrets/payment/PII, 'ra' for compliance, 'sre' for monitoring, 'devops' for CI/CD/deployment/containers/rollback, 'uiux' for UI/user flows/accessibility, 'uiux_visual_review' when screenshots/mockups need review, 'fae' for customer environments/hardware/SDK validation, and 'integration' for APIs/protocols/third-party systems. Each item has 'role' and a short 'reason'.\n\nExisting Markdown heading inventory:\n{json.dumps(markdown_headings, ensure_ascii=False)}\n\nAvailable capacity:\n{json.dumps(capacity)}\n\nCapabilities:\n{json.dumps(capabilities)}\n\nWorkload:\n{json.dumps(workload)}{existing_tasks_rule}\n\nThe staffing object must contain rd and qa, each with integer senior, middle, and junior counts. Respond ONLY with valid JSON."""
+        parse_prompt = f"""Read these project requirements:\n\n{planning_input}\n\nCreate a JSON object with:\n- 'tasks': a flat array of coding tasks. Each has 'id', 'description', non-empty 'target_files' (relative paths), 'status': 'pending', 'complexity' ('routine', 'moderate', or 'complex'), plus independent 'rd_level' and 'qa_level' fields ('junior', 'middle', or 'senior'). Optionally 'new_files': the subset of target_files the task creates; every other target file must already exist in the project files listed below. Include only tasks that modify one or more project files. Never emit planning, inventory, inspection, research, or verification-only tasks. {markdown_task_rule} {file_coverage_rule} Assign isolated repetitive implementation to junior RD, ordinary known-pattern features to middle RD, and architecture, cross-module, security, migration, ambiguity, or design work to senior RD. Set QA level independently based on the testing risk. The Workload below includes today's 'roster': only assign rd_level/qa_level values whose role has status 'available'; if the intended level is 'offline', pick the nearest available level instead. Prefer a level with a higher 'weight' (staff) or 'rating' (vendor) when otherwise equally suited to the task.\n- 'staffing': an allocation based on task count/scope, available capacity, capabilities, and workload below. Include only workers required by the rd_level and qa_level assignments.\n- 'specialists': only include relevant roles: 'sales' for business scope, 'security' for auth/secrets/payment/PII, 'ra' for compliance, 'sre' for monitoring, 'devops' for CI/CD/deployment/containers/rollback, 'uiux' for UI/user flows/accessibility, 'uiux_visual_review' when screenshots/mockups need review, 'fae' for customer environments/hardware/SDK validation, and 'integration' for APIs/protocols/third-party systems. Each item has 'role' and a short 'reason'.\n\nProject files (authoritative; use these exact relative paths):\n{project_file_inventory(self.orchestrator.workspace, request_text)}\n\nExisting Markdown heading inventory:\n{json.dumps(markdown_headings, ensure_ascii=False)}\n\nAvailable capacity:\n{json.dumps(capacity)}\n\nCapabilities:\n{json.dumps(capabilities)}\n\nWorkload:\n{json.dumps(workload)}{existing_tasks_rule}\n\nThe staffing object must contain rd and qa, each with integer senior, middle, and junior counts. Respond ONLY with valid JSON."""
 
         parse_prompt += (
             "\nAlso return plan_notes with non-empty string arrays: current_state, impact, "
@@ -691,6 +695,12 @@ class DeveloperAgent(BaseAgent):
                             else "senior"
                         )
             criteria = acceptance.parse_criteria(raw_criteria, tasks)
+            bases = [self.orchestrator.workspace, self.orchestrator.ai_dir / "worktree"]
+            kept = [p for t in existing_tasks for p in t.get("target_files") or []]
+            if absent := missing_target_files(tasks, bases, {*requested_files, *kept}):
+                raise ValueError(
+                    f"Target files do not exist and are not listed in new_files: {', '.join(absent)}"
+                )
             roster.reassign_unavailable_levels(
                 tasks,
                 roster_data,
