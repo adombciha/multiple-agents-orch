@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import Mock
 
-from orchestrator.core import scoring
+from orchestrator.core import backends, scoring
 from orchestrator.main import apply_review_decision
 
 
@@ -144,3 +144,38 @@ def test_developer_completion_skips_model_lookup_for_ollama_rd(
 
     lookup.assert_not_called()
     record.assert_called_once_with(app, "rd", "junior", "ollama", None, 1.0)
+
+
+def test_developer_escalation_skips_model_lookup_for_ollama_staff(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.state["last_developer_role"] = "developer_junior"
+    assert app.get_backend("developer_junior") == "ollama"
+    lookup = Mock(side_effect=AssertionError("no lookup for staff"))
+    monkeypatch.setattr(backends, "get_active_model_for_role", lookup)
+    monkeypatch.setattr(app, "get_active_model_for_role", lookup)
+    monkeypatch.setattr(backends, "discover_ollama_chat_models", lookup)
+    before = app.config["worker_weights"]["rd"]["junior"]
+
+    app.escalate_developer_backend()
+
+    lookup.assert_not_called()
+    assert app.config["worker_weights"]["rd"]["junior"] != before
+    assert app.state["developer_promotions"]["developer_junior"] == "developer_middle"
+
+
+def test_developer_escalation_still_records_vendor_model(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.state["active_task_id"] = "T-1"
+    app.state["task_backend_overrides"] = {"T-1": "codex"}
+    app.state["last_developer_role"] = "developer_senior"
+    lookup = Mock(return_value="auto")
+    monkeypatch.setattr(app, "get_active_model_for_role", lookup)
+
+    app.escalate_developer_backend()
+
+    lookup.assert_called_once_with("developer_senior", "codex")
+    assert app.config["vendor_scores"]["codex/auto"]["failures"] == 1
