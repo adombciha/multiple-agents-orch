@@ -868,21 +868,18 @@ class DeveloperAgent(BaseAgent):
         for filepath_str, content in matches:
             filepath_str = filepath_str.strip()
             content = content.strip()
+            # Strip potential leading/trailing markdown code block wrappers
+            if content.startswith("```"):
+                lines = content.splitlines()[1:]
+                if lines and lines[-1].startswith("```"):
+                    lines = lines[:-1]
+                content = "\n".join(lines).strip()
             if not content:
                 reject(f"Skipping empty file content: {filepath_str}")
                 continue
             if allowed is not None and str(Path(filepath_str)) not in allowed:
                 reject(f"Skipping file not declared by task contract: {filepath_str}")
                 continue
-
-            # Strip potential leading/trailing markdown code block wrappers
-            if content.startswith("```"):
-                lines = content.splitlines()
-                if lines[0].startswith("```"):
-                    lines = lines[1:]
-                if lines[-1].startswith("```"):
-                    lines = lines[:-1]
-                content = "\n".join(lines).strip()
 
             # Determine base directory
             base_dir = self.orchestrator.workspace
