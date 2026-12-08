@@ -87,10 +87,9 @@ def clear_run_state(
     *,
     discard_worktree: bool = False,
 ) -> None:
-    """Shared by `reset` and `reject`: wipe revision counters, staffing, any
-    pending owner pause, and the worktree so a run can start over from
-    `target_state`. Does not touch the saved request prompt -- callers decide
-    whether to keep it (`reject`, re-plan) or clear it (`reset`, new `start`)."""
+    """Shared by `reset` and `reject`: wipe revision and re-plan counters, staffing,
+    any pending owner pause and the worktree so a run starts over from `target_state`.
+    Keeps the request prompt; callers decide whether to clear it."""
     if (
         orchestrator.cleanup_worktree(
             merge=False, **({"discard": True} if discard_worktree else {})
@@ -102,6 +101,7 @@ def clear_run_state(
     orchestrator.state["state"] = target_state
     orchestrator.state["plan_revisions"] = 0
     orchestrator.state["code_revisions"] = 0
+    orchestrator.state["plan_escalations"] = 0
     orchestrator.state["model_tier_indices"] = {
         "developer": 0,
         "reviewer": 0,
