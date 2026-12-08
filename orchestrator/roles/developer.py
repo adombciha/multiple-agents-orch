@@ -207,7 +207,7 @@ def _plan_staffing(value) -> dict:
             raise error
         try:
             normalized[role] = {level: int(count) for level, count in levels.items()}
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise error from None
     return normalized
 
