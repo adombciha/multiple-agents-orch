@@ -1390,11 +1390,8 @@ def escalate_developer_backend(orchestrator) -> None:
     effective_role = _effective_developer_role(orchestrator, role)
     effective_level = effective_role.rsplit("_", 1)[-1]
     effective_backend = get_backend(orchestrator, effective_role)
-    effective_model = get_active_model_for_role(
-        orchestrator, effective_role, effective_backend
-    )
-    scoring.record_event(
-        orchestrator, "rd", effective_level, effective_backend, effective_model, -1.5
+    scoring.record_worker_event(
+        orchestrator, "rd", effective_level, effective_backend, effective_role, -1.5
     )
     promoted_role = {
         "developer_junior": "developer_middle",
