@@ -226,10 +226,11 @@ def test_init_project_fsync_failure_and_existing_config_preservation(
     "argv",
     [
         ["init"],
+        ["start", "Build a feature"],
         ["set-ollama-url", "http://example:1"],
     ],
 )
-def test_cli_init_and_uninitialized_set_ollama_url_exit_1_when_config_write_fails(
+def test_cli_init_start_and_uninitialized_set_ollama_url_exit_1_when_config_write_fails(
     tmp_path, no_git, monkeypatch, capsys, argv
 ):
     monkeypatch.chdir(tmp_path)
