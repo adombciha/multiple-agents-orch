@@ -765,6 +765,26 @@ class AgentOrchestrator:
             database.name + suffix for suffix in ("", "-journal", "-wal", "-shm")
         }
 
+    def _run_written_paths(self) -> set[str]:
+        """Targets that were clean when an approval whose implementation started was recorded."""
+        # ponytail: by path, so a later hand edit of such a file is exempt too (content
+        # stays bound by the fingerprint); record per-write hashes if that matters.
+        records = [
+            *self.state.get("implementation_approval_history", []),
+            self.state.get("implementation_approval"),
+        ]
+        written = set()
+        for record in records:
+            if not isinstance(record, dict) or not record.get("implementation_start"):
+                continue
+            baseline = record.get("baseline")
+            if not isinstance(baseline, dict):
+                continue
+            written |= set(record.get("target_files") or []) - set(
+                baseline.get("pre_existing_changes") or []
+            )
+        return written
+
     def existing_changes_snapshot(self, *, include_baseline: bool = False) -> dict:
         """Bind task files and, in Git workspaces, all tracked and untracked changes."""
         cwd = self.agent_workspace()
@@ -841,7 +861,9 @@ class AgentOrchestrator:
                     path: {"sha256": contents[path], "mode": modes[path]}
                     for path in sorted(paths)
                 },
-                pre_existing_changes=sorted(changed_paths & paths),
+                pre_existing_changes=sorted(
+                    (changed_paths & paths) - self._run_written_paths()
+                ),
                 pre_existing_changes_known=self.has_git,
             )
         return snapshot
