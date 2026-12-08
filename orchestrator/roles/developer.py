@@ -86,6 +86,14 @@ def _parse_error(filepath: str, content: str) -> str | None:
     return None
 
 
+def _splice_edits(original: str, spans: list[tuple[int, int, str]]) -> str:
+    """Apply non-overlapping (start, end, new) spans located in `original`."""
+    updated = original
+    for start, end, new in sorted(spans, key=lambda span: span[0], reverse=True):
+        updated = updated[:start] + new + updated[end:]
+    return updated
+
+
 def _current_file_excerpt(filepath: str, original: str, old: str) -> str:
     source_lines = original.splitlines()
     old_lines = old.splitlines()
@@ -949,6 +957,10 @@ class DeveloperAgent(BaseAgent):
             written_files.append(filepath_str)
             log_success(f"Developer wrote file: {filepath_str}")
 
+        # Every OLD is located in the file as it was before this response, so
+        # the dry run and the real write accept exactly the same edits.
+        edit_originals: dict[Path, str] = {}
+        edit_spans: dict[Path, list[tuple[int, int, str]]] = {}
         for filepath_str, old, new in edits:
             filepath_str = filepath_str.strip()
             old = old.strip("\n")
@@ -969,7 +981,9 @@ class DeveloperAgent(BaseAgent):
                 reject(f"Skipping edit for missing or unsafe file: {filepath_str}")
                 continue
 
-            original = target_path.read_text(encoding="utf-8")
+            if target_path not in edit_originals:
+                edit_originals[target_path] = target_path.read_text(encoding="utf-8")
+            original = edit_originals[target_path]
             old_matches = original.count(old) if old else 0
             if old_matches != 1:
                 message = (
@@ -983,10 +997,20 @@ class DeveloperAgent(BaseAgent):
                     else None,
                 )
                 continue
-            updated = original.replace(old, new, 1)
-            if updated == original:
+            start = original.index(old)
+            span = (start, start + len(old), new)
+            spans = edit_spans.get(target_path, [])
+            if span in spans:
+                continue
+            if any(begin < span[1] and start < end for begin, end, _ in spans):
+                reject(
+                    f"Skipping edit that overlaps another edit in the same file: {filepath_str}"
+                )
+                continue
+            if old == new:
                 reject(f"Skipping unchanged edit response: {filepath_str}")
                 continue
+            updated = _splice_edits(original, [*spans, span])
             lines = original.splitlines()
             headings = [lines[i] for i in _markdown_heading_indices(lines)]
             if (
@@ -1004,6 +1028,7 @@ class DeveloperAgent(BaseAgent):
                     f"Skipping edit whose result does not parse: {filepath_str}: {parse_error}"
                 )
                 continue
+            edit_spans[target_path] = [*spans, span]
             if not dry_run:
                 target_path.write_text(updated, encoding="utf-8")
                 log_success(f"Developer edited file: {filepath_str}")
