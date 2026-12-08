@@ -194,6 +194,24 @@ TASK_PLAN_SCHEMA = {
 }
 
 
+def _plan_staffing(value) -> dict:
+    """Normalize the Manager's staffing to {role: {level: int}}; raise ValueError otherwise."""
+    error = ValueError(
+        "staffing must map each role (rd, qa) to an object of integer senior/middle/junior counts"
+    )
+    if not isinstance(value, dict):
+        raise error
+    normalized = {}
+    for role, levels in value.items():
+        if not isinstance(levels, dict):
+            raise error
+        try:
+            normalized[role] = {level: int(count) for level, count in levels.items()}
+        except (TypeError, ValueError):
+            raise error from None
+    return normalized
+
+
 def is_task_plan_response(response: str, *, require_acceptance: bool = False) -> bool:
     try:
         parsed = json.loads(response.strip())
@@ -561,8 +579,8 @@ class DeveloperAgent(BaseAgent):
                 if covered != allowed:
                     raise ValueError("Manager tasks must cover every requested file")
             if isinstance(parsed, dict):
-                self.orchestrator.state["staffing"] = parsed.get(
-                    "staffing", self.orchestrator.state.get("staffing", {})
+                self.orchestrator.state["staffing"] = _plan_staffing(
+                    parsed.get("staffing", self.orchestrator.state.get("staffing", {}))
                 )
                 specialists = parsed.get("specialists", [])
                 self.orchestrator.state["specialists"] = [
