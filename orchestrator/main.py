@@ -274,6 +274,9 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
 def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) -> bool:
     from orchestrator.core import backends
 
+    failed = orchestrator.state.get("task_contract_failures", {}).get(task_id, {})
+    if not failed:
+        return False
     task = next(
         (
             task
@@ -329,12 +332,7 @@ def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) 
             routes.extend(["ollama", item] for item in (ranked or candidates)[:limit])
         else:
             routes.append([backend, model])
-    available = [
-        f"{backend}/{model}"
-        for backend, model in routes
-        if backends.backend_available(orchestrator, backend)
-    ]
-    failed = orchestrator.state.get("task_contract_failures", {}).get(task_id, {})
+    available = [f"{backend}/{model}" for backend, model in routes]
     return bool(available) and all(route in failed for route in available)
 
 
