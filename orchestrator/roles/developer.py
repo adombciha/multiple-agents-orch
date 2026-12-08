@@ -28,6 +28,38 @@ _MISSING_PLAN_ERROR = (
 )
 
 
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+\S")
+# A backtick fence's info string has no backtick: ```x``` is inline code.
+_MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def _markdown_heading_indices(lines: list[str]) -> list[int]:
+    """Indices of heading lines, skipping fenced code blocks: a `# comment`
+    in a shell example is not a section boundary."""
+    indices = []
+    fence = ""
+    for index, line in enumerate(lines):
+        line = line.rstrip("\r\n")
+        marker = _MD_FENCE_RE.match(line)
+        if fence:
+            closing = marker and marker.group(1).startswith(fence)
+            if closing and line.strip() == marker.group(1):
+                fence = ""
+        elif marker:
+            fence = marker.group(1)
+        elif _MD_HEADING_RE.match(line):
+            indices.append(index)
+    return indices
+
+
+def _markdown_section_end(lines: list[str], heading_index: int, level: int) -> int:
+    for index in _markdown_heading_indices(lines):
+        if index > heading_index:
+            if len(_MD_HEADING_RE.match(lines[index]).group(1)) <= level:
+                return index
+    return len(lines)
+
+
 def _parse_error(filepath: str, content: str) -> str | None:
     """Reject generated content that does not even parse, so a malformed
     response is retried instead of written to disk. The [FILE_START:] marker
@@ -169,10 +201,8 @@ class DeveloperAgent(BaseAgent):
         path = base_dir / filepath
         if path.suffix.lower() != ".md" or not path.is_file():
             return []
-        content = path.read_text(encoding="utf-8")
-        return [
-            line for line in content.splitlines() if re.match(r"^#{1,6}\s+\S", line)
-        ]
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return [lines[index] for index in _markdown_heading_indices(lines)]
 
     def _section_heading_for_file(
         self,
@@ -334,15 +364,8 @@ class DeveloperAgent(BaseAgent):
         ]
         markdown_headings = {}
         for name in requested_markdown:
-            path = self.orchestrator.workspace / name
-            markdown_headings[name] = (
-                [
-                    line
-                    for line in path.read_text(encoding="utf-8").splitlines()
-                    if re.match(r"^#{1,6}\s+\S", line)
-                ]
-                if path.is_file()
-                else []
+            markdown_headings[name] = self._markdown_headings(
+                self.orchestrator.workspace, name
             )
         docs_only = (
             bool(explicit_files)
@@ -898,11 +921,8 @@ class DeveloperAgent(BaseAgent):
                 if content == original:
                     reject(f"Skipping unchanged file response: {filepath_str}")
                     continue
-                headings = [
-                    line
-                    for line in original.splitlines()
-                    if re.match(r"^#{1,6}\s+\S", line)
-                ]
+                lines = original.splitlines()
+                headings = [lines[i] for i in _markdown_heading_indices(lines)]
                 if (
                     any(heading not in content for heading in headings)
                     and not allow_markdown_heading_changes
@@ -967,11 +987,8 @@ class DeveloperAgent(BaseAgent):
             if updated == original:
                 reject(f"Skipping unchanged edit response: {filepath_str}")
                 continue
-            headings = [
-                line
-                for line in original.splitlines()
-                if re.match(r"^#{1,6}\s+\S", line)
-            ]
+            lines = original.splitlines()
+            headings = [lines[i] for i in _markdown_heading_indices(lines)]
             if (
                 target_path.suffix.lower() == ".md"
                 and not allow_markdown_heading_changes
@@ -1025,11 +1042,8 @@ class DeveloperAgent(BaseAgent):
 
             original = target_path.read_text(encoding="utf-8")
             lines = original.splitlines(keepends=True)
-            indices = [
-                index
-                for index, line in enumerate(lines)
-                if line.rstrip("\r\n") == heading
-            ]
+            heading_indices = _markdown_heading_indices(lines)
+            indices = [i for i in heading_indices if lines[i].rstrip("\r\n") == heading]
             heading_match = re.match(r"^(#{1,6})\s+\S", heading)
             if len(indices) != 1 or not heading_match:
                 reject(
@@ -1038,12 +1052,7 @@ class DeveloperAgent(BaseAgent):
                 continue
             start = indices[0] + 1
             level = len(heading_match.group(1))
-            end = len(lines)
-            for index in range(start, len(lines)):
-                next_heading = re.match(r"^(#{1,6})\s+\S", lines[index])
-                if next_heading and len(next_heading.group(1)) <= level:
-                    end = index
-                    break
+            end = _markdown_section_end(lines, indices[0], level)
             original_body = "".join(lines[start:end]).strip()
             if content.strip() == original_body:
                 reject(
@@ -1056,9 +1065,7 @@ class DeveloperAgent(BaseAgent):
                     f"Skipping unchanged section response: {filepath_str}: {heading}"
                 )
                 continue
-            headings = [
-                line.rstrip("\r\n") for line in lines if re.match(r"^#{1,6}\s+\S", line)
-            ]
+            headings = [lines[i].rstrip("\r\n") for i in heading_indices]
             if any(existing_heading not in updated for existing_heading in headings):
                 reject(
                     f"Skipping Markdown section edit that removes existing headings: {filepath_str}"
@@ -1394,23 +1401,15 @@ class DeveloperAgent(BaseAgent):
                     if section_heading:
                         lines = current_content.splitlines(keepends=True)
                         indices = [
-                            index
-                            for index, line in enumerate(lines)
-                            if line.rstrip("\r\n") == section_heading
+                            i
+                            for i in _markdown_heading_indices(lines)
+                            if lines[i].rstrip("\r\n") == section_heading
                         ]
                         heading_match = re.match(r"^(#{1,6})\s+\S", section_heading)
                         if len(indices) == 1 and heading_match:
                             start = indices[0]
-                            end = len(lines)
                             section_level = len(heading_match.group(1))
-                            for index in range(start + 1, len(lines)):
-                                next_heading = re.match(r"^(#{1,6})\s+\S", lines[index])
-                                if (
-                                    next_heading
-                                    and len(next_heading.group(1)) <= section_level
-                                ):
-                                    end = index
-                                    break
+                            end = _markdown_section_end(lines, start, section_level)
                             current_content = "".join(lines[start:end])
                     current_files.append(
                         f"[CURRENT_FILE: {filepath}]\n"
