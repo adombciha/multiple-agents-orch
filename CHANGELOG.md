@@ -2,6 +2,7 @@
 
 ### Docs
 
+- `docs/workflow-fsm.md`, `docs/chairman-gui.md` and the Traditional Chinese software manual now describe `require_delivery_confirmation: false`: without acceptance criteria, an approved run completes and merges with no preview or confirmation (issue #67). `docs/litellm-telemetry.md` lists the `run_id` field and the `error_category` values, and `docs/hindsight-local-priority.md` no longer contains a personal home path. The operating guide explains how to turn confirmation off.
 - The CLI table in `README.md` now lists every option of the commands it covers, all six `review` decisions and every `set-backend` role (first part of issue #58). It describes the `gui` protection as a `Host`/`Origin` check plus a CSRF cookie, where it used to say token-protected. `docs/workflow-fsm.md` now calls the router the Ollama router instead of Tev1.
 - `README.md` and `docs/workflow-fsm.md` said the run paused for the owner as soon as QA or Reviewer retries ran out (issue #57). They now show that the Manager re-plans first, up to `max_plan_escalations` times (default `1`), and that the same applies when the Developer repeats an error 3 times or uses up its per-task call limit. The README configuration table now lists `max_plan_escalations`.
 - The four translated READMEs now list `continue`, `pause`, `deliver`, `gui` and `reject` in their CLI reference table, and `verify_alignment.py` fails when a README's CLI reference table lists different commands from `README.md`.
