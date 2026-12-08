@@ -4304,6 +4304,7 @@ def test_developing_plan_saves_manager_staffing(initialized_orchestrator, monkey
         ),
     )
 
+    (initialized_orchestrator.workspace / "app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     assert initialized_orchestrator.state["staffing"]["rd"] == {
@@ -4333,6 +4334,7 @@ def test_developing_plan_uses_manager_tasks_without_developer_planner(
         ),
     )
 
+    (initialized_orchestrator.workspace / "app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     developer_call.assert_not_called()
@@ -4387,6 +4389,8 @@ def test_developing_plan_ignores_markdown_paths_inside_reference_block(
     )
     monkeypatch.setattr(initialized_orchestrator, "call_manager", manager)
 
+    (initialized_orchestrator.workspace / "backend").mkdir(exist_ok=True)
+    (initialized_orchestrator.workspace / "backend/app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     prompt_sent_to_manager = manager.call_args.args[0]
@@ -4462,6 +4466,8 @@ def test_developing_plan_ignores_markdown_path_referenced_in_original_request_te
     )
     monkeypatch.setattr(initialized_orchestrator, "call_manager", manager)
 
+    (initialized_orchestrator.workspace / "backend").mkdir(exist_ok=True)
+    (initialized_orchestrator.workspace / "backend/app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     prompt_sent_to_manager = manager.call_args.args[0]
@@ -4699,6 +4705,7 @@ def test_developing_plan_normalizes_task_status_to_pending(
         ),
     )
 
+    (initialized_orchestrator.workspace / "app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     assert initialized_orchestrator.state["tasks"][0]["status"] == "pending"
@@ -4827,6 +4834,7 @@ def test_developing_plan_omits_existing_tasks_rule_on_first_pass(
     )
     monkeypatch.setattr(initialized_orchestrator, "call_manager", manager)
 
+    (initialized_orchestrator.workspace / "app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     assert "plan revision, not a fresh start" not in manager.call_args.args[0]
@@ -6510,6 +6518,7 @@ def test_developing_plan_reassigns_task_off_offline_rd_level(
         ),
     )
 
+    (initialized_orchestrator.workspace / "app.py").touch()
     initialized_orchestrator.step_developing_plan()
 
     assert initialized_orchestrator.state["tasks"][0]["rd_level"] == "senior"
