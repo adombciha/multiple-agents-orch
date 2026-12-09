@@ -89,6 +89,9 @@ class MemoryHTTP:
                 assert isinstance(payload, dict), payload
                 assert set(payload) == {"model"}, payload
                 expected["json"] = payload
+                expected["timeout"] = diagnostic.DEFAULT_CONFIG[
+                    "ollama_inspect_timeout"
+                ]
                 assert kwargs == expected, kwargs
                 assert payload["model"] in self.shows, payload
                 value = self.shows[payload["model"]]
@@ -306,6 +309,7 @@ class CheckOllamaModelsTests(unittest.TestCase):
                 {
                     "ollama_url",
                     "ollama_router_timeout",
+                    "ollama_inspect_timeout",
                     "ollama_router_model",
                     "ollama_num_ctx",
                     "ollama_num_predict",

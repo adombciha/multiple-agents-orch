@@ -180,6 +180,7 @@ def diagnose(url):
             key: deepcopy(DEFAULT_CONFIG[key])
             for key in (
                 "ollama_router_timeout",
+                "ollama_inspect_timeout",
                 "ollama_num_ctx",
                 "ollama_num_predict",
                 "ollama_think",
@@ -219,7 +220,7 @@ def diagnose(url):
                         transport.post(
                             f"{base}/api/show",
                             json={"model": name},
-                            timeout=config["ollama_router_timeout"],
+                            timeout=config["ollama_inspect_timeout"],
                         )
                     except Exception:
                         pass
