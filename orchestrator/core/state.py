@@ -267,6 +267,30 @@ class AgentOrchestrator:
             "Use 'ollama_url': 'auto' to try loopback and detect the current Windows gateway."
         )
 
+    def _preserved_run_files(self) -> dict[Path, bytes]:
+        """Files that survive clear_run_artifacts: the config and the LLM usage log."""
+        files: dict[Path, bytes] = {}
+        name = self.config.get("llm_usage_log", "llm_usage.jsonl")
+        if self.config_path.exists():
+            config_bytes = self.config_path.read_bytes()
+            files[self.config_path] = config_bytes
+            try:
+                disk_name = json.loads(config_bytes.decode("utf-8")).get(
+                    "llm_usage_log"
+                )
+            except (ValueError, AttributeError):
+                disk_name = None
+            if isinstance(disk_name, str) and disk_name:
+                name = disk_name
+        usage = self.ai_dir / name
+        if (
+            usage.is_file()
+            and not usage.is_symlink()
+            and usage.resolve().is_relative_to(self.ai_dir.resolve())
+        ):
+            files[usage] = usage.read_bytes()
+        return files
+
     def clear_run_artifacts(self):
         if self.state_path.exists():
             try:
@@ -290,11 +314,7 @@ class AgentOrchestrator:
                 raise RuntimeError(
                     "The completed workflow has not been delivered; its artifacts were preserved."
                 )
-        config_text = (
-            self.config_path.read_text(encoding="utf-8")
-            if self.config_path.exists()
-            else None
-        )
+        preserved = self._preserved_run_files()
         if not self.cleanup_worktree(merge=False):
             raise RuntimeError(
                 "Could not clear the worktree; run artifacts were preserved."
@@ -314,8 +334,9 @@ class AgentOrchestrator:
         if self.has_git:
             self.run_command(["git", "worktree", "prune"], cwd=self.workspace)
         self.ai_dir.mkdir(parents=True, exist_ok=True)
-        if config_text is not None:
-            self.config_path.write_text(config_text, encoding="utf-8")
+        for path, data in preserved.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         self.state = {
             "state": "PLANNING",
             "plan_revisions": 0,

@@ -52,7 +52,9 @@ behavior.
 The effective path is `.ai-company/<llm_usage_log>` for a relative value. A
 configured absolute `Path` is used as an absolute path by Python path joining.
 Parent directories are created automatically. Each record is appended as one
-UTF-8 JSON object followed by a newline; existing records are not rewritten.
+UTF-8 JSON object followed by a newline; existing records are not rewritten. Starting a new run (`start`, a new GUI
+task, or `init` after a completed or failed run) keeps the log; records are
+told apart by `run_id`.
 
 The log is related to telemetry as its only current output: disabling
 `telemetry_enabled` prevents both token counting and writes to this path.
