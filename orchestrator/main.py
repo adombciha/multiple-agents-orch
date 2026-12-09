@@ -354,6 +354,20 @@ def clear_task_route_failures(orchestrator, task_id: str, clear_contract: bool) 
             )
 
 
+def clear_owner_retry_route_failures(orchestrator, resume_state: str) -> None:
+    """An owner approval is an explicit retry: give the routes that failed before
+    the pause a fresh attempt. QA retries clear only QA-scoped failures; legacy
+    global entries stay for other roles."""
+    qa_retry = resume_state == "TESTING" and orchestrator.state.get(
+        "human_review_source"
+    ) in {"QA", "QA_RESPONSE"}
+    key = "qa_failed_model_routes" if qa_retry else "failed_model_routes"
+    cleared = orchestrator.state.get(key, [])
+    if cleared:
+        log_info(f"Cleared {len(cleared)} cached route failures ({key}) before retry.")
+    orchestrator.state[key] = []
+
+
 def apply_approve(
     orchestrator: AgentOrchestrator, clear_route_failures: bool = False
 ) -> bool:
@@ -361,11 +375,6 @@ def apply_approve(
     back to resume_state), resetting the Developer budget after a Developer
     pause while retaining contract-failed routes unless explicitly cleared."""
     resume_state = owner_action_target(orchestrator.state, "approve")
-    if resume_state == "TESTING" and orchestrator.state.get("human_review_source") in {
-        "QA",
-        "QA_RESPONSE",
-    }:
-        orchestrator.state["qa_failed_model_routes"] = []
     active_task_id = orchestrator.state.get("active_task_id")
     if active_task_id:
         source = orchestrator.state.get("human_review_source")
@@ -395,6 +404,7 @@ def apply_approve(
             orchestrator.state.setdefault("task_error_signatures", {}).pop(
                 active_task_id, None
             )
+    clear_owner_retry_route_failures(orchestrator, resume_state)
     orchestrator.clear_pause_request()
     if resume_state == "IMPLEMENTING":
         orchestrator.record_implementation_approval("approve")
