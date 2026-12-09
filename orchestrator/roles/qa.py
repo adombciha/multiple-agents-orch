@@ -271,6 +271,27 @@ def qa_test_excerpt(output: str) -> str:
     )
 
 
+def qa_git_evidence(orchestrator, target_files: list[str]) -> str | None:
+    """Task diff plus untracked target files; None after pausing when Git evidence fails."""
+    _, git_diff = orchestrator.run_command(
+        ["git", "diff", orchestrator.base_branch], capture=True
+    )
+    if not git_diff.strip():
+        _, git_diff = orchestrator.run_command(["git", "diff"], capture=True)
+    try:
+        status = orchestrator._checked_git_output(
+            ["status", "--short", "--untracked-files=all", "--", *target_files],
+            orchestrator.agent_workspace(),
+        )
+        untracked = orchestrator.reviewer._untracked_diffs(status)
+    except RuntimeError as error:
+        orchestrator.pause_for_human_review(
+            "Orchestrator", f"Git QA evidence failed: {error}", "TESTING", "TESTING"
+        )
+        return None
+    return "\n".join([git_diff, *untracked])
+
+
 class QAAgent(BaseAgent):
 
     def step_testing(self):
@@ -371,13 +392,9 @@ class QAAgent(BaseAgent):
         if docs_only:
             git_diff = "\n\n".join(document_contents)
         elif self.orchestrator.has_git:
-            _, git_diff = self.orchestrator.run_command(
-                ["git", "diff", self.orchestrator.base_branch], capture=True
-            )
-            if not git_diff.strip():
-                _, git_diff = self.orchestrator.run_command(
-                    ["git", "diff"], capture=True
-                )
+            git_diff = qa_git_evidence(self.orchestrator, target_files)
+            if git_diff is None:
+                return
         else:
             git_diff = "No git repository, changes are directly in workspace."
 
