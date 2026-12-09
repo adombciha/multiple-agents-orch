@@ -349,27 +349,48 @@ def _any_name_matches(names, model: str) -> bool:
 
 
 def ollama_auto_candidates(
-    orchestrator, role: str, force_refresh: bool = False
+    orchestrator, role: str, force_refresh: bool = False, *, images: bool = False
 ) -> list[str]:
-    """Sorted installed chat models an Ollama `auto` route may choose for `role`."""
+    """Sorted installed chat models an Ollama `auto` route may choose for `role`.
+
+    With `images`, models whose reported capabilities lack `vision` are dropped;
+    models with unknown capabilities (no metadata) stay, since the owner may have
+    configured them.
+    """
     from orchestrator.core.state import log_warning
 
     allowed = ollama_allowed_models(orchestrator, role)
     if not allowed:
-        return sorted(
-            discover_ollama_chat_models(orchestrator, force_refresh=force_refresh)
-        )
-    models = discover_ollama_chat_models(orchestrator, force_refresh, only=allowed)
-    candidates = sorted(m for m in models if _any_name_matches(allowed, m))
-    if not candidates:
-        missing = [
-            n for n in allowed if not any(_ollama_model_matches(n, {m}) for m in models)
-        ]
-        log_warning(
-            f"None of the configured Ollama models for {role} is installed "
-            f"({', '.join(missing)}); no model outside the configured list will be used."
-        )
+        models = discover_ollama_chat_models(orchestrator, force_refresh=force_refresh)
+        candidates = sorted(models)
+    else:
+        models = discover_ollama_chat_models(orchestrator, force_refresh, only=allowed)
+        candidates = sorted(m for m in models if _any_name_matches(allowed, m))
+        if not candidates:
+            missing = [
+                n
+                for n in allowed
+                if not any(_ollama_model_matches(n, {m}) for m in models)
+            ]
+            log_warning(
+                f"None of the configured Ollama models for {role} is installed "
+                f"({', '.join(missing)}); no model outside the configured list will be used."
+            )
+    if images and candidates:
+        sighted = [m for m in candidates if _may_see_images(models[m])]
+        if not sighted:
+            log_warning(
+                f"No installed Ollama model allowed for {role} reports vision "
+                "capability; image input needs a vision model, so local routes are skipped."
+            )
+        return sighted
     return candidates
+
+
+def _may_see_images(meta) -> bool:
+    """False only when `meta` lists capabilities and `vision` is not among them."""
+    caps = meta.get("capabilities") if isinstance(meta, dict) else None
+    return not isinstance(caps, list) or "vision" in caps
 
 
 def _narrow_models(installed, only) -> set[str]:
