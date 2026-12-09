@@ -1,12 +1,14 @@
 """Research mode: Sales/RA tracks are the requested work, not optional extras."""
 
+import json
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from conftest import write_ai_company
 from orchestrator import main
-from orchestrator.core.state import AgentOrchestrator
+from orchestrator.core.state import AgentOrchestrator, ModelCallCancelled
 
 
 @pytest.fixture
@@ -108,3 +110,183 @@ def test_continue_after_research_failure_reruns_research(research):
 
     assert app.state["state"] == "COMPLETED"
     assert app.human_report_path.read_text(encoding="utf-8") == "report from assistant"
+
+
+def test_research_pauses_when_first_track_fails_and_later_track_succeeds(research):
+    app, failing, calls = research
+    failing.add("sales")
+
+    app.run_to_end()
+
+    assert_paused(app, calls, ["sales"])
+    assert "Human Review Report" in app.human_report_path.read_text(encoding="utf-8")
+
+
+def test_step_and_cli_surface_runtime_error_without_writing_report(
+    research, monkeypatch, capsys
+):
+    app, failing, calls = research
+    failing.add("sales")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        app.step()
+
+    assert "sales" in str(exc_info.value)
+    assert "assistant" not in [role for role, _ in calls]
+    assert not app.human_report_path.exists()
+    assert not app.meeting_memory_path.exists()
+    assert app.read_state_snapshot()["state"] == "RESEARCHING"
+
+    def cli_call_agent(self, role, prompt, *args, **kwargs):
+        if role == "ra":
+            raise RuntimeError("All configured routes failed for ra")
+        return f"report from {role}"
+
+    monkeypatch.setattr(AgentOrchestrator, "call_agent", cli_call_agent)
+    monkeypatch.chdir(app.workspace)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "step"])
+
+    exit_code = main.main()
+
+    captured = capsys.readouterr()
+    combined = f"{captured.out}\n{captured.err}"
+    assert exit_code == 1
+    assert "ra" in combined
+    assert "Traceback" not in combined
+    assert not app.human_report_path.exists()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["readme_only", "unknown_only"],
+)
+def test_research_pauses_when_no_track_produces_a_report(research, scenario):
+    app, _, calls = research
+    if scenario == "readme_only":
+        app.request_path.write_text(
+            "Only modify README.md; study the market", encoding="utf-8"
+        )
+    else:
+        app.load_config_and_state()
+        app.state["specialists"] = [{"role": "unknown", "reason": "ignored"}]
+        app.save_state()
+
+    app.run_to_end()
+
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["resume_state"] == "RESEARCHING"
+    assert app.state["human_review_source"] == "Orchestrator"
+    assert app.state["human_review_details"]
+    assert calls == []
+    assert not app.meeting_memory_path.exists()
+    assert "Human Review Report" in app.human_report_path.read_text(encoding="utf-8")
+
+
+def test_research_completes_when_track_returns_empty_string(research, monkeypatch):
+    app, _, calls = research
+
+    def empty_track_call_agent(role, prompt, *args, **kwargs):
+        calls.append((role, prompt))
+        if role in {"sales", "ra"}:
+            return ""
+        return "synthesized report"
+
+    monkeypatch.setattr(app, "call_agent", empty_track_call_agent)
+
+    app.run_to_end()
+
+    assert app.state["state"] == "COMPLETED"
+    assert app.human_report_path.read_text(encoding="utf-8") == "synthesized report"
+    assert any(role == "assistant" for role, _ in calls)
+
+
+def test_model_call_cancelled_propagates_and_pauses_as_owner(research, monkeypatch):
+    app, _, calls = research
+    app.load_config_and_state()
+    failures: list[str] = []
+    request_pause_on_cancel = False
+
+    def cancel_on_sales(role, prompt, *args, **kwargs):
+        calls.append((role, prompt))
+        if role == "sales":
+            if request_pause_on_cancel:
+                app.pause_request_path.write_text('{"source": "cli"}', encoding="utf-8")
+            raise ModelCallCancelled("Owner cancelled the current model call.")
+        return f"report from {role}"
+
+    monkeypatch.setattr(app, "call_agent", cancel_on_sales)
+
+    with pytest.raises(ModelCallCancelled):
+        app.consult_specialists("req", "plan", failures=failures)
+
+    assert failures == []
+    assert [role for role, _ in calls] == ["sales"]
+
+    calls.clear()
+    request_pause_on_cancel = True
+    app.run_to_end()
+
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["resume_state"] == "RESEARCHING"
+    assert app.state["human_review_source"] == "Owner"
+    assert [role for role, _ in calls] == ["sales"]
+    assert not app.meeting_memory_path.exists()
+
+
+def test_consult_specialists_collects_role_module_and_empty_message_errors(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.state["specialists"] = [
+        {"role": "devops", "reason": "ci"},
+        {"role": "sales", "reason": "market"},
+    ]
+    monkeypatch.setattr(app.devops, "review", Mock(side_effect=RuntimeError()))
+    monkeypatch.setattr(app, "call_agent", Mock(side_effect=ValueError("bad input")))
+    failures: list[str] = []
+
+    notes = app.consult_specialists("req", "plan", failures=failures)
+
+    assert notes == ""
+    assert failures == ["devops: RuntimeError", "sales: ValueError: bad input"]
+    assert app.consult_specialists("req", "plan") == ""
+
+
+def test_architect_and_reviewer_keep_specialists_optional_on_failure(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.request_path.write_text("Build feature", encoding="utf-8")
+    app.requirements_path.write_text("Feature requirements", encoding="utf-8")
+    app.plan_path.write_text("Feature plan", encoding="utf-8")
+    app.test_results_path.write_text("10 passed", encoding="utf-8")
+    app.state["specialists"] = [
+        {"role": "devops", "reason": "ci"},
+        {"role": "security", "reason": "auth"},
+    ]
+    monkeypatch.setattr(
+        app.devops, "review", Mock(side_effect=RuntimeError("devops down"))
+    )
+
+    def fake_call_agent(role, prompt, *args, **kwargs):
+        if role == "security":
+            raise RuntimeError("security down")
+        if role == "architect":
+            return json.dumps({"status": "APPROVED", "feedback": []})
+        if role == "reviewer":
+            return json.dumps(
+                {"status": "APPROVED", "feedback": [], "process_feedback": []}
+            )
+        raise AssertionError(f"Unexpected role {role}")
+
+    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+
+    app.state["state"] = "REVIEWING_PLAN"
+    app.save_state()
+    app.step()
+    assert app.state["state"] == "IMPLEMENTING"
+
+    app.state["state"] = "REVIEWING_CODE"
+    app.save_state()
+    app.step()
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
