@@ -274,3 +274,27 @@ def test_delivery_evidence_non_worktree_and_no_git_modes(tmp_path, monkeypatch):
         "No git repository.",
         "",
     )
+
+
+def test_delivery_evidence_skips_orchestrator_files_without_worktree(tmp_path):
+    # Without a worktree and without a .gitignore entry, the run directory and the
+    # company-memory database are untracked; their contents are not task changes.
+    _git(tmp_path, "init", "-q", "-b", "master")
+    _git(tmp_path, "config", "user.email", "offline@example.com")
+    _git(tmp_path, "config", "user.name", "Offline Test")
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    app = AgentOrchestrator(tmp_path)
+    app.init_project()
+    app.config["use_worktree"] = False
+    (tmp_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "brain.db").write_text("MEMORY ROWS\n", encoding="utf-8")
+    (tmp_path / "newmod.py").write_text("ANSWER = 42\n", encoding="utf-8")
+
+    _, patch, _ = app.manager._inspect_delivery_state()
+
+    assert "+x = 2" in patch
+    assert "ANSWER = 42" in patch
+    assert app.ai_dir.name not in patch
+    assert "MEMORY ROWS" not in patch
