@@ -56,6 +56,22 @@ def _markdown_heading_indices(lines: list[str]) -> list[int]:
     return indices
 
 
+def _carry_over_task_state(state: dict, tasks: list[dict], signature) -> None:
+    """Keep completion and per-task state only for tasks a re-plan left unchanged.
+    A new task that reuses an old id must not inherit its call count or routes."""
+    from orchestrator.core.state import PER_TASK_STATE_KEYS
+
+    previous = state.get("tasks", [])
+    old = {signature(t) for t in previous}
+    completed = {signature(t) for t in previous if t.get("status") == "completed"}
+    for task in tasks:
+        if signature(task) in completed:
+            task["status"] = "completed"
+        if signature(task) not in old:
+            for key in PER_TASK_STATE_KEYS:
+                (state.get(key) or {}).pop(str(task.get("id")), None)
+
+
 def _markdown_section_end(lines: list[str], heading_index: int, level: int) -> int:
     for index in _markdown_heading_indices(lines):
         if index > heading_index:
@@ -806,7 +822,7 @@ class DeveloperAgent(BaseAgent):
             )
             self.orchestrator.allocate_workers("rd", tasks)
             self.orchestrator.allocate_workers("qa", tasks)
-            # Retain completed work only when the revised task is unchanged.
+            # Retain completed work and counters only for unchanged tasks.
             task_signature = lambda task: tuple(
                 task.get(key)
                 for key in (
@@ -818,14 +834,7 @@ class DeveloperAgent(BaseAgent):
                     "qa_level",
                 )
             )
-            existing_completed = {
-                task_signature(t)
-                for t in self.orchestrator.state["tasks"]
-                if t.get("status") == "completed"
-            }
-            for t in tasks:
-                if task_signature(t) in existing_completed:
-                    t["status"] = "completed"
+            _carry_over_task_state(self.orchestrator.state, tasks, task_signature)
             self.orchestrator.state["tasks"] = tasks
             if criteria:
                 self.orchestrator.state["acceptance_criteria"] = criteria
