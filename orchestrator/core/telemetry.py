@@ -185,13 +185,15 @@ def record_call(
         return
 
 
-def summary_markdown(orchestrator) -> str:
+def _usage_records(orchestrator) -> tuple[list[dict], int]:
+    """Readable usage records of the current run (every record when the state has no valid run ID) and the number of unreadable lines."""
     try:
         # Undecodable bytes become U+FFFD so one bad line cannot sink the whole log.
         text = _usage_path(orchestrator).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
+        return [], 0
 
+    run_id = current_run_id(orchestrator)
     records = []
     skipped = 0
     for line in text.splitlines():
@@ -205,7 +207,13 @@ def summary_markdown(orchestrator) -> str:
         if not isinstance(record, dict):
             skipped += 1
             continue
-        records.append(record)
+        if run_id is None or record.get("run_id") == run_id:
+            records.append(record)
+    return records, skipped
+
+
+def summary_markdown(orchestrator) -> str:
+    records, skipped = _usage_records(orchestrator)
     if not records:
         return ""
 

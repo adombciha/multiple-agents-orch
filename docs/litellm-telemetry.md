@@ -6,7 +6,9 @@ for both successful and failed backend callbacks. It uses LiteLLM's
 `token_counter` when the package and selected model support it. The log is
 intended for workflow accounting and troubleshooting, not for capturing
 conversations. `summary_markdown` reads the same JSONL file and reports calls,
-failures, and token totals grouped by model.
+failures, and token totals grouped by model for the current run (records whose
+`run_id` matches the workflow state; every record when the state has no valid
+run ID).
 
 ## `telemetry_enabled`
 
