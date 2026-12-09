@@ -10,7 +10,16 @@ _SKIP_LINE = re.compile(
     r"^(#|\||\*\*[^*]+\*\*:?$)|^[-*+]?\s*\**(date|time|committer|author|version)\**\s*:",
     re.IGNORECASE,
 )
-_BRACKET_PREFIX = re.compile(rf"^\[[^\]]*{_DATE}[^\]]*\]\s*")
+_BRACKET_PREFIX = re.compile(
+    rf"^`?\[[^\]]*{_DATE}[^\]]*\]\s*"
+)  # also inside a code span wrapping the line
+_META_LABEL = re.compile(
+    r"^\*\*(summary|description|changes?|entry|changelog|note)\s*:?\*\*\s*:?\s*",
+    re.IGNORECASE,
+)
+_LINK_TAIL = re.compile(
+    r"\s*<https?://.*$"
+)  # a model-added link and whatever follows it
 _LEVEL_PREFIX = re.compile(r"^(INFO|DEBUG|WARNING|WARN|ERROR)\s*[-:]\s*", re.IGNORECASE)
 _TIMESTAMP = re.compile(rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?")
 _BULLET = re.compile(r"^([-*+]|\d+[.)])(?:\s+|$)")
@@ -23,10 +32,16 @@ def entry_line(reply: str) -> str:
         line = raw.strip()
         if not line or line.startswith("```") or _SKIP_LINE.search(line):
             continue
-        line = _BRACKET_PREFIX.sub("", line)
+        prefix = _BRACKET_PREFIX.match(line)
+        if prefix:
+            line = line[prefix.end() :]
+            if prefix.group(0).startswith("`") and line.endswith("`"):
+                line = line[:-1]  # the code span closed at the end of the line
         line = _LEVEL_PREFIX.sub("", line)
         line = _TIMESTAMP.sub("", line)
+        line = _LINK_TAIL.sub("", line)
         line = _BULLET.sub("", line.strip())
+        line = _META_LABEL.sub("", line)
         text = re.sub(r"\s+", " ", line).strip()
         if text:
             return "- " + text
