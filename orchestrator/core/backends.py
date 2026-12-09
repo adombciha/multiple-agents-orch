@@ -372,9 +372,13 @@ def discover_ollama_chat_models(
             chat_models[model] = _ollama_metadata(data, capabilities)
         except Exception as exc:  # noqa: BLE001 - per-model inspection is best-effort and logged
             log_info(f"Could not inspect Ollama model '{model}': {exc}")
+            # A failed request invalidates the resolved URL (None); only a different
+            # resolved endpoint means the catalog belongs to another server.
+            resolved = getattr(orchestrator, "_resolved_ollama_url", None)
             if (
                 orchestrator.config.get("ollama_url", "auto") == "auto"
-                and getattr(orchestrator, "_resolved_ollama_url", None) != base
+                and resolved is not None
+                and resolved != base
             ):
                 return {}
             uncertain = True
