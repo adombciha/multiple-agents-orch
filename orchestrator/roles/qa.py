@@ -272,16 +272,18 @@ def qa_test_excerpt(output: str) -> str:
 
 
 def qa_git_evidence(orchestrator, target_files: list[str]) -> str | None:
-    """Task diff plus untracked target files; None after pausing when Git evidence fails."""
-    _, git_diff = orchestrator.run_command(
-        ["git", "diff", orchestrator.base_branch], capture=True
-    )
-    if not git_diff.strip():
-        _, git_diff = orchestrator.run_command(["git", "diff"], capture=True)
+    """Task diff since the shared baseline plus untracked target files; None after pausing when Git evidence fails."""
+    workspace = orchestrator.agent_workspace()
     try:
+        baseline = orchestrator._checked_git_output(
+            ["merge-base", "HEAD", orchestrator.base_branch], workspace
+        ).strip()
+        if not baseline:
+            raise RuntimeError("Git returned an empty shared baseline")
+        git_diff = orchestrator._checked_git_output(["diff", baseline], workspace)
         status = orchestrator._checked_git_output(
             ["status", "--short", "--untracked-files=all", "--", *target_files],
-            orchestrator.agent_workspace(),
+            workspace,
         )
         untracked = orchestrator.reviewer._untracked_diffs(status)
     except RuntimeError as error:
