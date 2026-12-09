@@ -91,7 +91,7 @@ python3 orchestrator.py set-ollama-url auto
 python3 orchestrator.py start "Review the settings screen" --image /absolute/path/to/screenshot.png
 ```
 
-內部也支援 specialist context 的 `[IMAGE: /absolute/path/to/screenshot.png]` marker；不存在或無法讀取的檔案會略過，並維持文字 review。
+視覺審查只會附上 `--image` 指定的檔案；上下文裡寫的 `[IMAGE: 路徑]` 文字不會讓程式讀取任何檔案。`start` 之後若圖片被刪除或移動，視覺審查會報錯並列出找不到的檔案；這個專家角色是選用的，失敗只記入日誌，執行繼續。
 
 ## 自動選型說明
 

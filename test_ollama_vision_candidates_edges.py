@@ -145,6 +145,7 @@ def test_no_vision_model_does_not_taint_subsequent_assistant_call(
     monkeypatch.setattr(ollama_endpoint, "request", request)
     png = tmp_path / "screen.png"
     png.write_bytes(b"\x89PNG")
+    app.state["visual_image_paths"] = [str(png)]
 
     with pytest.raises(RuntimeError, match="All configured routes failed"):
         app.uiux_visual_review.review("req", "plan", f"[IMAGE: {png}]")
@@ -217,6 +218,7 @@ def test_visual_review_agent_only_filters_when_existing_image_is_attached(
 
     png = tmp_path / "screen.png"
     png.write_bytes(b"\x89PNG")
+    app.state["visual_image_paths"] = [str(png)]
     assert (
         app.uiux_visual_review.review("req", "plan", f"[IMAGE: {png}]") == "review ok"
     )
