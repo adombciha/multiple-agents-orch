@@ -203,7 +203,7 @@ python3 orchestrator.py review reject
 
 ### Vendor firefighting
 
-- internal staff が task で継続的に苦戦している場合（revision が少なくなった、trust weight が低下しすぎた、または Ollama に reach できない場合）、システムは `backend_escalation_path` から最も高く rating された利用可能な vendor に task を自動的に引き継がせ、firefight させます。これは deterministic な decision であり、別の model call ではありません。
+- internal staff が task で継続的に苦戦している場合（revision が少なくなった、trust weight が低下しすぎた、または Ollama に reach できない場合）、システムは `backend_escalation_path` のうち Developer role の `role_model_routes` に含まれる、最も高く rating された利用可能な vendor に task を自動的に引き継がせ、firefight させます。Ollama のみの route を持つ role では task はそのまま保持されます。これは deterministic な decision であり、別の model call ではありません。
 
 ### Internal company memory（brain）
 

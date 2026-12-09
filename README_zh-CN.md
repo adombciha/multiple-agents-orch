@@ -205,7 +205,7 @@ python3 orchestrator.py review reject
 
 ### Vendor firefighting
 
-- 当 internal staff 持续难以完成 task（revisions 即将耗尽、trust weight 已降得过低，或 Ollama 不可访问）时，系统会从 `backend_escalation_path` 中自动将 task 交给 rating 最佳的 available vendor 进行 firefighting。这是 deterministic decision，不会进行额外的 model call。
+- 当 internal staff 持续难以完成 task（revisions 即将耗尽、trust weight 已降得过低，或 Ollama 不可访问）时，系统会从 `backend_escalation_path` 中，挑选出 Developer role 的 `role_model_routes` 所包含、rating 最佳的 available vendor，自动将 task 交给其进行 firefighting。仅有 Ollama routes 的 role 则保留 task。这是 deterministic decision，不会进行额外的 model call。
 
 ### Internal company memory (brain)
 
