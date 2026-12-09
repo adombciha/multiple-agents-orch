@@ -156,20 +156,11 @@ def test_step_and_cli_surface_runtime_error_without_writing_report(
     assert not app.human_report_path.exists()
 
 
-@pytest.mark.parametrize(
-    "scenario",
-    ["readme_only", "unknown_only"],
-)
-def test_research_pauses_when_no_track_produces_a_report(research, scenario):
+def test_research_pauses_when_no_track_produces_a_report(research):
     app, _, calls = research
-    if scenario == "readme_only":
-        app.request_path.write_text(
-            "Only modify README.md; study the market", encoding="utf-8"
-        )
-    else:
-        app.load_config_and_state()
-        app.state["specialists"] = [{"role": "unknown", "reason": "ignored"}]
-        app.save_state()
+    app.load_config_and_state()
+    app.state["specialists"] = [{"role": "unknown", "reason": "ignored"}]
+    app.save_state()
 
     app.run_to_end()
 
@@ -180,6 +171,67 @@ def test_research_pauses_when_no_track_produces_a_report(research, scenario):
     assert calls == []
     assert not app.meeting_memory_path.exists()
     assert "Human Review Report" in app.human_report_path.read_text(encoding="utf-8")
+
+
+def test_research_runs_tracks_when_request_says_readme_and_must_not_modify(research):
+    app, _, calls = research
+    app.request_path.write_text(
+        "研究台灣電子發票法規與市場；這是研究任務，不得修改任何檔案。可參考專案 README。",
+        encoding="utf-8",
+    )
+
+    app.run_to_end()
+
+    roles = {role for role, _ in calls}
+    assert app.state["state"] == "COMPLETED"
+    assert {"sales", "ra"} <= roles
+    assert "assistant" in roles
+    assert app.meeting_memory_path.exists()
+
+
+def test_consult_specialists_keeps_readme_only_shortcut_outside_research(research):
+    app, _, calls = research
+    app.load_config_and_state()
+    app.state["workflow_mode"] = "delivery"
+    app.request_path.write_text(
+        "研究台灣電子發票法規與市場；不得修改任何檔案。可參考專案 README。",
+        encoding="utf-8",
+    )
+
+    notes = app.consult_specialists("req", "plan")
+
+    assert notes == ""
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "marker",
+    ["Only Modify", "ONLY ALLOWED", "Must Not Modify", "僅允許", "不得修改"],
+)
+@pytest.mark.parametrize("source", ["request_path", "requirements_path"])
+def test_research_readme_scope_never_hides_a_failing_track(research, marker, source):
+    app, failing, calls = research
+    getattr(app, source).write_text(f"README: {marker}", encoding="utf-8")
+    failing.add("ra")
+
+    app.run_to_end()
+
+    assert {"sales", "ra"} <= {role for role, _ in calls}
+    assert_paused(app, calls, ["ra"])
+
+
+@pytest.mark.parametrize("source", ["requirements", "plan"])
+def test_state_without_workflow_mode_keeps_readme_only_shortcut(research, source):
+    app, _, calls = research
+    app.load_config_and_state()
+    app.state.pop("workflow_mode", None)
+    scope = {"requirements": "req", "plan": "plan"}
+    scope[source] = "README: must not modify other files"
+
+    notes = app.consult_specialists(**scope)
+
+    assert notes == ""
+    assert calls == []
 
 
 def test_research_completes_when_track_returns_empty_string(research, monkeypatch):
