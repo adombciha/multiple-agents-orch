@@ -454,6 +454,7 @@ def test_gui_new_runs_get_unique_persisted_uuid(review_app, monkeypatch):
     monkeypatch.setattr(app, "get_windows_host_ip", Mock(return_value="127.0.0.1"))
     monkeypatch.setattr(service, "status", Mock(return_value={"state": "PLANNING"}))
     monkeypatch.setattr(service, "_start_worker", lambda prepare: (prepare() or True))
+    monkeypatch.setattr("orchestrator.gui.configure_ollama", Mock())
     service._new_task("offline task")
     first = telemetry.current_run_id(app)
     assert first
