@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from orchestrator.core import delivery
 from orchestrator.core.changelog import write_entry
+from test_changelog_line_placement import _prepare_manager
 
 BASE_CHANGELOG = (
     "# Changelog\n\n"
@@ -90,3 +93,27 @@ def test_delivery_preview_shows_single_changelog_line(tmp_path):
     payload = delivery.delivery_preview(orch)
 
     assert payload["changelog_entry"] == "- Fixed the login timeout."
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        BASE_CHANGELOG,
+        # an earlier run's marked line right below the new one
+        "## [Unreleased]\n\n### Fixed\n\n- Older fix <!-- ai-company-run: run-0 -->\n",
+        # no Unreleased section: the new line is appended at the end of the file
+        "# Changelog\n\n- Older fix\n",
+    ],
+)
+def test_completed_run_preview_shows_owner_only_this_runs_line(
+    initialized_orchestrator, monkeypatch, capsys, existing
+):
+    app = initialized_orchestrator
+    _prepare_manager(app, monkeypatch, "- Fixed the login timeout.", existing)
+
+    app.manager.step_completed()
+
+    saved = app.delivery_preview_path.read_text(encoding="utf-8")
+    section = saved.split("CHANGELOG entry:\n")[1].split("\n\nPlanned operation:")[0]
+    assert section == "- Fixed the login timeout."
+    assert saved in capsys.readouterr().out
