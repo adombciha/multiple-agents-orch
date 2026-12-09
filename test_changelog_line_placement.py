@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
+import pytest
+
 from orchestrator.core.changelog import entry_line, insert_entry, write_entry
 
 REPLY_71 = (
@@ -163,3 +165,100 @@ def test_write_entry_marker_keeps_one_line_and_is_idempotent(tmp_path):
     assert (
         path.read_text(encoding="utf-8") == f"## [Unreleased]\n\n- Fixed x. {marker}\n"
     )
+
+
+def test_entry_line_skips_bulleted_date_only_line():
+    assert entry_line("- 2024-03-20") == ""
+    assert (
+        entry_line("- 2024-03-20 12:30:00\n- Fixed login redirect.")
+        == "- Fixed login redirect."
+    )
+    assert entry_line("1. 2024-03-20\n2. Added retry.") == "- Added retry."
+
+
+def test_entry_line_skips_table_rows_and_metadata_variants():
+    reply = (
+        "**Summary**:\n"
+        "| Field | Value |\n"
+        "| --- | --- |\n"
+        "- **time**: 12:00\n"
+        "* Author: bot\n"
+        "+ version: 1.2.3\n"
+        "1. **Fixed** redirect loop.\n"
+    )
+
+    assert entry_line(reply) == "- **Fixed** redirect loop."
+    assert entry_line("2) Added fallback.\n") == "- Added fallback."
+    assert entry_line("+ Added plus bullet.\n") == "- Added plus bullet."
+
+
+def test_entry_line_preserves_non_date_brackets_and_strips_inline_timestamps():
+    assert (
+        entry_line("[auth] Fixed login redirect.") == "- [auth] Fixed login redirect."
+    )
+    assert (
+        entry_line("WARNING: Fixed timeout 2024-03-20 14:30:00 in client.py.")
+        == "- Fixed timeout in client.py."
+    )
+
+
+def test_insert_falls_back_to_other_subsection_under_unreleased():
+    only_changed = "## [Unreleased]\n\n### Changed\n\n- old\n\n## [0.1.0]\n\n- v0\n"
+    res_fix = insert_entry(only_changed, "- Fixed x.")
+    assert (
+        res_fix.index("### Changed")
+        < res_fix.index("- Fixed x.")
+        < res_fix.index("- old")
+    )
+
+    only_fixed = "## unreleased\n\n### Fixed\n\n- old\n\n## [0.1.0]\n\n- v0\n"
+    res_add = insert_entry(only_fixed, "- Added x.")
+    assert (
+        res_add.index("### Fixed")
+        < res_add.index("- Added x.")
+        < res_add.index("- old")
+    )
+
+
+def test_write_entry_creates_missing_file_and_skips_creation_when_empty(
+    tmp_path, capsys
+):
+    path = tmp_path / "CHANGELOG.md"
+
+    assert write_entry(path, "```\n```") is False
+    assert not path.exists()
+    assert "no usable entry" in capsys.readouterr().out
+
+    assert write_entry(path, "1. Added feature.") is True
+    assert path.read_text(encoding="utf-8") == "- Added feature.\n"
+
+
+def test_write_entry_propagates_write_errors(tmp_path):
+    directory = tmp_path / "CHANGELOG.md"
+    directory.mkdir()
+
+    with pytest.raises(OSError):
+        write_entry(directory, "- Fixed x.")
+
+
+def test_manager_step_completed_second_run_keeps_single_entry_with_marker(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    existing = "## [Unreleased]\n\n### Fixed\n\n- old fix\n"
+    path = _prepare_manager(app, monkeypatch, REPLY_71, existing)
+
+    app.manager.step_completed()
+    first = path.read_text(encoding="utf-8")
+    assert "<!-- ai-company-run: run-1 -->" in first
+    entry_lines = [ln for ln in first.splitlines() if "Fixed login redirect" in ln]
+    assert len(entry_lines) == 1
+    assert "<!-- ai-company-run: run-1 -->" in entry_lines[0]
+
+    app.state.setdefault("delivery", {})["report_done"] = False
+    monkeypatch.setattr(
+        app.assistant, "generate_changelog", Mock(return_value="- Fixed another bug.")
+    )
+    app.manager.step_completed()
+
+    assert path.read_text(encoding="utf-8") == first
