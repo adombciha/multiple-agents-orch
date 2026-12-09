@@ -7,6 +7,8 @@ from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 
+from orchestrator.core.config import merge_defaults
+
 WEIGHT_MIN = 0.2
 WEIGHT_MAX = 3.0
 ALPHA = 0.3
@@ -42,11 +44,41 @@ def _write_atomic(path: Path, text: str) -> None:
                 temporary.unlink(missing_ok=True)
 
 
+def _config_changes(old: dict, new: dict) -> dict:
+    """Nested keys of `new` that are missing from `old` or differ from it."""
+    changes = {}
+    for key, value in new.items():
+        if isinstance(value, dict) and isinstance(old.get(key), dict):
+            nested = _config_changes(old[key], value)
+            if nested:
+                changes[key] = nested
+        elif key not in old or old[key] != value:
+            changes[key] = value
+    return changes
+
+
+def write_config_changes(path: Path, changes: dict) -> None:
+    """Add `changes` to the config file as it is on disk now.
+
+    Writing the merged in-memory config instead would freeze defaults into the
+    file (breaking the backends.developer/qa shortcut) and undo owner edits.
+    """
+    on_disk = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    text = json.dumps(
+        merge_defaults(on_disk, changes),
+        indent=2,
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    _write_atomic(path, text)
+
+
 def _save_config(orchestrator, config: dict) -> None:
     """Publish the staged configuration only after its atomic disk replacement."""
-    text = json.dumps(config, indent=2, ensure_ascii=False, allow_nan=False)
     with orchestrator.execution_lock():
-        _write_atomic(orchestrator.config_path, text)
+        write_config_changes(
+            orchestrator.config_path, _config_changes(orchestrator.config, config)
+        )
         orchestrator.config = config
 
 
