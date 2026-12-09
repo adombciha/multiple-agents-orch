@@ -318,29 +318,21 @@ class ManagerAgent(BaseAgent):
         self.orchestrator.save_state()
 
     def _inspect_delivery_state(self) -> tuple[str, str, str]:
-        wt_path = self.orchestrator.ai_dir / "worktree"
-        target_cwd = (
-            wt_path
-            if self.orchestrator.config.get("use_worktree", True)
-            and wt_path.exists()
-            and self.orchestrator.has_git
-            else (self.orchestrator.workspace if self.orchestrator.has_git else None)
+        """Task diff since the shared baseline plus untracked files; raises when Git evidence fails."""
+        orch = self.orchestrator
+        if not orch.has_git:
+            return "No git repository.", "No git repository.", ""
+        cwd = orch.agent_workspace()
+        baseline = orch._checked_git_output(
+            ["merge-base", "HEAD", orch.base_branch], cwd
+        ).strip()
+        diff_stat = orch._checked_git_output(["diff", "--stat", baseline], cwd)
+        diff_patch = orch._checked_git_output(["diff", baseline], cwd)
+        git_status = orch._checked_git_output(
+            ["status", "--short", "--untracked-files=all"], cwd
         )
-        if target_cwd is not None:
-            _, diff_stat = self.orchestrator.run_command(
-                ["git", "diff", "--stat", self.orchestrator.base_branch], cwd=target_cwd
-            )
-            _, diff_patch = self.orchestrator.run_command(
-                ["git", "diff", self.orchestrator.base_branch], cwd=target_cwd
-            )
-            _, git_status = self.orchestrator.run_command(
-                ["git", "status", "--short"], cwd=target_cwd
-            )
-        else:
-            diff_stat = "No git repository."
-            diff_patch = "No git repository."
-            git_status = ""
-        return diff_stat, diff_patch, git_status
+        untracked = orch.reviewer._untracked_diffs(git_status)
+        return diff_stat, "\n".join([diff_patch, *untracked]), git_status
 
     def _delivery_evidence(self) -> tuple[str, str]:
         qa_report = (
@@ -600,29 +592,7 @@ class ManagerAgent(BaseAgent):
         with open(self.orchestrator.requirements_path, "r", encoding="utf-8") as f:
             requirements = f.read()
 
-        # Get final git diff stat
-        wt_path = self.orchestrator.ai_dir / "worktree"
-        if (
-            self.orchestrator.config.get("use_worktree", True)
-            and wt_path.exists()
-            and self.orchestrator.has_git
-        ):
-            _, diff_stat = self.orchestrator.run_command(
-                ["git", "diff", "--stat", self.orchestrator.base_branch], cwd=wt_path
-            )
-            _, diff_patch = self.orchestrator.run_command(
-                ["git", "diff", self.orchestrator.base_branch], cwd=wt_path
-            )
-        elif self.orchestrator.has_git:
-            _, diff_stat = self.orchestrator.run_command(
-                ["git", "diff", "--stat", self.orchestrator.base_branch]
-            )
-            _, diff_patch = self.orchestrator.run_command(
-                ["git", "diff", self.orchestrator.base_branch]
-            )
-        else:
-            diff_stat = "No git repository."
-            diff_patch = "No git repository."
+        diff_stat, diff_patch, _ = self._inspect_delivery_state()
 
         qa_report, review = self._delivery_evidence()
         prompt = final_report_prompt(
