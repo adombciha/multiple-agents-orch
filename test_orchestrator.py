@@ -9176,6 +9176,8 @@ def _git_delivery_workspace(
                 if cwd == worktree
                 else ""
             )
+        elif args == ["merge-base", "base-commit", "HEAD"]:
+            stdout = "base-commit\n"
         elif args == ["diff", "--stat", "base-commit"]:
             stdout = " tracked.txt | 1 +\n"
         elif args == ["diff", "--binary", "base-commit"]:
