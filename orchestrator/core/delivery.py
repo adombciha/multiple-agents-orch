@@ -24,6 +24,15 @@ def _git(cwd: Path, *args: str) -> str:
     return result.stdout
 
 
+def _task_diffs(worktree: Path, base_head: str) -> tuple[str, str, str]:
+    baseline = _git(worktree, "merge-base", base_head, "HEAD").strip()
+    return (
+        _git(worktree, "diff", "--stat", baseline).strip(),
+        _git(worktree, "diff", "--binary", baseline),
+        _git(worktree, "diff", "--name-status", baseline),
+    )
+
+
 def _worktree_is_owned(orchestrator, worktree: Path) -> bool:
     listing = _git(orchestrator.workspace, "worktree", "list", "--porcelain")
     expected_path = worktree.resolve()
@@ -144,9 +153,7 @@ def delivery_preview(orchestrator) -> dict:
         "--porcelain",
         "--untracked-files=all",
     )
-    diff_stat = _git(worktree, "diff", "--stat", base_head).strip()
-    diff = _git(worktree, "diff", "--binary", base_head)
-    changed = _git(worktree, "diff", "--name-status", base_head)
+    diff_stat, diff, changed = _task_diffs(worktree, base_head)
     files = [line for line in changed.splitlines() if line]
     untracked = _untracked_hashes(worktree)
     files.extend(f"?? {item['path']}" for item in untracked)
