@@ -110,12 +110,15 @@ def _changelog_entry(orchestrator) -> str:
     except OSError:
         return ""
     marker = f"<!-- ai-company-run: {run_id} -->"
-    start = content.find(marker)
-    if start < 0:
+    matched_line = next((line for line in content.splitlines() if marker in line), None)
+    if matched_line is None:
         return ""
+    entry = matched_line.replace(marker, "").strip()
+    if entry:
+        return entry
+    start = content.find(marker)
     next_marker = content.find("<!-- ai-company-run:", start + len(marker))
-    entry = content[start : next_marker if next_marker >= 0 else None]
-    return entry.strip()
+    return content[start : next_marker if next_marker >= 0 else None].strip()
 
 
 def delivery_preview(orchestrator) -> dict:
