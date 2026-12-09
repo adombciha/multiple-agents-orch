@@ -258,7 +258,9 @@ def test_large_qa_evidence_fits_local_model_and_reaches_rd(qa_app, monkeypatch):
         app, "read_agent_context", Mock(return_value={"notes": "背景" * 100000})
     )
     monkeypatch.setattr(
-        app, "run_command", Mock(side_effect=[(1, output), (0, "+change\n" * 100000)])
+        app,
+        "run_command",
+        Mock(side_effect=[(1, output), (0, "+change\n" * 100000), (0, "")]),
     )
     app.config["ollama_num_ctx"] = 8192
     app.state["code_revisions"] = 0
