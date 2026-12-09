@@ -1984,11 +1984,11 @@ class AgentOrchestrator:
 
         from orchestrator.core import backends
 
-        candidates = sorted(
-            backends.discover_ollama_chat_models(self, force_refresh=True)
-        )
+        candidates = backends.ollama_auto_candidates(self, role, force_refresh=True)
         if not candidates:
-            raise RuntimeError("No installed Ollama chat-capable model is available.")
+            raise RuntimeError(
+                f"No installed Ollama chat-capable model for {role}; the log names missing configured models."
+            )
         ranked = None
         if self.config.get("ollama_router_enabled", True):
             ranked = backends.route_ollama_model_with_router(
@@ -2187,10 +2187,9 @@ class AgentOrchestrator:
         if backend_override:
             effective_routes.sort(key=lambda route: route[0] != backend_override)
         if any(backend == "ollama" for backend, _ in routes):
-            chat_models = backends.discover_ollama_chat_models(
-                self, force_refresh=not implementing
+            ollama_candidates = backends.ollama_auto_candidates(
+                self, role, force_refresh=not implementing
             )
-            ollama_candidates = sorted(chat_models)
             if ollama_candidates:
                 ranked_models = None
                 if self.config.get("ollama_router_enabled", True):

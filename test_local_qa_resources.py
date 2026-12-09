@@ -67,6 +67,8 @@ def test_local_only_qa_ignores_cloud_routes_and_backend(
     initialized_orchestrator, monkeypatch, role
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["qa_local_only"] = True
     app.config["backends"][role] = "codex"
     app.config["role_model_routes"][role] = [["codex", "auto"], ["agy", "auto"]]
@@ -92,6 +94,8 @@ def test_local_only_qa_failure_never_falls_back_to_cloud(
     initialized_orchestrator, monkeypatch, installed
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["qa_local_only"] = True
     app.config["ollama_router_enabled"] = False
     app.config["backends"]["qa_middle"] = "codex"
@@ -247,6 +251,8 @@ def test_busy_local_resource_never_sends_request_or_changes_routes(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config.update(
         qa_local_only=True,
         ollama_resource_dir="/unused/coordination",
@@ -316,6 +322,8 @@ def test_busy_local_fallback_does_not_switch_models(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["ollama_router_enabled"] = False
     monkeypatch.setattr(
         backends,
@@ -333,6 +341,8 @@ def test_busy_resource_refunds_unexecuted_developer_call(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.state.update(state="IMPLEMENTING", active_task_id="T1")
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"]["developer_middle"] = [["ollama", "auto"]]
@@ -394,6 +404,8 @@ def test_gpt_retry_busy_keeps_executed_call_telemetry_and_budget(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.state.update(state="IMPLEMENTING", active_task_id="T1")
     app.config.update(
         ollama_resource_dir="/unused/coordination", ollama_router_enabled=False

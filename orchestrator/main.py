@@ -313,7 +313,7 @@ def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) 
             if ollama_added:
                 continue
             ollama_added = True
-            candidates = sorted(backends.discover_ollama_chat_models(orchestrator))
+            candidates = backends.ollama_auto_candidates(orchestrator, role)
             if orchestrator.config.get("ollama_router_enabled", True):
                 ranked = backends.route_ollama_model_with_router(
                     orchestrator,
