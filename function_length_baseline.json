@@ -26,7 +26,7 @@
   "orchestrator/core/state.py::AgentOrchestrator.call_role_model_routes.request_route": 54,
   "orchestrator/core/state.py::AgentOrchestrator.cleanup_worktree": 174,
   "orchestrator/core/state.py::AgentOrchestrator.clear_run_artifacts": 72,
-  "orchestrator/core/state.py::AgentOrchestrator.consult_specialists": 83,
+  "orchestrator/core/state.py::AgentOrchestrator.consult_specialists": 63,
   "orchestrator/core/state.py::AgentOrchestrator.escalate_to_replan_or_pause": 51,
   "orchestrator/core/state.py::AgentOrchestrator.existing_changes_snapshot": 82,
   "orchestrator/core/state.py::AgentOrchestrator.implementation_approval_evidence": 110,
