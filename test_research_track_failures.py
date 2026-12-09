@@ -204,6 +204,36 @@ def test_consult_specialists_keeps_readme_only_shortcut_outside_research(researc
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "marker",
+    ["Only Modify", "ONLY ALLOWED", "Must Not Modify", "僅允許", "不得修改"],
+)
+@pytest.mark.parametrize("source", ["request_path", "requirements_path"])
+def test_research_readme_scope_never_hides_a_failing_track(research, marker, source):
+    app, failing, calls = research
+    getattr(app, source).write_text(f"README: {marker}", encoding="utf-8")
+    failing.add("ra")
+
+    app.run_to_end()
+
+    assert {"sales", "ra"} <= {role for role, _ in calls}
+    assert_paused(app, calls, ["ra"])
+
+
+@pytest.mark.parametrize("source", ["requirements", "plan"])
+def test_state_without_workflow_mode_keeps_readme_only_shortcut(research, source):
+    app, _, calls = research
+    app.load_config_and_state()
+    app.state.pop("workflow_mode", None)
+    scope = {"requirements": "req", "plan": "plan"}
+    scope[source] = "README: must not modify other files"
+
+    notes = app.consult_specialists(**scope)
+
+    assert notes == ""
+    assert calls == []
+
+
 def test_research_completes_when_track_returns_empty_string(research, monkeypatch):
     app, _, calls = research
 
