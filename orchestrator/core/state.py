@@ -21,6 +21,16 @@ from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.base_agent import inject_ponytail_prompt
 
+# Counters and route memory kept per task id.
+PER_TASK_STATE_KEYS = (
+    "task_developer_calls",
+    "task_contract_failures",
+    "task_error_signatures",
+    "task_failed_model_routes",
+    "task_developer_promotions",
+    "task_backend_overrides",
+)
+
 
 class ModelCallCancelled(BaseException):
     """Unwind provider fallback loops; only the workflow boundary handles cancellation."""
@@ -3011,14 +3021,7 @@ class AgentOrchestrator:
         free number, so a new revision task never reuses an earlier task's id or
         its per-task counters."""
         used = {str(task.get("id", "")) for task in self.state.get("tasks", [])}
-        for key in (
-            "task_developer_calls",
-            "task_contract_failures",
-            "task_error_signatures",
-            "task_failed_model_routes",
-            "task_developer_promotions",
-            "task_backend_overrides",
-        ):
+        for key in PER_TASK_STATE_KEYS:
             used.update(str(k) for k in (self.state.get(key) or {}))
         number = int(self.state.get("code_revisions", 0)) if start is None else start
         while any(
