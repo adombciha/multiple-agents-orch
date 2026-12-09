@@ -317,7 +317,9 @@ def test_qa_pauses_when_task_diff_fails(tmp_path, monkeypatch):
     real_run_command = app.run_command
 
     def failing_diff(cmd, *args, **kwargs):
-        if cmd[:2] == ["git", "diff"]:
+        # Only the task diff fails; reading the untracked target (--no-index) still
+        # works, so the pause can only come from the task-diff check.
+        if cmd[:2] == ["git", "diff"] and "--no-index" not in cmd:
             return 128, "fatal: bad revision"
         return real_run_command(cmd, *args, **kwargs)
 
