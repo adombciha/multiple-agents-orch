@@ -6576,6 +6576,11 @@ def test_developing_plan_reassigns_task_off_offline_rd_level(
 def test_maybe_hire_vendor_fires_when_struggling_and_sets_override(
     initialized_orchestrator,
 ):
+    initialized_orchestrator.config["role_model_routes"]["developer_junior"] = [
+        ["ollama", "auto"],
+        ["agy", "auto:gemini-neon-medium"],
+        ["codex", "auto"],
+    ]
     initialized_orchestrator.state["last_developer_role"] = "developer_junior"
     initialized_orchestrator.state["active_task_id"] = "T-1"
     task = {
@@ -6652,6 +6657,11 @@ def test_check_vendor_quota_flags_exhausted_vendor(
 def test_maybe_hire_vendor_skips_exhausted_vendor_and_hires_next(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["role_model_routes"]["developer_junior"] = [
+        ["ollama", "auto"],
+        ["agy", "auto:gemini-neon-medium"],
+        ["codex", "auto"],
+    ]
     initialized_orchestrator.state["last_developer_role"] = "developer_junior"
     initialized_orchestrator.state["active_task_id"] = "T-1"
     task = {
