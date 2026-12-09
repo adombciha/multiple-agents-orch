@@ -10,6 +10,22 @@ LEVEL_FALLBACK = {
 }
 
 
+def _staffable_levels(config: dict, role: str) -> list[str]:
+    """Levels whose staffing_limits allow a worker; missing/invalid limits count as 0 like AgentOrchestrator.staffing."""
+    staffing_limits = config.get("staffing_limits")
+    limits = staffing_limits.get(role, {}) if isinstance(staffing_limits, dict) else {}
+    if not isinstance(limits, dict):
+        return []
+
+    def limit(level: str) -> int:
+        try:
+            return int(limits.get(level, 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return [level for level in LEVELS if limit(level) > 0]
+
+
 def snapshot(orchestrator) -> dict:
     """Today's roll call: which RD/QA levels are staffed (ollama) or hireable (vendor).
 
@@ -22,7 +38,7 @@ def snapshot(orchestrator) -> dict:
     ) and "ollama" not in orchestrator.state.get("quota_exhausted_backends", {})
     available_roles = {}
     for prefix, weight_role in (("developer", "rd"), ("qa", "qa")):
-        for level in LEVELS:
+        for level in _staffable_levels(config, weight_role):
             role = f"{prefix}_{level}"
             backend = orchestrator.get_backend(role)
             if backend == "ollama":
