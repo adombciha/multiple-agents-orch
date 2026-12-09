@@ -21,6 +21,7 @@ DEFAULT_CONFIG = {
     "ollama_router_enabled": True,
     "ollama_router_min_confidence": 0.5,
     "ollama_router_timeout": 10,
+    "ollama_inspect_timeout": 120,  # /api/show capability inspection; generous because cold models are slow
     "telemetry_enabled": True,
     "llm_usage_log": "llm_usage.jsonl",
     "max_visual_image_bytes": 10 * 1024 * 1024,
