@@ -114,6 +114,12 @@ def _splice_edits(original: str, spans: list[tuple[int, int, str]]) -> str:
     return updated
 
 
+def _splice_section(lines: list[str], start: int, end: int, content: str) -> str:
+    """Replace lines[start:end] with a section body; add no blank line at end of file."""
+    tail = "".join(lines[end:])
+    return "".join(lines[:start]) + f"\n{content}\n" + (f"\n{tail}" if tail else "")
+
+
 def _current_file_excerpt(filepath: str, original: str, old: str) -> str:
     source_lines = original.splitlines()
     old_lines = old.splitlines()
@@ -1121,7 +1127,7 @@ class DeveloperAgent(BaseAgent):
                     f"Skipping unchanged section response: {filepath_str}: {heading}"
                 )
                 continue
-            updated = "".join(lines[:start]) + f"\n{content}\n\n" + "".join(lines[end:])
+            updated = _splice_section(lines, start, end, content)
             if updated == original:
                 reject(
                     f"Skipping unchanged section response: {filepath_str}: {heading}"
