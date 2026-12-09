@@ -2209,7 +2209,7 @@ class AgentOrchestrator:
             effective_routes.sort(key=lambda route: route[0] != backend_override)
         if any(backend == "ollama" for backend, _ in routes):
             ollama_candidates = backends.ollama_auto_candidates(
-                self, role, force_refresh=not implementing
+                self, role, force_refresh=not implementing, images=bool(image_paths)
             )
             if ollama_candidates:
                 ranked_models = None
