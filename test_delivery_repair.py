@@ -70,14 +70,15 @@ def test_generated_changelog_is_clean_and_not_duplicated(
     monkeypatch.setattr(
         app.assistant, "generate_meeting_memory", Mock(return_value="memory")
     )
-    call = Mock(return_value="## Generated  \n- Prompt/Output: \n- Details\t\n")
+    call = Mock(return_value="## Generated  \n- Generated entry \t\n- Details\n")
     monkeypatch.setattr(app.assistant, "call_agent", call)
     getattr(app.manager, stage)()
     first = path.read_text()
     getattr(app.manager, stage)()
     assert path.read_text() == first
     assert first.startswith(original)
-    assert first.count("## Generated") == 1
+    assert first[len(original) :].count("Generated entry") == 1
+    assert "Details" not in first and "## Generated" not in first
     assert all(line == line.rstrip() for line in first[len(original) :].splitlines())
     git(app.agent_workspace(), "diff", "--check", "master")
     call.assert_called_once()
