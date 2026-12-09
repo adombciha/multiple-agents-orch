@@ -82,6 +82,17 @@ def _skip_failed_route(errors: list[str], route: str) -> None:
     errors.append(f"{route}: skipped (failed earlier in this run)")
 
 
+def _skip_quota_route(
+    orchestrator, errors: list[str], route: str, backend: str
+) -> bool:
+    until = orchestrator.state.get("quota_exhausted_backends", {}).get(backend)
+    if isinstance(until, (int, float)) and not isinstance(until, bool):
+        remaining = max(1, int(until - time.time()))
+        log_info(f"Skipping {route}: {backend} quota cooldown ({remaining}s left)")
+        errors.append(f"{route}: skipped ({backend} quota cooldown, {remaining}s left)")
+    return True
+
+
 def describe_error(error: BaseException) -> str:
     """Keep the exception type when its message is empty or ambiguous (KeyError('x'))."""
     message = str(error)
@@ -2360,7 +2371,7 @@ class AgentOrchestrator:
         for backend, model in effective_routes:
             route = f"{backend}/{model}"
             if not backends.backend_available(self, backend):
-                non_discovery_failure = True
+                non_discovery_failure = _skip_quota_route(self, errors, route, backend)
                 continue
             if route in contract_failures:
                 non_discovery_failure = True
