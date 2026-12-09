@@ -1264,10 +1264,9 @@ def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         return 1
 
 
-def _save_config_file(orchestrator: AgentOrchestrator) -> None:
-    text = json.dumps(orchestrator.config, indent=2)
+def _save_config_file(orchestrator: AgentOrchestrator, changes: dict) -> None:
     try:
-        scoring._write_atomic(orchestrator.config_path, text)
+        scoring.write_config_changes(orchestrator.config_path, changes)
     except OSError as error:
         raise RuntimeError(
             f"Cannot write {orchestrator.config_path}: {error}; the previous config was kept."
@@ -1286,7 +1285,9 @@ def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         )
         for role in roles:
             orchestrator.config["backends"][role] = args.backend
-        _save_config_file(orchestrator)
+        _save_config_file(
+            orchestrator, {"backends": dict.fromkeys(roles, args.backend)}
+        )
         log_success(
             f"Successfully configured '{args.role}' backend to '{args.backend}'"
         )
@@ -1305,7 +1306,7 @@ def _cmd_set_ollama_url(orchestrator: AgentOrchestrator, args: argparse.Namespac
         return 1
     orchestrator.load_config_and_state()
     orchestrator.config["ollama_url"] = args.url.rstrip("/")
-    _save_config_file(orchestrator)
+    _save_config_file(orchestrator, {"ollama_url": orchestrator.config["ollama_url"]})
     log_success(f"Ollama API URL set to {orchestrator.config['ollama_url']}")
 
 
@@ -1326,7 +1327,9 @@ def _cmd_weights(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         orchestrator.config.setdefault("worker_weights", {}).setdefault(args.role, {})[
             args.level
         ] = args.value
-        _save_config_file(orchestrator)
+        _save_config_file(
+            orchestrator, {"worker_weights": {args.role: {args.level: args.value}}}
+        )
         log_success(f"Set {args.role}/{args.level} trust weight to {args.value}")
     else:
         log_header("INTERNAL STAFF TRUST WEIGHTS")
