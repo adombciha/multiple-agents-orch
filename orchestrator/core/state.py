@@ -109,6 +109,17 @@ def describe_error(error: BaseException) -> str:
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
 
 
+SPECIALIST_ROLES = frozenset(
+    "sales security ra sre devops uiux uiux_visual_review fae integration".split()
+)
+
+
+def _specialist_failed(failures: list[str] | None, role: str, error: Exception) -> None:
+    log_warning(f"Optional {role} specialist failed: {error}")
+    if failures is not None:
+        failures.append(f"{role}: {describe_error(error)}")
+
+
 def log_header(msg: str):
     print(f"\n{Colors.HEADER}{Colors.BOLD}=== {msg} ==={Colors.ENDC}")
 
@@ -3131,6 +3142,8 @@ class AgentOrchestrator:
         plan: str,
         context: str = "",
         roles: set[str] | None = None,
+        *,
+        failures: list[str] | None = None,
     ) -> str:
         request = (
             self.request_path.read_text(encoding="utf-8")
@@ -3156,22 +3169,7 @@ class AgentOrchestrator:
         )
         for specialist in self.state.get("specialists", []):
             role = specialist.get("role")
-            if (
-                role
-                not in {
-                    "sales",
-                    "security",
-                    "ra",
-                    "sre",
-                    "devops",
-                    "uiux",
-                    "uiux_visual_review",
-                    "fae",
-                    "integration",
-                }
-                or roles is not None
-                and role not in roles
-            ):
+            if role not in SPECIALIST_ROLES or roles is not None and role not in roles:
                 continue
             specialist_agent = getattr(self, role, None)
             if specialist_agent:
@@ -3194,7 +3192,7 @@ class AgentOrchestrator:
                     )
                     continue
                 except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-                    log_warning(f"Optional {role} specialist failed: {e}")
+                    _specialist_failed(failures, role, e)
                     continue
             prompt = f"Review this project only for your specialty.\n\nRequirements:\n{requirements}\n\nPlan:\n{plan}\n\nAdditional Context:\n{context or 'None'}\n\nReturn concise risks, missing requirements, and concrete acceptance criteria."
             try:
@@ -3203,7 +3201,7 @@ class AgentOrchestrator:
                 )
                 reports.append(f"## {role.title()}\n{report}")
             except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-                log_warning(f"Optional {role} specialist failed: {e}")
+                _specialist_failed(failures, role, e)
         notes = "\n\n".join(reports)
         if notes:
             self.specialist_review_path.write_text(notes, encoding="utf-8")
@@ -3247,7 +3245,16 @@ class AgentOrchestrator:
         log_header("RESEARCHING (Sales / RA)")
         requirements = self.requirements_path.read_text(encoding="utf-8")
         request = self.request_path.read_text(encoding="utf-8")
-        reports = self.consult_specialists(requirements, "Research-only workflow")
+        failures: list[str] = []
+        reports = self.consult_specialists(
+            requirements, "Research-only workflow", failures=failures
+        )
+        if failures or not reports.strip():
+            raise RuntimeError(
+                "Research tracks did not all produce a report; "
+                "no research report was written: "
+                + ("; ".join(failures) or "no Sales/RA track returned a report")
+            )
         prompt = f"""Write a human-readable research report in the same language as the request.\n\nRequest:\n{request}\n\nResearch reports:\n{reports}\n\nUse sections: Outcome, Findings, Risks and Caveats, Recommended Next Steps. State that legal conclusions require human legal review."""
         report = self.assistant.call_agent(
             "assistant",
