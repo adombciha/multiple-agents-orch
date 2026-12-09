@@ -113,6 +113,18 @@ SPECIALIST_ROLES = frozenset(
     "sales security ra sre devops uiux uiux_visual_review fae integration".split()
 )
 
+README_ONLY_MARKERS = (
+    "only modify",
+    "only allowed",
+    "must not modify",
+    "僅允許",
+    "不得修改",
+)
+
+
+def _is_readme_only_scope(scope: str) -> bool:
+    return "readme" in scope and any(m in scope for m in README_ONLY_MARKERS)
+
 
 def _specialist_failed(failures: list[str] | None, role: str, error: Exception) -> None:
     log_warning(f"Optional {role} specialist failed: {error}")
@@ -3151,15 +3163,8 @@ class AgentOrchestrator:
             else ""
         )
         scope = f"{request}\n{requirements}\n{plan}".lower()
-        if "readme" in scope and any(
-            marker in scope
-            for marker in (
-                "only modify",
-                "only allowed",
-                "must not modify",
-                "僅允許",
-                "不得修改",
-            )
+        if self.state.get("workflow_mode") != "research" and _is_readme_only_scope(
+            scope
         ):
             log_info("README-only task; skipping specialist consultation.")
             return ""
