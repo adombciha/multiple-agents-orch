@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
+import pytest
+
 from orchestrator.core.changelog import write_entry
+from test_changelog_line_placement import _prepare_manager
 
 
 def test_write_entry_keeps_entry_that_is_prefix_of_existing_line(tmp_path):
@@ -68,3 +73,31 @@ def test_write_entry_logs_when_skipping_duplicate(tmp_path, capsys):
         "CHANGELOG.md already has this entry; not written again."
         in capsys.readouterr().out
     )
+
+
+def test_delivery_writes_entry_that_is_part_of_an_older_line(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    older = "- Fix login bug in auth module <!-- ai-company-run: old -->"
+    path = _prepare_manager(
+        app, monkeypatch, "- Fix login bug", f"## [Unreleased]\n\n{older}\n"
+    )
+
+    # No Git repository here, so the preview snapshot is stubbed out.
+    monkeypatch.setattr(app, "create_delivery_preview", Mock())
+    app.manager.step_waiting_for_delivery()
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert "- Fix login bug" in lines
+    assert older in lines
+
+
+@pytest.mark.parametrize("tail", ["", " <!-- ai-company-run: abc -->  "])
+def test_write_entry_skips_exact_duplicate_in_crlf_file(tmp_path, tail):
+    path = tmp_path / "CHANGELOG.md"
+    original = f"## [Unreleased]\r\n\r\n- Fixed x.{tail}\r\n".encode()
+    path.write_bytes(original)
+
+    assert write_entry(path, "- Fixed x.") is False
+    assert path.read_bytes() == original
