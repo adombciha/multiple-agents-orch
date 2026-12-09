@@ -3,6 +3,9 @@ import shlex
 import sys
 from unittest.mock import Mock
 
+import pytest
+
+from orchestrator import AgentOrchestrator
 from orchestrator.main import apply_continue
 from test_run_command_encoding import _git, _init_git_project_with_worktree
 
@@ -327,3 +330,192 @@ def test_qa_pauses_when_task_diff_fails(tmp_path, monkeypatch):
     assert app.state["human_review_source"] == "Orchestrator"
     assert app.state["resume_state"] == "TESTING"
     assert "fatal: bad revision" in app.state["human_review_details"]
+
+
+def _configure_qa_mocks(app, monkeypatch, response):
+    prompts = []
+
+    def call_agent(role, prompt, *args, **kwargs):
+        prompts.append(prompt)
+        return response
+
+    monkeypatch.setattr(
+        app,
+        "allocate_workers",
+        Mock(return_value=([("qa-1", "senior")], {"T1": "qa-1"})),
+    )
+    monkeypatch.setattr(app, "call_agent", call_agent)
+    monkeypatch.setattr(app, "escalate_developer_backend", Mock())
+    monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
+    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
+    monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
+    return prompts
+
+
+def test_qa_evidence_shows_committed_task_changes_when_target_branch_diverges(
+    tmp_path, monkeypatch
+):
+    app, worktree = _init_git_project_with_worktree(
+        tmp_path,
+        monkeypatch,
+        {
+            "app.py": b"x = 1\n",
+            "shared.py": b"SHARED = 'base'\n",
+            "legacy.py": b"LEGACY = 1\n",
+        },
+    )
+    app.request_path.write_text("Update app.py only.", encoding="utf-8")
+    app.requirements_path.write_text("Update app.py only.", encoding="utf-8")
+    app.plan_path.write_text("Update app.py.", encoding="utf-8")
+    app.config["test_command"] = f"{shlex.quote(sys.executable)} -c pass"
+    app.state.update(
+        state="TESTING",
+        tasks=[
+            {
+                "id": "T1",
+                "description": "Update app.py",
+                "status": "completed",
+                "target_files": ["app.py"],
+                "rd_level": "senior",
+                "qa_level": "senior",
+            }
+        ],
+    )
+    prompts = _configure_qa_mocks(app, monkeypatch, _qa_json("PASSED", []))
+
+    (tmp_path / "shared.py").write_text("SHARED = 'owner'\n", encoding="utf-8")
+    (tmp_path / "legacy.py").unlink()
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "owner diverges")
+
+    (worktree / "app.py").write_text("x = 2\n", encoding="utf-8")
+    _git(worktree, "add", "app.py")
+    _git(worktree, "commit", "-q", "-m", "committed task edit")
+
+    app.step_testing()
+
+    assert "-x = 1" in prompts[0]
+    assert "+x = 2" in prompts[0]
+    assert "SHARED" not in prompts[0]
+    assert "LEGACY" not in prompts[0]
+    assert app.state["state"] == "REVIEWING_CODE"
+
+
+def test_qa_evidence_in_non_worktree_mode_shows_uncommitted_changes(
+    tmp_path, monkeypatch
+):
+    _git(tmp_path, "init", "-q", "-b", "master")
+    _git(tmp_path, "config", "user.email", "offline@example.com")
+    _git(tmp_path, "config", "user.name", "Offline Test")
+    (tmp_path / ".gitignore").write_text(
+        ".ai-company*\nbrain.db*\n__pycache__/\n", encoding="utf-8"
+    )
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "baseline")
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network call")),
+    )
+
+    app = AgentOrchestrator(tmp_path)
+    app.init_project()
+    app.config["use_worktree"] = False
+    app.config["test_command"] = f"{shlex.quote(sys.executable)} -c pass"
+    app.request_path.write_text(REQUEST, encoding="utf-8")
+    app.requirements_path.write_text(REQUEST, encoding="utf-8")
+    app.plan_path.write_text("Update app.py and add newmod.py.", encoding="utf-8")
+    app.state.update(
+        state="TESTING",
+        tasks=[
+            {
+                "id": "T1",
+                "description": "Update app.py and add newmod.py",
+                "status": "completed",
+                "target_files": ["app.py", "newmod.py"],
+                "rd_level": "senior",
+                "qa_level": "senior",
+            }
+        ],
+    )
+    (tmp_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "newmod.py").write_text(
+        "def answer():\n    return 41\n", encoding="utf-8"
+    )
+    prompts = _configure_qa_mocks(app, monkeypatch, _qa_json("PASSED", []))
+
+    app.step_testing()
+
+    assert "+x = 2" in prompts[0]
+    assert "return 41" in prompts[0]
+    assert app.state["state"] == "REVIEWING_CODE"
+
+
+@pytest.mark.parametrize(
+    ("merge_base_result", "expected_detail"),
+    [
+        (
+            (128, "fatal: Not a valid object name master"),
+            "fatal: Not a valid object name master",
+        ),
+        ((0, "   \n"), "Git returned an empty shared baseline"),
+    ],
+)
+def test_qa_pauses_on_merge_base_failure_and_resumes_via_continue(
+    tmp_path, monkeypatch, merge_base_result, expected_detail
+):
+    app, _, prompts = _setup(tmp_path, monkeypatch, _qa_json("PASSED", []))
+    real_run_command = app.run_command
+
+    def failing_merge_base(cmd, *args, **kwargs):
+        if cmd[:2] == ["git", "merge-base"]:
+            return merge_base_result
+        return real_run_command(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(app, "run_command", failing_merge_base)
+
+    app.step_testing()
+
+    assert prompts == []
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["human_review_source"] == "Orchestrator"
+    assert app.state["resume_state"] == "TESTING"
+    assert "Git QA evidence failed:" in app.state["human_review_details"]
+    assert expected_detail in app.state["human_review_details"]
+
+    monkeypatch.setattr(app, "run_command", real_run_command)
+    assert apply_continue(app) is True
+    assert app.state["state"] == "TESTING"
+
+    app.step_testing()
+
+    assert app.state["state"] == "REVIEWING_CODE"
+
+
+def test_qa_cannot_ground_finding_on_later_target_branch_commit(tmp_path, monkeypatch):
+    finding = {
+        "kind": "code",
+        "file": "app.py",
+        "requirement": "Only modify app.py.",
+        "evidence": "OWNER_LINE = 99",
+        "fix": "Remove OWNER_LINE.",
+    }
+    app, worktree, prompts = _setup(
+        tmp_path, monkeypatch, _qa_json("FAILED", [finding])
+    )
+    app.request_path.write_text("Only modify app.py.", encoding="utf-8")
+    app.requirements_path.write_text("Only modify app.py.", encoding="utf-8")
+    app.state["tasks"][0]["target_files"] = ["app.py"]
+    (worktree / "newmod.py").unlink()
+    (worktree / "app.py").write_text("x = 2\n", encoding="utf-8")
+
+    (tmp_path / "app.py").write_text("x = 1\nOWNER_LINE = 99\n", encoding="utf-8")
+    _git(tmp_path, "add", "app.py")
+    _git(tmp_path, "commit", "-q", "-m", "owner modifies app.py")
+
+    app.step_testing()
+
+    assert "OWNER_LINE" not in prompts[0]
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["human_review_source"] == "QA_RESPONSE"
+    assert len(app.state["tasks"]) == 1
