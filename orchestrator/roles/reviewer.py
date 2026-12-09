@@ -62,10 +62,13 @@ class ReviewerAgent(BaseAgent):
 
     def _untracked_diffs(self, git_status: str) -> list[str]:
         diffs = []
+        workspace = self.orchestrator.agent_workspace()
         for line in git_status.splitlines():
             if not line.startswith("?? "):
                 continue
             path = unquote_git_path(line[3:])
+            if self.orchestrator._orchestrator_owned(workspace, path):
+                continue  # run directory and company memory are not task changes
             code, diff = self.orchestrator.run_command(
                 ["git", "diff", "--no-index", "--", "/dev/null", path], capture=True
             )
