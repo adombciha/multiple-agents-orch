@@ -4,7 +4,7 @@ import sys
 from unittest.mock import Mock
 
 from orchestrator.main import apply_continue
-from test_run_command_encoding import _init_git_project_with_worktree
+from test_run_command_encoding import _git, _init_git_project_with_worktree
 
 REQUEST = "Add newmod.py that returns 42."
 
@@ -273,3 +273,57 @@ def test_qa_pauses_on_git_status_failure_and_resumes_via_continue(
 
     assert apply_continue(app) is True
     assert app.state["state"] == "TESTING"
+
+
+def _owner_commit_on_master(tmp_path):
+    (tmp_path / "owner_feature.py").write_text(
+        "OWNER_FEATURE = True\n", encoding="utf-8"
+    )
+    _git(tmp_path, "add", "owner_feature.py")
+    _git(tmp_path, "commit", "-q", "-m", "owner work")
+
+
+def test_qa_evidence_excludes_target_branch_commits_made_after_the_task_branched(
+    tmp_path, monkeypatch
+):
+    app, _, prompts = _setup(tmp_path, monkeypatch, _qa_json("PASSED", []))
+    _owner_commit_on_master(tmp_path)
+
+    app.step_testing()
+
+    assert "OWNER_FEATURE" not in prompts[0]
+    assert "return 41" in prompts[0]
+    assert app.state["state"] == "REVIEWING_CODE"
+
+
+def test_qa_evidence_keeps_tracked_task_edits_relative_to_shared_baseline(
+    tmp_path, monkeypatch
+):
+    app, worktree, prompts = _setup(tmp_path, monkeypatch, _qa_json("PASSED", []))
+    _owner_commit_on_master(tmp_path)
+    (worktree / "app.py").write_text("x = 2\n", encoding="utf-8")
+
+    app.step_testing()
+
+    assert "+x = 2" in prompts[0]
+    assert "OWNER_FEATURE" not in prompts[0]
+
+
+def test_qa_pauses_when_task_diff_fails(tmp_path, monkeypatch):
+    app, _, prompts = _setup(tmp_path, monkeypatch, _qa_json("PASSED", []))
+    real_run_command = app.run_command
+
+    def failing_diff(cmd, *args, **kwargs):
+        if cmd[:2] == ["git", "diff"]:
+            return 128, "fatal: bad revision"
+        return real_run_command(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(app, "run_command", failing_diff)
+
+    app.step_testing()
+
+    assert prompts == []
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert app.state["human_review_source"] == "Orchestrator"
+    assert app.state["resume_state"] == "TESTING"
+    assert "fatal: bad revision" in app.state["human_review_details"]
