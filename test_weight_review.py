@@ -421,6 +421,7 @@ def test_call_completion_is_recorded_before_response_validator(review_app, monke
     app = review_app
     app.config["role_model_routes"]["developer_junior"] = [["ollama", "offline-model"]]
     app.config["ollama_router_enabled"] = False
+    app.config["model_tiers"]["ollama"] = []
     monkeypatch.setattr(
         backends, "discover_ollama_chat_models", Mock(return_value={"offline-model"})
     )
@@ -526,6 +527,7 @@ def test_contract_retry_records_each_backend_completion(review_app, monkeypatch)
     app.state.update(state="IMPLEMENTING", active_task_id="T1")
     app.config["role_model_routes"]["developer_junior"] = [["ollama", "offline-model"]]
     app.config["ollama_router_enabled"] = False
+    app.config["model_tiers"]["ollama"] = []
     monkeypatch.setattr(
         backends, "discover_ollama_chat_models", Mock(return_value={"offline-model"})
     )

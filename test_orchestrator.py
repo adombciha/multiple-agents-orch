@@ -485,6 +485,8 @@ def test_router_can_choose_local_before_cloud_for_configured_role(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["role_model_routes"]["manager"] = [
         ["codex", "auto"],
         ["agy", "auto:gemini-flash-medium"],
@@ -2213,6 +2215,10 @@ def test_staffing_is_capped_by_configured_capacity(initialized_orchestrator):
 def test_role_models_select_the_configured_seniority_model(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     monkeypatch.setattr(
         backends,
         "discover_ollama_chat_models",
@@ -2287,6 +2293,10 @@ def test_load_config_migrates_new_role_defaults(tmp_path, no_git):
 def test_role_model_is_not_used_for_an_ollama_fallback(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     monkeypatch.setattr(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
     )
@@ -2317,6 +2327,10 @@ def test_developer_plan_does_not_require_file_blocks(
 def test_invalid_architect_status_falls_back_to_next_route(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     initialized_orchestrator.state["state"] = "REVIEWING_PLAN"
     initialized_orchestrator.config["role_model_routes"]["architect"] = [
         ["agy", "gemini-3.8-flash-medium"],
@@ -2381,6 +2395,10 @@ def test_agy_developer_corrects_invalid_contract_before_next_route(
 def test_agy_developer_tries_next_route_after_failed_correction(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     initialized_orchestrator.state["state"] = "IMPLEMENTING"
     initialized_orchestrator.state["active_task_id"] = "T-1"
     initialized_orchestrator.config["role_model_routes"]["developer_junior"] = [
@@ -2428,6 +2446,10 @@ def test_agy_developer_tries_next_route_after_failed_correction(
 def test_ollama_developer_retries_invalid_contract_once(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     initialized_orchestrator.state["state"] = "IMPLEMENTING"
     initialized_orchestrator.config["role_model_routes"]["developer_junior"] = [
         ["ollama", "gemma4:latest"]
@@ -2459,6 +2481,10 @@ def test_ollama_developer_retries_invalid_contract_once(
 def test_ollama_developer_does_not_retry_out_of_scope_contract(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     from orchestrator.core.state import ResponseContractError
 
     initialized_orchestrator.state["state"] = "IMPLEMENTING"
@@ -3149,6 +3175,8 @@ def test_repeated_invalid_edits_replan_after_same_failure(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["use_worktree"] = False
     app.config["role_model_routes"]["developer_senior"] = [
         ["ollama", "model-a"],
@@ -3215,6 +3243,8 @@ def test_stale_old_retry_includes_current_file_excerpt(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.config["use_worktree"] = False
     app.config["role_model_routes"]["developer_senior"] = [["ollama", "model-a"]]
     app.requirements_path.write_text("requirements", encoding="utf-8")
@@ -4022,6 +4052,10 @@ def test_run_to_end_pauses_instead_of_raising_on_unhandled_error(
 def test_manager_retries_agy_then_ollama_after_token_failure(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     agy = Mock(side_effect=RuntimeError("maximum context length"))
     codex = Mock(side_effect=RuntimeError("maximum context length"))
     ollama = Mock(return_value="fallback")
@@ -4046,6 +4080,10 @@ def test_manager_retries_agy_then_ollama_after_token_failure(
 def test_reviewer_retries_agy_then_ollama_after_token_failure(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     agy = Mock(side_effect=RuntimeError("maximum context length"))
     codex = Mock(side_effect=RuntimeError("maximum context length"))
     ollama = Mock(return_value="fallback")
@@ -4111,6 +4149,10 @@ def test_token_fallback_promotes_manager_only_for_token_errors(
 def test_qa_senior_uses_router_selected_installed_model(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     monkeypatch.setattr(
         backends,
         "discover_ollama_chat_models",
@@ -4131,6 +4173,10 @@ def test_qa_senior_uses_router_selected_installed_model(
 def test_qa_ollama_falls_back_through_installed_models(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     monkeypatch.setattr(
         backends,
         "discover_ollama_chat_models",
@@ -7500,6 +7546,10 @@ def test_call_ollama_strictly_rejects_router_as_executor(
 def test_call_role_model_routes_prioritizes_router_decision(
     initialized_orchestrator, monkeypatch
 ):
+    initialized_orchestrator.config["model_tiers"]["ollama"] = []
+    initialized_orchestrator.config["role_model_tiers"].update(
+        qa_senior=[], qa_middle=[]
+    )
     initialized_orchestrator.config["role_model_routes"]["developer_middle"] = [
         ["ollama", "granite4.2:8b"],
         ["ollama", "qwen3.5:9b"],
@@ -7540,6 +7590,8 @@ def test_developer_limits_dynamic_ollama_fallbacks_to_configured_count(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
     app.state.update(state="IMPLEMENTING", active_task_id="T-OLLAMA-LIMIT")
     app.config["max_ollama_routes_per_call"] = 2
     app.config["role_model_routes"]["developer_junior"] = [["ollama", "auto"]]

@@ -413,7 +413,11 @@ def test_fallback_error_list_and_telemetry_record_missing_endpoint_cause(
     run_id = uuid.uuid4().hex
     write_ai_company(
         tmp_path,
-        config_overrides={"ollama_url": "auto", "ollama_router_enabled": False},
+        config_overrides={
+            "ollama_url": "auto",
+            "ollama_router_enabled": False,
+            "model_tiers": {"ollama": []},
+        },
         state_overrides={"run_id": run_id},
     )
     orch = AgentOrchestrator(tmp_path)
