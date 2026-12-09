@@ -48,8 +48,15 @@ def test_json_rejects_malformed_or_inconsistent_results(bad):
         render_qa_json(bad)
 
 
+def allow_any_ollama_model(app):
+    """These tests mock arbitrary model names, so no tier may restrict them."""
+    app.config["model_tiers"]["ollama"] = []
+    app.config["role_model_tiers"].update(qa_senior=[], qa_middle=[])
+
+
 def configure_routes(app, monkeypatch, responses):
     app.config["ollama_router_enabled"] = False
+    allow_any_ollama_model(app)
     app.config["role_model_routes"]["qa_senior"] = [["ollama", "auto"]]
     models = {name: {} for name in ["first:v1", "second:v1", "third:v1"]}
     monkeypatch.setattr(
@@ -230,6 +237,7 @@ def test_owner_qa_retry_recovers_legacy_and_qa_routes_after_restart(
     else:
         callback = apply_approve if entry == "approve" else apply_continue
         assert callback(app)
+    allow_any_ollama_model(app)  # the GUI path reloads config from disk
     assert app.state["state"] == "TESTING"
     assert app.state["qa_failed_model_routes"] == []
     assert app.state["failed_model_routes"] == legacy

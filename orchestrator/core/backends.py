@@ -198,14 +198,13 @@ def get_backend(orchestrator, role: str) -> str:
 
 def get_active_model_for_role(orchestrator, role: str, backend: str) -> str | None:
     if backend == "ollama":
-        candidates = sorted(
-            discover_ollama_chat_models(orchestrator, force_refresh=True)
-        )
+        candidates = ollama_auto_candidates(orchestrator, role, force_refresh=True)
         if not candidates:
             return None
         ranked = route_ollama_model_with_router(
             orchestrator, role, candidates, f"Execution for role {role}"
         )
+        ranked = [model for model in ranked or [] if model in candidates]
         return ranked[0] if ranked else candidates[0]
 
     expected_backend = orchestrator.config.get("role_model_backends", {}).get(role)
@@ -319,27 +318,102 @@ def _configured_ollama_models(orchestrator) -> set[str]:
     }
 
 
+def _pinned_model_names(names) -> list[str]:
+    """Real model names in a tier list (drops "", "auto" and "auto:<selector>")."""
+    return [
+        name
+        for name in names
+        if isinstance(name, str)
+        and name
+        and name != "auto"
+        and not name.startswith("auto:")
+    ]
+
+
+def ollama_allowed_models(orchestrator, role: str) -> list[str]:
+    """Models an Ollama `auto` route may use for `role`; [] means no restriction.
+
+    The role's own tiers win when its backend is ollama, otherwise the
+    ollama backend tiers apply.
+    """
+    config = orchestrator.config
+    if config.get("role_model_backends", {}).get(role) == "ollama":
+        pinned = _pinned_model_names(config.get("role_model_tiers", {}).get(role, []))
+        if pinned:
+            return pinned
+    return _pinned_model_names(config.get("model_tiers", {}).get("ollama", []))
+
+
+def _any_name_matches(names, model: str) -> bool:
+    return any(_ollama_model_matches(name, {model}) for name in names)
+
+
+def ollama_auto_candidates(
+    orchestrator, role: str, force_refresh: bool = False
+) -> list[str]:
+    """Sorted installed chat models an Ollama `auto` route may choose for `role`."""
+    from orchestrator.core.state import log_warning
+
+    allowed = ollama_allowed_models(orchestrator, role)
+    if not allowed:
+        return sorted(
+            discover_ollama_chat_models(orchestrator, force_refresh=force_refresh)
+        )
+    models = discover_ollama_chat_models(orchestrator, force_refresh, only=allowed)
+    candidates = sorted(m for m in models if _any_name_matches(allowed, m))
+    if not candidates:
+        missing = [
+            n for n in allowed if not any(_ollama_model_matches(n, {m}) for m in models)
+        ]
+        log_warning(
+            f"None of the configured Ollama models for {role} is installed "
+            f"({', '.join(missing)}); no model outside the configured list will be used."
+        )
+    return candidates
+
+
+def _narrow_models(installed, only) -> set[str]:
+    """`installed` limited to models matching a name in `only` (all when None)."""
+    return {m for m in installed if only is None or _any_name_matches(only, m)}
+
+
+def _fresh_chat_models(orchestrator, installed) -> dict | None:
+    """The cached chat-model catalog if it still matches `installed`, else None.
+
+    A cache entry is (time, all installed, catalog[, inspected scope]); without a
+    scope the catalog covers every installed model.
+    """
+    cached = getattr(orchestrator, "_ollama_chat_models_cache", None)
+    if (
+        cached
+        and (cached[3] if len(cached) > 3 else cached[1]) == frozenset(installed)
+        and time.monotonic() - cached[0] < 60
+    ):
+        return cached[2]
+    return None
+
+
 def discover_ollama_chat_models(
-    orchestrator, force_refresh: bool = False
+    orchestrator, force_refresh: bool = False, *, only=None
 ) -> dict[str, dict[str, object]]:
     """Return installed models that Ollama reports as supporting completion.
+
+    `only` limits discovery (and /api/show inspection) to installed models
+    matching one of those names.
 
     A configured model whose inspection fails (slow cold start, connection error)
     stays a candidate and the result is not cached, so a later call retries.
     """
     from orchestrator.core.state import log_info, log_warning
 
-    installed = discover_installed_ollama_models(orchestrator, force_refresh)
+    all_installed = discover_installed_ollama_models(orchestrator, force_refresh)
+    installed = _narrow_models(all_installed, only)
     if not installed:
         return {}
 
-    cached = getattr(orchestrator, "_ollama_chat_models_cache", None)
-    if (
-        cached
-        and cached[1] == frozenset(installed)
-        and time.monotonic() - cached[0] < 60
-    ):
-        return cached[2]
+    fresh = _fresh_chat_models(orchestrator, installed)
+    if fresh is not None:
+        return fresh
 
     router_model = orchestrator.config.get("ollama_router_model", "d3:4b")
     base = ollama_endpoint.resolve(orchestrator)
@@ -394,8 +468,9 @@ def discover_ollama_chat_models(
     else:
         orchestrator._ollama_chat_models_cache = (
             time.monotonic(),
-            frozenset(installed),
+            frozenset(all_installed),
             chat_models,
+            frozenset(installed),
         )
     return chat_models
 
