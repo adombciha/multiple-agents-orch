@@ -1536,6 +1536,17 @@ def escalate_developer_backend(orchestrator) -> None:
     log_warning(f"[!] Promoted {role} to {promoted_role} for {scope}.")
 
 
+def _hireable_vendor(orchestrator, role: str, backend: str) -> bool:
+    """A vendor can take over only through a route the role already has (the
+    override only reorders routes) and only when its backend is not cooling down."""
+    routes = orchestrator.config.get("role_model_routes", {}).get(role, [])
+    return (
+        backend != "ollama"
+        and any(route and route[0] == backend for route in routes)
+        and backend_available(orchestrator, backend)
+    )
+
+
 def maybe_hire_vendor(orchestrator, task: dict) -> str | None:
     """Deterministic firefighting: when internal staff is struggling on a task,
     hand it to the best-rated available vendor from backend_escalation_path.
@@ -1566,9 +1577,7 @@ def maybe_hire_vendor(orchestrator, task: dict) -> str | None:
     )
     candidates = []
     for candidate_backend in orchestrator.config.get("backend_escalation_path", []):
-        if candidate_backend == "ollama" or not backend_available(
-            orchestrator, candidate_backend
-        ):
+        if not _hireable_vendor(orchestrator, effective_role, candidate_backend):
             continue
         model = get_active_model_for_role(
             orchestrator, effective_role, candidate_backend

@@ -214,7 +214,7 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 
 ### Vendor firefighting
 
-- When internal staff keeps struggling on a task (running low on revisions, trust weight has dropped too far, or Ollama is unreachable), the system automatically hands the task to the best-rated available vendor from `backend_escalation_path` to firefight it. This is a deterministic decision, not a separate model call.
+- When internal staff keeps struggling on a task (running low on revisions, trust weight has dropped too far, or Ollama is unreachable), the system automatically hands the task to the best-rated available vendor from `backend_escalation_path` that the Developer role's `role_model_routes` contains. A role with only Ollama routes keeps the task. This is a deterministic decision, not a separate model call.
 
 ### Internal company memory (brain)
 
