@@ -645,6 +645,8 @@ def ollama_available(url: str) -> bool:
 
 
 def configure_ollama(orchestrator: AgentOrchestrator):
+    # A long-lived process (GUI) must probe again, not trust the last run's endpoint.
+    ollama_endpoint.invalidate(orchestrator)
     try:
         url = ollama_endpoint.resolve(orchestrator)
         reachable = orchestrator.config.get(
@@ -921,6 +923,42 @@ def _cmd_init(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     configure_ollama(orchestrator)
 
 
+def new_run_state(*, image_paths=(), research=False, ollama_reachable=True) -> dict:
+    """The fresh PLANNING state shared by the CLI `start` and the GUI new task."""
+    return {
+        "state": "PLANNING",
+        "plan_revisions": 0,
+        "code_revisions": 0,
+        "model_tier_indices": {
+            "developer": 0,
+            "reviewer": 0,
+            "manager": 0,
+            "qa": 0,
+        },
+        "tasks": [],
+        "specialists": [],
+        "staffing": {},
+        "worker_assignments": {},
+        "last_developer_role": "developer_senior",
+        "last_qa_level": "senior",
+        "developer_promotions": {},
+        "task_developer_promotions": {},
+        "task_backend_overrides": {},
+        "quota_exhausted_backends": {},
+        "failed_model_routes": [],
+        "qa_failed_model_routes": [],
+        "task_failed_model_routes": {},
+        "task_contract_failures": {},
+        "task_developer_calls": {},
+        "task_error_signatures": {},
+        "visual_image_paths": list(image_paths),
+        "workflow_mode": "research" if research else "delivery",
+        "research_roles": ["sales", "ra"] if research else [],
+        "ollama_reachable": ollama_reachable,
+        "run_id": uuid.uuid4().hex,
+    }
+
+
 def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     if orchestrator.state_path.exists():
         try:
@@ -975,38 +1013,11 @@ def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     log_success(f"Saved request to {orchestrator.request_path}")
 
     # Reset state to PLANNING
-    orchestrator.state = {
-        "state": "PLANNING",
-        "plan_revisions": 0,
-        "code_revisions": 0,
-        "model_tier_indices": {
-            "developer": 0,
-            "reviewer": 0,
-            "manager": 0,
-            "qa": 0,
-        },
-        "tasks": [],
-        "specialists": [],
-        "staffing": {},
-        "worker_assignments": {},
-        "last_developer_role": "developer_senior",
-        "last_qa_level": "senior",
-        "developer_promotions": {},
-        "task_developer_promotions": {},
-        "task_backend_overrides": {},
-        "quota_exhausted_backends": {},
-        "failed_model_routes": [],
-        "qa_failed_model_routes": [],
-        "task_failed_model_routes": {},
-        "task_contract_failures": {},
-        "task_developer_calls": {},
-        "task_error_signatures": {},
-        "visual_image_paths": image_paths,
-        "workflow_mode": "research" if args.research else "delivery",
-        "research_roles": ["sales", "ra"] if args.research else [],
-        "ollama_reachable": ollama_reachable,
-        "run_id": uuid.uuid4().hex,
-    }
+    orchestrator.state = new_run_state(
+        image_paths=image_paths,
+        research=args.research,
+        ollama_reachable=ollama_reachable,
+    )
     orchestrator.save_state()
     log_success(
         "Orchestrator initialized and ready to run. Run 'python3 orchestrator.py run' to execute."
