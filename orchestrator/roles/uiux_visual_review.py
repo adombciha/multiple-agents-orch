@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 from orchestrator.roles.base_agent import BaseAgent
@@ -10,10 +9,13 @@ class UIUXVisualReviewAgent(BaseAgent):
 
     def review(self, requirements: str, plan: str, context: str = "") -> str:
         image_paths = [
-            path
-            for path in re.findall(r"\[IMAGE:\s*(.*?)\]", context)
-            if Path(path).is_file()
+            str(p) for p in self.orchestrator.state.get("visual_image_paths", [])
         ]
+        missing = [p for p in image_paths if not Path(p).is_file()]
+        if missing:
+            raise RuntimeError(
+                f"Owner-supplied visual inputs are missing: {', '.join(missing)}"
+            )
         return self.call_agent(
             self.role,
             f"Review the available UI/UX visual context.\n\nRequirements:\n{requirements}\n\nPlan:\n{plan}\n\nVisual Context:\n{context or 'No screenshot supplied.'}\n\nReturn visual usability and accessibility acceptance criteria.",
