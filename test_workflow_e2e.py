@@ -61,7 +61,7 @@ def offline_models(app, monkeypatch):
         if role == "architect":
             return '{"status": "APPROVED", "feedback": []}'
         if role == "assistant":
-            return "## Offline smoke delivery\nAdded and verified smoke.py."
+            return "- Offline smoke delivery: added and verified smoke.py."
         raise AssertionError(f"Unexpected model role: {role}")
 
     monkeypatch.setattr(app, "call_manager", manager)
