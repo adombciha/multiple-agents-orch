@@ -77,6 +77,11 @@ def log_error(msg: str):
     print(f"{Colors.FAIL}[-] {msg}{Colors.ENDC}")
 
 
+def _skip_failed_route(errors: list[str], route: str) -> None:
+    log_info(f"Skipping unavailable model route: {route}")
+    errors.append(f"{route}: skipped (failed earlier in this run)")
+
+
 def describe_error(error: BaseException) -> str:
     """Keep the exception type when its message is empty or ambiguous (KeyError('x'))."""
     message = str(error)
@@ -2367,7 +2372,7 @@ class AgentOrchestrator:
                 continue
             if route in failed_routes:
                 non_discovery_failure = True
-                log_info(f"Skipping unavailable model route: {route}")
+                _skip_failed_route(errors, route)
                 continue
             try:
                 log_info(
