@@ -14,7 +14,6 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 from contextlib import contextmanager
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -41,7 +40,9 @@ from orchestrator.main import (
     apply_review_decision,
     archive_previous_run,
     clear_run_state,
+    configure_ollama,
     inline_referenced_markdown,
+    new_run_state,
 )
 
 HOST = "127.0.0.1"
@@ -487,37 +488,12 @@ class GuiService:
                 self.orchestrator.clear_run_artifacts()
             self.orchestrator.init_project()
             self.orchestrator.load_config_and_state()
+            configure_ollama(self.orchestrator)
             full_prompt = inline_referenced_markdown(prompt, self.workspace)
             self.orchestrator.request_path.write_text(full_prompt, encoding="utf-8")
-            self.orchestrator.state = {
-                "state": "PLANNING",
-                "plan_revisions": 0,
-                "code_revisions": 0,
-                "model_tier_indices": {
-                    "developer": 0,
-                    "reviewer": 0,
-                    "manager": 0,
-                    "qa": 0,
-                },
-                "tasks": [],
-                "specialists": [],
-                "staffing": {},
-                "worker_assignments": {},
-                "last_developer_role": "developer_senior",
-                "last_qa_level": "senior",
-                "developer_promotions": {},
-                "task_developer_promotions": {},
-                "task_backend_overrides": {},
-                "quota_exhausted_backends": {},
-                "failed_model_routes": [],
-                "task_failed_model_routes": {},
-                "task_contract_failures": {},
-                "task_developer_calls": {},
-                "task_error_signatures": {},
-                "workflow_mode": "delivery",
-                "research_roles": [],
-                "run_id": uuid.uuid4().hex,
-            }
+            self.orchestrator.state = new_run_state(
+                ollama_reachable=self.orchestrator.state.get("ollama_reachable", True)
+            )
             self.orchestrator.save_state()
 
         with self._operation():

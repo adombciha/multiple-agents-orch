@@ -247,6 +247,7 @@ def test_submit_starts_worker_with_initial_workflow_state(tmp_path, monkeypatch)
     monkeypatch.setattr(
         gui, "inline_referenced_markdown", lambda prompt, workspace: prompt
     )
+    monkeypatch.setattr(gui, "configure_ollama", Mock())
 
     result = service._new_task("run the offline GUI workflow")
 
