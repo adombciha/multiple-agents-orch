@@ -262,3 +262,25 @@ def test_manager_step_completed_second_run_keeps_single_entry_with_marker(
     app.manager.step_completed()
 
     assert path.read_text(encoding="utf-8") == first
+
+
+def test_code_span_wrapped_log_line_and_model_link_are_dropped():
+    # Real reply from the replay experiment (task #72, deepseek-r1:7b)
+    reply = (
+        "`[2023-08-29 16:45:00 - 2023-08-29 17:15:00] INFO - Modified `escalate_developer_backend` "
+        "to avoid unnecessary Ollama model exploration. <https://github.com/your-repository>: "
+        "Backends, State, and Tests`"
+    )
+    assert entry_line(reply) == (
+        "- Modified `escalate_developer_backend` to avoid unnecessary Ollama model exploration."
+    )
+
+
+def test_meta_label_is_dropped_but_inline_code_kept():
+    reply = "**Summary:** The task `escalate_developer_backend` has been repaired."
+    assert entry_line(reply) == (
+        "- The task `escalate_developer_backend` has been repaired."
+    )
+    assert entry_line("`a.py` and `b.py` now close files.") == (
+        "- `a.py` and `b.py` now close files."
+    )
