@@ -83,7 +83,9 @@ def _workspace_changes(orchestrator) -> list[str]:
     changes = []
     for line in output.splitlines():
         path = line[3:].strip().strip('"')
-        if ai_dir and (path == ai_dir or path.startswith(f"{ai_dir}/")):
+        if (
+            ai_dir and (path == ai_dir or path.startswith(f"{ai_dir}/"))
+        ) or orchestrator._orchestrator_owned(orchestrator.workspace, path):
             continue
         changes.append(line)
     return changes
