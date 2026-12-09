@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- In research mode, a request that mentioned README and forbade edits (for example 「不得修改任何檔案」 or `must not modify`) was treated as a README-only task: Sales and RA never ran and the run paused for the owner with no report (issue #114). The README-only shortcut now applies only outside research mode.
 - In research mode (`start --research`), a failed Sales/RA track was only logged. The Assistant still wrote a report without it, even when every track had failed, and the run ended `COMPLETED`. Any failed track, or no report at all, now raises before the Assistant is called: `run` and the web UI pause for the owner with the failed roles and errors, `step` prints them and exits 1, and `continue` reruns RESEARCHING. Specialists consulted by Architect and Reviewer are still optional.
 - Vendor firefighting now only hires a paid backend that the struggling Developer role's `role_model_routes` contains. Before, it could log a hire and set a task override that no route used, so Ollama kept the task while its results were scored against the vendor.
 - A task submitted from the web UI did not check Ollama, so a stopped Ollama was treated as running: Ollama-backed Developer and QA levels stayed `available`, the plan assigned work to them and the run paused. The web UI now checks Ollama like `start` does and records `ollama_reachable`, so those levels show as offline and vendor takeover can apply. The check also probes again every time, so a long-running web UI no longer trusts the endpoint it found for an earlier task.
