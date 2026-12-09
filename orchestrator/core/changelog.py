@@ -24,6 +24,7 @@ _LEVEL_PREFIX = re.compile(r"^(INFO|DEBUG|WARNING|WARN|ERROR)\s*[-:]\s*", re.IGN
 _TIMESTAMP = re.compile(rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?")
 _BULLET = re.compile(r"^([-*+]|\d+[.)])(?:\s+|$)")
 _UNRELEASED = re.compile(r"^##\s+\[?unreleased\]?", re.IGNORECASE)
+_RUN_MARKER_TAIL = re.compile(r"\s*<!-- ai-company-run: [^>]*-->\s*$")
 
 
 def entry_line(reply: str) -> str:
@@ -85,9 +86,15 @@ def insert_entry(existing: str, line: str) -> str:
     return "\n".join(merged) + "\n"
 
 
+def _has_line(existing: str, line: str) -> bool:
+    return any(
+        _RUN_MARKER_TAIL.sub("", raw).strip() == line for raw in existing.splitlines()
+    )
+
+
 def write_entry(path: Path, reply: str, marker: str | None = None) -> bool:
     """Write one normalized entry line; return whether the file changed."""
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.state import log_info, log_warning
 
     line = entry_line(reply)
     if not line:
@@ -96,7 +103,8 @@ def write_entry(path: Path, reply: str, marker: str | None = None) -> bool:
         )
         return False
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    if (marker in existing) if marker else (line in existing):
+    if (marker in existing) if marker else _has_line(existing, line):
+        log_info("CHANGELOG.md already has this entry; not written again.")
         return False
     new_line = f"{line} {marker}" if marker else line
     path.write_text(insert_entry(existing, new_line), encoding="utf-8")
