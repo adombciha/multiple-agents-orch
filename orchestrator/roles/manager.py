@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 from orchestrator.core import brain, scoring
+from orchestrator.core import changelog as changelog_md
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
@@ -439,14 +440,7 @@ class ManagerAgent(BaseAgent):
                     else self.orchestrator.workspace
                 )
                 changelog_path = delivery_workspace / "CHANGELOG.md"
-                existing = (
-                    changelog_path.read_text(encoding="utf-8")
-                    if changelog_path.exists()
-                    else ""
-                )
-                if changelog and changelog not in existing:
-                    with open(changelog_path, "a", encoding="utf-8") as f:
-                        f.write("\n\n" + changelog + "\n")
+                changelog_md.write_entry(changelog_path, changelog)
                 self.orchestrator.state["changelog_written"] = True
 
             self._review_worker_weights(usage)
@@ -689,14 +683,7 @@ class ManagerAgent(BaseAgent):
                 else self.orchestrator.agent_workspace()
             )
             changelog_path = changelog_workspace / "CHANGELOG.md"
-            existing_changelog = (
-                changelog_path.read_text(encoding="utf-8")
-                if changelog_path.exists()
-                else ""
-            )
-            if changelog and marker not in existing_changelog:
-                with open(changelog_path, "a", encoding="utf-8") as f:
-                    f.write(f"\n\n{marker}\n{changelog}\n")
+            if changelog_md.write_entry(changelog_path, changelog, marker):
                 log_success("CHANGELOG.md updated successfully!")
 
             self._review_worker_weights(usage)
