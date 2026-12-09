@@ -645,6 +645,8 @@ def ollama_available(url: str) -> bool:
 
 
 def configure_ollama(orchestrator: AgentOrchestrator):
+    # A long-lived process (GUI) must probe again, not trust the last run's endpoint.
+    ollama_endpoint.invalidate(orchestrator)
     try:
         url = ollama_endpoint.resolve(orchestrator)
         reachable = orchestrator.config.get(
