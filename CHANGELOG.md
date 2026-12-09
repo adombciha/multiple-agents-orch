@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- A Markdown section edit that replaces a file's last section no longer leaves a blank line at the end of the file. Before, the delivery check `git diff --check` failed with `new blank line at EOF`, and the queued `FIX-DELIVERY` repair could not remove it because edit blocks strip leading and trailing newlines, so the run could not be delivered.
 - In research mode, a request that mentioned README and forbade edits (for example 「不得修改任何檔案」 or `must not modify`) was treated as a README-only task: Sales and RA never ran and the run paused for the owner with no report (issue #114). The README-only shortcut now applies only outside research mode.
 - In research mode (`start --research`), a failed Sales/RA track was only logged. The Assistant still wrote a report without it, even when every track had failed, and the run ended `COMPLETED`. Any failed track, or no report at all, now raises before the Assistant is called: `run` and the web UI pause for the owner with the failed roles and errors, `step` prints them and exits 1, and `continue` reruns RESEARCHING. Specialists consulted by Architect and Reviewer are still optional.
 - Vendor firefighting now only hires a paid backend that the struggling Developer role's `role_model_routes` contains. Before, it could log a hire and set a task override that no route used, so Ollama kept the task while its results were scored against the vendor.

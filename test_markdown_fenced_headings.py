@@ -151,7 +151,7 @@ def test_unclosed_fence_extends_to_eof_for_headings_and_section_edit(
 
     assert written == ["README.md"]
     assert readme.read_text(encoding="utf-8") == (
-        "# Project\n\n## Install\n\nRun `pip install .`\n\n"
+        "# Project\n\n## Install\n\nRun `pip install .`\n"
     )
 
 
