@@ -13,7 +13,7 @@ _SKIP_LINE = re.compile(
 _BRACKET_PREFIX = re.compile(rf"^\[[^\]]*{_DATE}[^\]]*\]\s*")
 _LEVEL_PREFIX = re.compile(r"^(INFO|DEBUG|WARNING|WARN|ERROR)\s*[-:]\s*", re.IGNORECASE)
 _TIMESTAMP = re.compile(rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?")
-_BULLET = re.compile(r"^([-*+]|\d+[.)])\s+")
+_BULLET = re.compile(r"^([-*+]|\d+[.)])(?:\s+|$)")
 _UNRELEASED = re.compile(r"^##\s+\[?unreleased\]?", re.IGNORECASE)
 
 
