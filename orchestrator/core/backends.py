@@ -285,11 +285,49 @@ def discover_installed_ollama_models(
     return set()
 
 
+def _ollama_metadata(data: dict, capabilities: list) -> dict[str, object]:
+    details = data.get("details", {})
+    model_info = data.get("model_info", {})
+    context_length = next(
+        (value for key, value in model_info.items() if key.endswith(".context_length")),
+        None,
+    )
+    return {
+        key: value
+        for key, value in {
+            "family": details.get("family"),
+            "parameter_size": details.get("parameter_size"),
+            "quantization_level": details.get("quantization_level"),
+            "context_length": context_length,
+            "capabilities": sorted(capabilities),
+            "thinking": data.get("thinking"),
+        }.items()
+        if value is not None
+    }
+
+
+def _configured_ollama_models(orchestrator) -> set[str]:
+    """Model names the owner configured in any tier or role list."""
+    config = orchestrator.config
+    names: list[object] = [
+        name for tier in config.get("role_model_tiers", {}).values() for name in tier
+    ]
+    names += config.get("model_tiers", {}).get("ollama", [])
+    names += config.get("role_models", {}).values()
+    return {
+        name for name in names if isinstance(name, str) and name not in ("", "auto")
+    }
+
+
 def discover_ollama_chat_models(
     orchestrator, force_refresh: bool = False
 ) -> dict[str, dict[str, object]]:
-    """Return installed models that Ollama reports as supporting completion."""
-    from orchestrator.core.state import log_info
+    """Return installed models that Ollama reports as supporting completion.
+
+    A configured model whose inspection fails (slow cold start, connection error)
+    stays a candidate and the result is not cached, so a later call retries.
+    """
+    from orchestrator.core.state import log_info, log_warning
 
     installed = discover_installed_ollama_models(orchestrator, force_refresh)
     if not installed:
@@ -306,7 +344,9 @@ def discover_ollama_chat_models(
     router_model = orchestrator.config.get("ollama_router_model", "d3:4b")
     base = ollama_endpoint.resolve(orchestrator)
     url = f"{base}/api/show"
+    configured = _configured_ollama_models(orchestrator)
     chat_models = {}
+    uncertain = False
     for model in sorted(installed):
         if _ollama_model_matches(router_model, {model}):
             continue
@@ -316,7 +356,7 @@ def discover_ollama_chat_models(
                 requests.post,
                 url,
                 json={"model": model},
-                timeout=orchestrator.config.get("ollama_router_timeout", 5),
+                timeout=orchestrator.config.get("ollama_inspect_timeout", 120),
             )
             if (
                 orchestrator.config.get("ollama_url", "auto") == "auto"
@@ -329,28 +369,7 @@ def discover_ollama_chat_models(
             capabilities = data.get("capabilities", [])
             if "completion" not in capabilities:
                 continue
-            details = data.get("details", {})
-            model_info = data.get("model_info", {})
-            context_length = next(
-                (
-                    value
-                    for key, value in model_info.items()
-                    if key.endswith(".context_length")
-                ),
-                None,
-            )
-            chat_models[model] = {
-                key: value
-                for key, value in {
-                    "family": details.get("family"),
-                    "parameter_size": details.get("parameter_size"),
-                    "quantization_level": details.get("quantization_level"),
-                    "context_length": context_length,
-                    "capabilities": sorted(capabilities),
-                    "thinking": data.get("thinking"),
-                }.items()
-                if value is not None
-            }
+            chat_models[model] = _ollama_metadata(data, capabilities)
         except Exception as exc:  # noqa: BLE001 - per-model inspection is best-effort and logged
             log_info(f"Could not inspect Ollama model '{model}': {exc}")
             if (
@@ -358,12 +377,22 @@ def discover_ollama_chat_models(
                 and getattr(orchestrator, "_resolved_ollama_url", None) != base
             ):
                 return {}
+            uncertain = True
+            if any(_ollama_model_matches(name, {model}) for name in configured):
+                chat_models[model] = {}
+                log_warning(
+                    f"Could not confirm capabilities of configured Ollama model "
+                    f"'{model}' ({exc}); keeping it as a candidate."
+                )
 
-    orchestrator._ollama_chat_models_cache = (
-        time.monotonic(),
-        frozenset(installed),
-        chat_models,
-    )
+    if uncertain:
+        vars(orchestrator).pop("_ollama_chat_models_cache", None)
+    else:
+        orchestrator._ollama_chat_models_cache = (
+            time.monotonic(),
+            frozenset(installed),
+            chat_models,
+        )
     return chat_models
 
 
