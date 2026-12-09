@@ -260,7 +260,14 @@ def test_large_qa_evidence_fits_local_model_and_reaches_rd(qa_app, monkeypatch):
     monkeypatch.setattr(
         app,
         "run_command",
-        Mock(side_effect=[(1, output), (0, "+change\n" * 100000), (0, "")]),
+        Mock(
+            side_effect=[
+                (1, output),
+                (0, "base-sha\n"),
+                (0, "+change\n" * 100000),
+                (0, ""),
+            ]
+        ),
     )
     app.config["ollama_num_ctx"] = 8192
     app.state["code_revisions"] = 0
