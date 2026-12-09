@@ -999,6 +999,11 @@ class AgentOrchestrator:
             raise RuntimeError(f"Git command failed for {' '.join(args)}: {stderr}")
         return result.stdout
 
+    def _delivery_baseline(self, cwd: Path) -> str:
+        return self._checked_git_output(
+            ["merge-base", "HEAD", self.base_branch], cwd
+        ).strip()
+
     def _delivery_workspace(self) -> Path:
         if not self.has_git:
             raise RuntimeError("Git delivery check failed: no Git repository.")
@@ -1095,12 +1100,11 @@ class AgentOrchestrator:
         index_entries = self._checked_git_output(
             ["ls-files", "--stage", "-z"], source_cwd
         )
-        diff_stat = self._checked_git_output(
-            ["diff", "--stat", self.base_branch], source_cwd
-        )
+        baseline = self._delivery_baseline(source_cwd)
+        diff_stat = self._checked_git_output(["diff", "--stat", baseline], source_cwd)
         git_status = self._checked_git_output(["status", "--short"], source_cwd)
         tracked_paths = self._checked_git_output(
-            ["diff", "--name-only", "--no-renames", "-z", self.base_branch],
+            ["diff", "--name-only", "--no-renames", "-z", baseline],
             source_cwd,
         ).split("\0")
         internal_paths = {
@@ -1117,7 +1121,7 @@ class AgentOrchestrator:
             and not any(path.startswith(f"{internal}/") for internal in internal_paths)
         ]
         try:
-            self._checked_git_output(["diff", "--check", self.base_branch], source_cwd)
+            self._checked_git_output(["diff", "--check", baseline], source_cwd)
         except RuntimeError as error:
             if self.queue_delivery_content_repair(error):
                 raise DeliveryRepairQueued(
