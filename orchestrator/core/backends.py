@@ -372,12 +372,21 @@ def ollama_auto_candidates(
     return candidates
 
 
+def _narrow_models(installed, only) -> set[str]:
+    """`installed` limited to models matching a name in `only` (all when None)."""
+    return {m for m in installed if only is None or _any_name_matches(only, m)}
+
+
 def _fresh_chat_models(orchestrator, installed) -> dict | None:
-    """The cached chat-model catalog if it still matches `installed`, else None."""
+    """The cached chat-model catalog if it still matches `installed`, else None.
+
+    A cache entry is (time, all installed, catalog[, inspected scope]); without a
+    scope the catalog covers every installed model.
+    """
     cached = getattr(orchestrator, "_ollama_chat_models_cache", None)
     if (
         cached
-        and cached[1] == frozenset(installed)
+        and (cached[3] if len(cached) > 3 else cached[1]) == frozenset(installed)
         and time.monotonic() - cached[0] < 60
     ):
         return cached[2]
@@ -397,9 +406,8 @@ def discover_ollama_chat_models(
     """
     from orchestrator.core.state import log_info, log_warning
 
-    installed = discover_installed_ollama_models(orchestrator, force_refresh)
-    if only is not None:
-        installed = {m for m in installed if _any_name_matches(only, m)}
+    all_installed = discover_installed_ollama_models(orchestrator, force_refresh)
+    installed = _narrow_models(all_installed, only)
     if not installed:
         return {}
 
@@ -460,8 +468,9 @@ def discover_ollama_chat_models(
     else:
         orchestrator._ollama_chat_models_cache = (
             time.monotonic(),
-            frozenset(installed),
+            frozenset(all_installed),
             chat_models,
+            frozenset(installed),
         )
     return chat_models
 
