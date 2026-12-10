@@ -60,7 +60,7 @@
   "orchestrator/main.py::archive_previous_run": 128,
   "orchestrator/main.py::clear_run_state": 53,
   "orchestrator/roles/architect.py::ArchitectAgent.step_reviewing_plan": 82,
-  "orchestrator/roles/developer.py::DeveloperAgent.parse_and_write_files": 280,
+  "orchestrator/roles/developer.py::DeveloperAgent.parse_and_write_files": 279,
   "orchestrator/roles/developer.py::DeveloperAgent.retry_task_or_pause": 51,
   "orchestrator/roles/developer.py::DeveloperAgent.step_developing_plan": 542,
   "orchestrator/roles/developer.py::DeveloperAgent.step_implementing": 545,

@@ -120,6 +120,15 @@ def _splice_section(lines: list[str], start: int, end: int, content: str) -> str
     return "".join(lines[:start]) + f"\n{content}\n" + (f"\n{tail}" if tail else "")
 
 
+def _write_text_keeping_crlf(path: Path, text: str) -> None:
+    """Write text; keep CRLF endings when the existing file uses only CRLF."""
+    raw = path.read_bytes() if path.is_file() else b""
+    crlf = b"\n" in raw and raw.count(b"\r\n") == raw.count(b"\n")
+    if crlf:
+        text = text.replace("\r\n", "\n")  # avoid \r\r\n from CRLF model output
+    path.write_text(text, encoding="utf-8", newline="\r\n" if crlf else None)
+
+
 def _current_file_excerpt(filepath: str, original: str, old: str) -> str:
     source_lines = original.splitlines()
     old_lines = old.splitlines()
@@ -995,8 +1004,7 @@ class DeveloperAgent(BaseAgent):
                 continue
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write(content)
+            _write_text_keeping_crlf(target_path, content)
             written_files.append(filepath_str)
             log_success(f"Developer wrote file: {filepath_str}")
 
@@ -1073,7 +1081,7 @@ class DeveloperAgent(BaseAgent):
                 continue
             edit_spans[target_path] = [*spans, span]
             if not dry_run:
-                target_path.write_text(updated, encoding="utf-8")
+                _write_text_keeping_crlf(target_path, updated)
                 log_success(f"Developer edited file: {filepath_str}")
             written_files.append(filepath_str)
 
@@ -1146,7 +1154,7 @@ class DeveloperAgent(BaseAgent):
                 )
                 continue
             if not dry_run:
-                target_path.write_text(updated, encoding="utf-8")
+                _write_text_keeping_crlf(target_path, updated)
                 log_success(f"Developer edited section {heading} in {filepath_str}")
             written_files.append(filepath_str)
         return list(dict.fromkeys(written_files))
