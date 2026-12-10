@@ -2154,7 +2154,16 @@ class AgentOrchestrator:
             elapsed_seconds=time.monotonic() - started,
             image_count=len(image_paths or []),
         )
+        return self._record_delivery(role, backend, response)
+
+    def _record_delivery(self, role: str, backend: str, response: str) -> str:
+        """Remember which backend last returned a response for `role` (in-process only)."""
+        self.__dict__.setdefault("_delivered_backends", {})[role] = backend
         return response
+
+    def delivered_backend(self, role: str, default: str) -> str:
+        """Backend whose model call last succeeded for `role`; `default` when none ran."""
+        return self.__dict__.get("_delivered_backends", {}).get(role, default)
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
         """Extract a short, non-leaking summary of the task for Ollama router decision routing."""
