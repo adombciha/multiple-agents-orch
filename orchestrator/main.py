@@ -81,6 +81,15 @@ def inline_referenced_markdown(prompt: str, workspace: Path) -> str:
     return masked_prompt + appended
 
 
+RESET_DROPPED_STATE_KEYS = (
+    "acceptance_criteria",
+    "acceptance_verification",
+    "acceptance_history",
+    "acceptance_delivery",
+    "delivered_backends",
+)
+
+
 def clear_run_state(
     orchestrator: AgentOrchestrator,
     target_state: str,
@@ -132,12 +141,7 @@ def clear_run_state(
     orchestrator.state.pop("owner_acceptance_preview", None)
     orchestrator.state.pop("owner_acceptance_pending", None)
     orchestrator.state.pop("human_review_kind", None)
-    for key in (
-        "acceptance_criteria",
-        "acceptance_verification",
-        "acceptance_history",
-        "acceptance_delivery",
-    ):
+    for key in RESET_DROPPED_STATE_KEYS:
         orchestrator.state.pop(key, None)
 
 
