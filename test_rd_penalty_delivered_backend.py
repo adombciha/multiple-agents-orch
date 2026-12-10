@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
+from orchestrator.main import new_run_state
 
 ROLE = "developer_senior"
 
@@ -385,3 +386,19 @@ def test_qa_failure_without_recorded_delivery_falls_back_to_configured_backend(
 
     assert app.config["vendor_scores"]["codex/offline"]["failures"] == 2
     assert app.config["worker_weights"]["rd"]["senior"] == before
+
+
+def test_a_new_run_on_the_same_orchestrator_does_not_inherit_the_last_runs_delivery(
+    initialized_orchestrator, monkeypatch
+):
+    """The GUI starts every task on one orchestrator with a fresh run state."""
+    app = _vendor_first_app(initialized_orchestrator, monkeypatch)
+    _deliver(app, "ollama")
+    app.state = new_run_state()
+    app.state["last_developer_role"] = ROLE
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.escalate_developer_backend()  # e.g. the Architect rejects the new run's plan
+
+    assert app.config["worker_weights"]["rd"]["senior"] == before
+    assert _codex_failures(app) == 1
