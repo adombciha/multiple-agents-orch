@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from orchestrator.core.project_files import write_text_keeping_crlf
+
 _DATE = r"\d{4}-\d{2}-\d{2}"
 _SKIP_LINE = re.compile(
     r"^(#|\||\*\*[^*]+\*\*:?$)|^[-*+]?\s*\**(date|time|committer|author|version)\**\s*:",
@@ -107,5 +109,5 @@ def write_entry(path: Path, reply: str, marker: str | None = None) -> bool:
         log_info("CHANGELOG.md already has this entry; not written again.")
         return False
     new_line = f"{line} {marker}" if marker else line
-    path.write_text(insert_entry(existing, new_line), encoding="utf-8")
+    write_text_keeping_crlf(path, insert_entry(existing, new_line))
     return True
