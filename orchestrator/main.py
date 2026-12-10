@@ -13,6 +13,7 @@ from pathlib import Path
 import requests
 
 from orchestrator.core import acceptance, ollama_endpoint, scoring
+from orchestrator.core.config import DEFAULT_AGY_SELECTOR
 from orchestrator.core.state import (
     AgentOrchestrator,
     Colors,
@@ -1288,6 +1289,16 @@ def _save_config_file(orchestrator: AgentOrchestrator, changes: dict) -> None:
         ) from error
 
 
+def _routes_for_backend(config: dict, role: str, backend: str) -> list[list[str]]:
+    """Keep the role's existing routes on `backend` (owner model pins); else a default route."""
+    kept = [
+        list(route)
+        for route in config.get("role_model_routes", {}).get(role, [])
+        if route[0] == backend
+    ]
+    return kept or [[backend, DEFAULT_AGY_SELECTOR if backend == "agy" else "auto"]]
+
+
 def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
@@ -1298,10 +1309,19 @@ def _cmd_set_backend(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             if args.role == "qa"
             else [args.role]
         )
+        routes = {
+            role: _routes_for_backend(orchestrator.config, role, args.backend)
+            for role in roles
+        }
         for role in roles:
             orchestrator.config["backends"][role] = args.backend
+        orchestrator.config.setdefault("role_model_routes", {}).update(routes)
         _save_config_file(
-            orchestrator, {"backends": dict.fromkeys(roles, args.backend)}
+            orchestrator,
+            {
+                "backends": dict.fromkeys(roles, args.backend),
+                "role_model_routes": routes,
+            },
         )
         log_success(
             f"Successfully configured '{args.role}' backend to '{args.backend}'"
