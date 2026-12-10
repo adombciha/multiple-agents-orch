@@ -2163,13 +2163,21 @@ class AgentOrchestrator:
         return self.get_backend(role)
 
     def _record_delivery(self, role: str, backend: str, response: str) -> str:
-        """Remember which backend last returned a response for `role` (in-process only)."""
-        self.__dict__.setdefault("_delivered_backends", {})[role] = backend
+        """Remember which backend last returned a response for `role` in this run
+        (in-process only: the GUI runs every task on one orchestrator)."""
+        self.__dict__.setdefault("_delivered_backends", {})[role] = (
+            self.state.get("run_id"),
+            backend,
+        )
         return response
 
     def delivered_backend(self, role: str, default: str) -> str:
-        """Backend whose model call last succeeded for `role`; `default` when none ran."""
-        return self.__dict__.get("_delivered_backends", {}).get(role, default)
+        """Backend whose model call last succeeded for `role` in this run; `default`
+        when none ran."""
+        run_id, backend = self.__dict__.get("_delivered_backends", {}).get(
+            role, (None, None)
+        )
+        return backend if backend and run_id == self.state.get("run_id") else default
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
         """Extract a short, non-leaking summary of the task for Ollama router decision routing."""
