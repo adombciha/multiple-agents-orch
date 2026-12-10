@@ -79,7 +79,7 @@ Automatic review と owner review は異なる result 名と transition を使�
 | Reviewer  | `REJECTED`    | reviewer fix task を作成して `IMPLEMENTING` に戻ります。`max_revisions` 到達時は `DEVELOPING_PLAN` に戻り Manager が再計画します（`max_plan_escalations` 回まで、デフォルト `1`）。その後は `WAITING_FOR_OWNER` で停止します。 |
 | Architect | plan revision | `max_revisions` まで計画を修正し、その後は `WAITING_FOR_OWNER` で所有者の明示的な判断を待ちます。                                                                                                                              |
 
-`max_revisions` のデフォルトは `2` ですが、実際の値は現在の `.ai-company-*/config.json` が制御します。QA と Reviewer の失敗は `code_revisions` を増やします。QA または Reviewer が `max_revisions` を使い切った場合、あるいは Developer が同じエラーを 3 回繰り返した場合やタスクごとの呼び出し上限を使い切った場合、workflow は `code_revisions` を `0` にリセットして Manager の再計画のために `DEVELOPING_PLAN` に戻ります（最大 `max_plan_escalations` 回、デフォルト `1`）。owner review は、それらの再計画を使い切った後にのみ作成されます。AI backend failure、test-command の非ゼロ exit status、その他の command error は execution failure です。owner による明示的な `reject` decision とは異なります。
+`max_revisions` のデフォルトは `2` ですが、実際の値は現在の `.ai-company-*/config.json` が制御します。QA と Reviewer の失敗は `code_revisions` を増やします。QA または Reviewer が `max_revisions` を使い切った場合、あるいは Developer が同じエラーを 3 回繰り返した場合やタスクごとの呼び出し上限を使い切った場合、workflow は `code_revisions` と `plan_revisions` を `0` にリセットして Manager の再計画のために `DEVELOPING_PLAN` に戻ります（最大 `max_plan_escalations` 回、デフォルト `1`）。owner review は、それらの再計画を使い切った後にのみ作成されます。AI backend failure、test-command の非ゼロ exit status、その他の command error は execution failure です。owner による明示的な `reject` decision とは異なります。
 
 `WAITING_FOR_OWNER` では `approve` または `review` を使用します。
 
