@@ -970,7 +970,7 @@ class DeveloperAgent(BaseAgent):
                 continue
             if target_path.suffix.lower() == ".md" and target_path.exists():
                 original = target_path.read_text(encoding="utf-8")
-                if content == original:
+                if content == original.strip():
                     reject(f"Skipping unchanged file response: {filepath_str}")
                     continue
                 lines = original.splitlines()
