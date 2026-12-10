@@ -294,6 +294,13 @@ def qa_git_evidence(orchestrator, target_files: list[str]) -> str | None:
     return "\n".join([git_diff, *untracked])
 
 
+def _penalize_developer(orchestrator, rd_level: str) -> None:
+    """Charge a failed verification to the backend that delivered the code."""
+    role = f"developer_{rd_level}"
+    backend = orchestrator.delivered_backend(role, orchestrator.get_backend(role))
+    scoring.record_worker_event(orchestrator, "rd", rd_level, backend, role, -0.5)
+
+
 class QAAgent(BaseAgent):
 
     def step_testing(self):
@@ -680,11 +687,7 @@ class QAAgent(BaseAgent):
             for rd_level in {
                 t.get("rd_level") for t in tasks if t.get("status") == "completed"
             } - {None}:
-                rd_role = f"developer_{rd_level}"
-                rd_backend = self.orchestrator.get_backend(rd_role)
-                scoring.record_worker_event(
-                    self.orchestrator, "rd", rd_level, rd_backend, rd_role, -0.5
-                )
+                _penalize_developer(self.orchestrator, rd_level)
             max_rev = self.orchestrator.config.get("max_revisions", 2)
             if self.orchestrator.state["code_revisions"] < max_rev:
                 self.orchestrator.state["code_revisions"] += 1
