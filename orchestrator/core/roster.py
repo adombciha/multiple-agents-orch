@@ -30,12 +30,12 @@ def snapshot(orchestrator) -> dict:
     """Today's roll call: which RD/QA levels are staffed (ollama) or hireable (vendor).
 
     Ollama reachability is checked once at `init`/`start` (see main.configure_ollama)
-    and cached in state["ollama_reachable"]; planning stays a pure, testable read.
+    and cached in state["ollama_reachable"]; an expired quota cooldown is cleared here.
     """
     config = orchestrator.config
     ollama_up = orchestrator.state.get(
         "ollama_reachable", True
-    ) and "ollama" not in orchestrator.state.get("quota_exhausted_backends", {})
+    ) and backends.backend_available(orchestrator, "ollama")
     available_roles = {}
     for prefix, weight_role in (("developer", "rd"), ("qa", "qa")):
         for level in _staffable_levels(config, weight_role):
