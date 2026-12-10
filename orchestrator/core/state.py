@@ -2156,6 +2156,12 @@ class AgentOrchestrator:
         )
         return self._record_delivery(role, backend, response)
 
+    def _start_agent_call(self, role: str) -> str:
+        """Forget `role`'s last delivery so a call that fails on every route is not
+        blamed on an older call's backend; return the configured backend."""
+        self.__dict__.get("_delivered_backends", {}).pop(role, None)
+        return self.get_backend(role)
+
     def _record_delivery(self, role: str, backend: str, response: str) -> str:
         """Remember which backend last returned a response for `role` (in-process only)."""
         self.__dict__.setdefault("_delivered_backends", {})[role] = backend
@@ -2632,7 +2638,7 @@ class AgentOrchestrator:
 
         if self.state.get("state") == "IMPLEMENTING" and role.startswith("developer"):
             self.prepare_implementation()
-        backend = self.get_backend(role)
+        backend = self._start_agent_call(role)
         log_info(f"Requesting Agent '{role}' (Backend: {backend})...")
 
         system_prompt = inject_ponytail_prompt(

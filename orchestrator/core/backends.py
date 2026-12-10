@@ -1525,7 +1525,9 @@ def escalate_developer_backend(orchestrator) -> None:
         promotions = orchestrator.state.setdefault("developer_promotions", {})
     effective_role = _effective_developer_role(orchestrator, role)
     effective_level = effective_role.rsplit("_", 1)[-1]
-    effective_backend = get_backend(orchestrator, effective_role)
+    effective_backend = orchestrator.delivered_backend(
+        effective_role, get_backend(orchestrator, effective_role)
+    )
     scoring.record_worker_event(
         orchestrator, "rd", effective_level, effective_backend, effective_role, -1.5
     )
