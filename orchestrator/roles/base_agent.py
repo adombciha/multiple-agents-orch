@@ -53,9 +53,12 @@ def declared_request_files(request: str) -> list[str]:
 
 
 def missing_request_files(request: str, requirements: str) -> list[str]:
-    mentioned = set(
-        re.findall(r"[A-Za-z0-9_.\-/]+\.(?:md|py)(?![A-Za-z0-9_])", requirements)
-    )
+    mentioned = {
+        path.removeprefix("./")
+        for path in re.findall(
+            r"[A-Za-z0-9_.\-/]+\.(?:md|py)(?![A-Za-z0-9_])", requirements
+        )
+    }
     return [path for path in declared_request_files(request) if path not in mentioned]
 
 
