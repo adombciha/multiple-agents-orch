@@ -19,6 +19,7 @@ import requests
 
 from orchestrator.core import ollama_endpoint
 from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
+from orchestrator.core.runlock import RunLockBusy
 
 AGY_MODEL_ALIASES = {
     "gemini-3.5-flash": "auto:gemini-neon-medium",
@@ -1291,7 +1292,13 @@ def backend_available(orchestrator, backend: str) -> bool:
     ]
     for routes in orchestrator.state.get("task_failed_model_routes", {}).values():
         routes[:] = [route for route in routes if not route.startswith(prefix)]
-    orchestrator.save_state()
+    try:
+        orchestrator.save_state()
+    except RuntimeError as error:
+        # An unlocked reader (`orchestrator.py roster`) while a run holds the lock:
+        # the answer above stands, and the run that owns state.json clears its own copy.
+        if not isinstance(error.__cause__, RunLockBusy):
+            raise
     return True
 
 
