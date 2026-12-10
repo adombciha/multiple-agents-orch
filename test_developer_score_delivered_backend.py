@@ -1,5 +1,6 @@
 """A Developer task's score goes to the backend whose response was applied."""
 
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -97,3 +98,210 @@ def test_delivered_backend_is_recorded_only_on_success(
         app.call_ollama("prompt", role="developer_senior", model="offline")
     assert app.delivered_backend("developer_senior", "x") == "codex"
     assert app.delivered_backend("developer_junior", "x") == "x"
+
+
+def test_completion_credits_agy_when_codex_is_in_quota_cooldown(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    _staff_task_at(app, "senior", monkeypatch, [["codex", "auto"], ["agy", "auto"]])
+    backends.mark_backend_quota_exhausted(app, "codex")
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=AssertionError("codex should be skipped during cooldown")),
+    )
+    monkeypatch.setattr(backends, "call_agy", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert app.config["vendor_scores"]["agy/offline"]["jobs"] == 1
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] == before
+
+
+def test_legacy_codex_quota_fallback_credits_agy(scored_app, monkeypatch):
+    app = scored_app
+    app.config["backends"]["developer_senior"] = "codex"
+    _staff_task_at(app, "senior", monkeypatch, [])
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=RuntimeError("429 Too Many Requests")),
+    )
+    monkeypatch.setattr(backends, "call_agy", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert app.config["vendor_scores"]["agy/offline"]["jobs"] == 1
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] == before
+
+
+def test_legacy_codex_and_agy_fallback_credits_ollama_staff(scored_app, monkeypatch):
+    app = scored_app
+    app.config["backends"]["developer_senior"] = "codex"
+    _staff_task_at(app, "senior", monkeypatch, [])
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=RuntimeError("429 Too Many Requests")),
+    )
+    monkeypatch.setattr(
+        backends, "call_agy", Mock(side_effect=RuntimeError("agy unavailable"))
+    )
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert "agy/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] > before
+
+
+def test_contract_rejected_first_route_credits_delivering_fallback(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    _staff_task_at(app, "senior", monkeypatch, [["codex", "auto"], ["ollama", "auto"]])
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(return_value="Here is a prose summary without file blocks."),
+    )
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] > before
+
+
+def test_sequential_tasks_on_same_role_credit_each_tasks_delivering_backend(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    app.state["tasks"].append(
+        {
+            "id": "T2",
+            "description": "Implement helper.py",
+            "status": "pending",
+            "target_files": ["helper.py"],
+            "rd_level": "senior",
+            "qa_level": "senior",
+        }
+    )
+    app.record_implementation_approval("approve")
+    app.config["role_model_routes"]["developer_senior"] = [
+        ["codex", "auto"],
+        ["ollama", "auto"],
+    ]
+    monkeypatch.setattr(
+        app,
+        "allocate_workers",
+        Mock(
+            return_value=(
+                [("rd-senior-1", "senior")],
+                {"T1": "rd-senior-1", "T2": "rd-senior-1"},
+            )
+        ),
+    )
+    helper_blocks = "[FILE_START: helper.py]\nHELPER = 2\n[FILE_END: helper.py]"
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=[RuntimeError("transient timeout"), helper_blocks]),
+    )
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert app.config["worker_weights"]["rd"]["senior"] > before
+    assert app.config["vendor_scores"]["codex/offline"]["jobs"] == 1
+
+
+def test_other_role_delivery_does_not_leak_and_delivery_is_not_persisted_in_state(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value="ok"))
+    app.call_ollama("prompt", role="qa_senior", model="qwen3:8b")
+    monkeypatch.setattr(app, "call_agent", Mock(return_value=FILE_BLOCKS))
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert app.config["vendor_scores"]["codex/offline"]["jobs"] == 1
+    persisted_state = json.loads(app.state_path.read_text(encoding="utf-8"))
+    assert "_delivered_backends" not in persisted_state
+    persisted_config = json.loads(app.config_path.read_text(encoding="utf-8"))
+    assert persisted_config["vendor_scores"]["codex/offline"]["jobs"] == 1
+
+
+def test_revised_task_does_not_score_even_after_backend_fallback(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    app.state["tasks"][0]["revisions"] = 1
+    _staff_task_at(app, "senior", monkeypatch, [["codex", "auto"], ["ollama", "auto"]])
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=RuntimeError("429 Too Many Requests")),
+    )
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value=FILE_BLOCKS))
+    before = app.config["worker_weights"]["rd"]["senior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] == before
+
+
+def test_promoted_task_credits_delivered_backend_at_promoted_level(
+    scored_app, monkeypatch
+):
+    app = scored_app
+    app.state["tasks"][0]["rd_level"] = "junior"
+    app.state["task_developer_promotions"] = {
+        "T1": {"developer_junior": "developer_senior"}
+    }
+    app.config["role_model_routes"]["developer_senior"] = [
+        ["codex", "auto"],
+        ["ollama", "auto"],
+    ]
+    monkeypatch.setattr(
+        app,
+        "allocate_workers",
+        Mock(return_value=([("rd-junior-1", "junior")], {"T1": "rd-junior-1"})),
+    )
+    monkeypatch.setattr(
+        backends,
+        "call_codex",
+        Mock(side_effect=RuntimeError("429 Too Many Requests")),
+    )
+    monkeypatch.setattr(backends, "call_ollama", Mock(return_value=FILE_BLOCKS))
+    before_senior = app.config["worker_weights"]["rd"]["senior"]
+    before_junior = app.config["worker_weights"]["rd"]["junior"]
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert "codex/offline" not in app.config.get("vendor_scores", {})
+    assert app.config["worker_weights"]["rd"]["senior"] > before_senior
+    assert app.config["worker_weights"]["rd"]["junior"] == before_junior
+    persisted_state = json.loads(app.state_path.read_text(encoding="utf-8"))
+    assert "_delivered_backends" not in persisted_state
+    persisted_config = json.loads(app.config_path.read_text(encoding="utf-8"))
+    assert persisted_config["worker_weights"]["rd"]["senior"] > before_senior
