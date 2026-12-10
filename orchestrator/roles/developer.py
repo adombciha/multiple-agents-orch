@@ -10,6 +10,7 @@ from orchestrator.core import acceptance, brain, roster, scoring
 from orchestrator.core.project_files import (
     missing_target_files,
     project_file_inventory,
+    write_text_keeping_crlf,
 )
 from orchestrator.roles.base_agent import (
     BaseAgent,
@@ -118,15 +119,6 @@ def _splice_section(lines: list[str], start: int, end: int, content: str) -> str
     """Replace lines[start:end] with a section body; add no blank line at end of file."""
     tail = "".join(lines[end:])
     return "".join(lines[:start]) + f"\n{content}\n" + (f"\n{tail}" if tail else "")
-
-
-def _write_text_keeping_crlf(path: Path, text: str) -> None:
-    """Write text; keep CRLF endings when the existing file uses only CRLF."""
-    raw = path.read_bytes() if path.is_file() else b""
-    crlf = b"\n" in raw and raw.count(b"\r\n") == raw.count(b"\n")
-    if crlf:
-        text = text.replace("\r\n", "\n")  # avoid \r\r\n from CRLF model output
-    path.write_text(text, encoding="utf-8", newline="\r\n" if crlf else None)
 
 
 def _current_file_excerpt(filepath: str, original: str, old: str) -> str:
@@ -1004,7 +996,7 @@ class DeveloperAgent(BaseAgent):
                 continue
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            _write_text_keeping_crlf(target_path, content)
+            write_text_keeping_crlf(target_path, content)
             written_files.append(filepath_str)
             log_success(f"Developer wrote file: {filepath_str}")
 
@@ -1081,7 +1073,7 @@ class DeveloperAgent(BaseAgent):
                 continue
             edit_spans[target_path] = [*spans, span]
             if not dry_run:
-                _write_text_keeping_crlf(target_path, updated)
+                write_text_keeping_crlf(target_path, updated)
                 log_success(f"Developer edited file: {filepath_str}")
             written_files.append(filepath_str)
 
@@ -1154,7 +1146,7 @@ class DeveloperAgent(BaseAgent):
                 )
                 continue
             if not dry_run:
-                _write_text_keeping_crlf(target_path, updated)
+                write_text_keeping_crlf(target_path, updated)
                 log_success(f"Developer edited section {heading} in {filepath_str}")
             written_files.append(filepath_str)
         return list(dict.fromkeys(written_files))
