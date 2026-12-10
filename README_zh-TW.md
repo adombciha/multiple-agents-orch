@@ -128,7 +128,7 @@ Automatic review 與 owner review 使用不同的 result 名稱和 transition。
 | Reviewer  | `REJECTED`    | 建立 reviewer fix task 並返回 `IMPLEMENTING`；達到 `max_revisions` 後返回 `DEVELOPING_PLAN` 由 Manager 重新規劃（最多 `max_plan_escalations` 次，預設 `1`）；之後暫停在 `WAITING_FOR_OWNER`。 |
 | Architect | plan revision | 修訂計畫直到 `max_revisions`，再暫停於 `WAITING_FOR_OWNER`，等待擁有者明確決策。                                                                                                              |
 
-`max_revisions` 預設是 `2`，但實際值由目前 `.ai-company-*/config.json` 控制。QA 和 Reviewer 失敗會增加 `code_revisions`。當 QA 或 Reviewer 用盡 `max_revisions`，或 Developer 連續 3 次遇到相同錯誤、或用盡單一任務的呼叫上限時，workflow 會把 `code_revisions` 重設為 `0` 並返回 `DEVELOPING_PLAN` 由 Manager 重新規劃（最多 `max_plan_escalations` 次，預設 `1`）；只有在這些重新規劃用盡後才建立 owner review。AI backend failure、test command 非零 exit status 或其他 command error 屬於 execution failure，不等同於 owner 明確作出的 `reject` decision。
+`max_revisions` 預設是 `2`，但實際值由目前 `.ai-company-*/config.json` 控制。QA 和 Reviewer 失敗會增加 `code_revisions`。當 QA 或 Reviewer 用盡 `max_revisions`，或 Developer 連續 3 次遇到相同錯誤、或用盡單一任務的呼叫上限時，workflow 會把 `code_revisions` 和 `plan_revisions` 重設為 `0` 並返回 `DEVELOPING_PLAN` 由 Manager 重新規劃（最多 `max_plan_escalations` 次，預設 `1`）；只有在這些重新規劃用盡後才建立 owner review。AI backend failure、test command 非零 exit status 或其他 command error 屬於 execution failure，不等同於 owner 明確作出的 `reject` decision。
 
 在 `WAITING_FOR_OWNER` 中使用 `approve` 或 `review`：
 

@@ -1711,7 +1711,7 @@ class AgentOrchestrator:
             )
             return False
         self.state["plan_escalations"] = self.state.get("plan_escalations", 0) + 1
-        self.state["code_revisions"] = 0
+        self.state["code_revisions"] = self.state["plan_revisions"] = 0
         self.state["state"] = "DEVELOPING_PLAN"
         if self.requirements_path.exists():
             with open(self.requirements_path, "a", encoding="utf-8") as f:
