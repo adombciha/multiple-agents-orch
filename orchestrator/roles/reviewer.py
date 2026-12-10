@@ -345,7 +345,9 @@ Return the verdict and concise feedback using the supplied JSON schema."""
         self.orchestrator.escalate_developer_backend()
         rd_role = self.orchestrator.state.get("last_developer_role", "developer_senior")
         rd_level = rd_role.rsplit("_", 1)[-1]
-        rd_backend = self.orchestrator.get_backend(rd_role)
+        rd_backend = self.orchestrator.delivered_backend(
+            rd_role, self.orchestrator.get_backend(rd_role)
+        )
         scoring.record_worker_event(
             self.orchestrator, "rd", rd_level, rd_backend, rd_role, -0.5
         )
