@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- `set-backend <role> <backend>` only wrote `backends`, while model calls follow `role_model_routes`, which every role has by default, so `set-backend reviewer agy` still called `codex`. The command now also sets the role's routes to the chosen backend only, keeping any pinned model already listed for it. Routes to other backends are removed, so the role no longer falls back to them.
 - A Manager re-plan after QA, Reviewer or Developer limits were exhausted now resets `plan_revisions` along with `code_revisions`. A run whose first plan had used all `max_revisions` Architect rounds used to pause for the owner on the new plan's first rejection, and the Manager was also given the old `reviewer_output.md` as previous plan review feedback.
 - A request such as `Only modify ./app.py` no longer pauses the workflow with `Generated requirements omitted explicit deliverables: app.py` when the requirements name the file as `./app.py`. The check now ignores a leading `./` on both sides, so `./app.py` and `app.py` count as the same file; `src/app.py` and `app.py` still differ.
 - A `tmux kill-session` that timed out or could not start after the vendor quota probe (`vendor_quota_check_enabled`) raised out of the probe and failed the Developer retry step. The probe now keeps its result and logs a warning with the name of the `quota_check_*` session that may be left running (issue #121).
