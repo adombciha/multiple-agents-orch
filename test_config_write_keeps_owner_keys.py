@@ -122,7 +122,10 @@ def test_set_backend_single_role_to_default_keeps_shortcut(
 
     _run(tmp_path, monkeypatch, "set-backend", "reviewer", "codex")
 
-    assert _on_disk(app) == {"backends": {"developer": "codex", "reviewer": "codex"}}
+    assert _on_disk(app) == {
+        "backends": {"developer": "codex", "reviewer": "codex"},
+        "role_model_routes": {"reviewer": [["codex", "auto"]]},
+    }
     reloaded = _load(tmp_path)
     assert reloaded.get_backend("developer_junior") == "codex"
     assert reloaded.get_backend("reviewer") == "codex"
