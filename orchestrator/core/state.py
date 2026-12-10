@@ -143,6 +143,11 @@ def delivery_snapshot_id(snapshot: dict) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+_DIFF_CHECK_FAILURE = re.compile(
+    r"Git delivery check failed for (?:-c \S+ )?diff --check "
+)
+
+
 class AgentOrchestrator:
 
     def __init__(self, workspace: Path):
@@ -1008,6 +1013,19 @@ class AgentOrchestrator:
             return output
         return output.partition("stdout:\n")[2].partition("\nstderr:")[0]
 
+    def _check_diff_whitespace(self, baseline: str, cwd: Path) -> None:
+        """`git diff --check` with the repository's core.whitespace plus cr-at-eol: a
+        file the Developer kept in CRLF has a line terminator, not trailing whitespace.
+        """
+        code, output = self.run_command(
+            ["git", "config", "--get", "core.whitespace"], cwd=cwd
+        )
+        configured = self._git_stdout(output).strip() if code == 0 else ""
+        rules = ",".join(filter(None, [configured, "cr-at-eol"]))
+        self._checked_git_output(
+            ["-c", f"core.whitespace={rules}", "diff", "--check", baseline], cwd
+        )
+
     def _checked_git_output(self, args: list[str], cwd: Path) -> str:
         code, output = self.run_command(["git", *args], cwd=cwd)
         if code != 0:
@@ -1154,7 +1172,7 @@ class AgentOrchestrator:
             and not any(path.startswith(f"{internal}/") for internal in internal_paths)
         ]
         try:
-            self._checked_git_output(["diff", "--check", baseline], source_cwd)
+            self._check_diff_whitespace(baseline, source_cwd)
         except RuntimeError as error:
             if self.queue_delivery_content_repair(error):
                 raise DeliveryRepairQueued(
@@ -1190,7 +1208,7 @@ class AgentOrchestrator:
 
     def queue_delivery_content_repair(self, error: Exception) -> bool:
         message = str(error)
-        if not message.startswith("Git delivery check failed for diff --check "):
+        if not _DIFF_CHECK_FAILURE.match(message):
             return False
         paths = list(
             dict.fromkeys(
