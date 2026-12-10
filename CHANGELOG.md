@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- A Manager re-plan after QA, Reviewer or Developer limits were exhausted now resets `plan_revisions` along with `code_revisions`. A run whose first plan had used all `max_revisions` Architect rounds used to pause for the owner on the new plan's first rejection, and the Manager was also given the old `reviewer_output.md` as previous plan review feedback.
 - A request such as `Only modify ./app.py` no longer pauses the workflow with `Generated requirements omitted explicit deliverables: app.py` when the requirements name the file as `./app.py`. The check now ignores a leading `./` on both sides, so `./app.py` and `app.py` count as the same file; `src/app.py` and `app.py` still differ.
 - A `tmux kill-session` that timed out or could not start after the vendor quota probe (`vendor_quota_check_enabled`) raised out of the probe and failed the Developer retry step. The probe now keeps its result and logs a warning with the name of the `quota_check_*` session that may be left running (issue #121).
 - A Developer task completed on the first attempt now scores the backend that returned the response, not the configured one. After a route fallback, a quota cooldown or the codex → agy → Ollama fallbacks, a paid vendor that had failed (for example with a 429) was credited with a job and a higher rating while the Ollama staff who did the work got nothing, or the other way round. These scores are saved in `config.json` and affect vendor hiring.
