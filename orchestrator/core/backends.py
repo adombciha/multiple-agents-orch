@@ -1360,6 +1360,23 @@ def _tmux_wait_stable(
     return last
 
 
+def _tmux_kill_session(session: str) -> None:
+    """Best-effort cleanup of a scratch tmux session; a failure is logged so a leftover session stays visible."""
+    from orchestrator.core.state import log_warning
+
+    try:
+        subprocess.run(
+            ["tmux", "kill-session", "-t", session],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log_warning(
+            f"Could not kill tmux session {session} after the quota probe: {exc}"
+        )
+
+
 def _probe_vendor_quota_pane(
     binary: str,
     command: str,
@@ -1423,12 +1440,7 @@ def _probe_vendor_quota_pane(
     except (OSError, subprocess.SubprocessError):
         return None
     finally:
-        subprocess.run(
-            ["tmux", "kill-session", "-t", session],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
+        _tmux_kill_session(session)
 
 
 def parse_vendor_quota_pct(backend: str, pane: str) -> int | None:

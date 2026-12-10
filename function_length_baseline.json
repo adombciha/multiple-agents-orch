@@ -1,6 +1,6 @@
 {
   "orchestrator/core/acceptance.py::parse_criteria": 61,
-  "orchestrator/core/backends.py::_probe_vendor_quota_pane": 69,
+  "orchestrator/core/backends.py::_probe_vendor_quota_pane": 64,
   "orchestrator/core/backends.py::call_agy": 102,
   "orchestrator/core/backends.py::call_codex": 70,
   "orchestrator/core/backends.py::call_ollama": 77,
