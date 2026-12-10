@@ -112,3 +112,12 @@ def missing_target_files(
             if not any((base / path).exists() for base in bases):
                 missing[path] = None
     return list(missing)
+
+
+def write_text_keeping_crlf(path: Path, text: str) -> None:
+    """Write text; keep CRLF endings when the existing file uses only CRLF."""
+    raw = path.read_bytes() if path.is_file() else b""
+    crlf = b"\n" in raw and raw.count(b"\r\n") == raw.count(b"\n")
+    if crlf:
+        text = text.replace("\r\n", "\n")  # avoid \r\r\n from CRLF model output
+    path.write_text(text, encoding="utf-8", newline="\r\n" if crlf else None)
