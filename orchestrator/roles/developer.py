@@ -1731,7 +1731,7 @@ class DeveloperAgent(BaseAgent):
                     self.orchestrator,
                     "rd",
                     effective_level,
-                    backend,
+                    self.orchestrator.delivered_backend(effective_role, backend),
                     effective_role,
                     1.0,
                 )
