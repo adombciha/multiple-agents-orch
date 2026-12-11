@@ -480,10 +480,10 @@ class GuiService:
                 raise RuntimeError(
                     "A task is already running or waiting for a decision."
                 )
-            if self.orchestrator.state_path.exists() and not archive_previous_run(
-                self.orchestrator
-            ):
-                raise RuntimeError("The previous workflow could not be archived.")
+            if self.orchestrator.state_path.exists():
+                self._load()  # a fresh GUI would archive and record with default config
+                if not archive_previous_run(self.orchestrator):
+                    raise RuntimeError("The previous workflow could not be archived.")
             if self.orchestrator.ai_dir.exists():
                 self.orchestrator.clear_run_artifacts()
             self.orchestrator.init_project()
@@ -615,7 +615,12 @@ class GuiService:
                     raise RuntimeError(
                         "Only a failed workflow can be sent back to planning here."
                     )
-                clear_run_state(self.orchestrator, "PLANNING", discard_worktree=True)
+                clear_run_state(
+                    self.orchestrator,
+                    "PLANNING",
+                    discard_worktree=True,
+                    reason="reject" if keep_request else "reset",
+                )
                 if not keep_request and self.orchestrator.request_path.exists():
                     self.orchestrator.request_path.unlink()
                 self.orchestrator.save_state()

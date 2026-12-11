@@ -6089,7 +6089,9 @@ def test_reset_keeps_state_when_worktree_cleanup_fails(
     )
 
     with pytest.raises(RuntimeError, match="run state was preserved"):
-        orchestrator_main.clear_run_state(initialized_orchestrator, "PLANNING")
+        orchestrator_main.clear_run_state(
+            initialized_orchestrator, "PLANNING", reason="reset"
+        )
 
     assert initialized_orchestrator.state == before
 
@@ -8685,7 +8687,9 @@ def test_reset_recovers_from_unknown_state(tmp_path, no_git):
     app = _unknown_state_app(tmp_path)
     app.load_config_and_state()
 
-    orchestrator_main.clear_run_state(app, "PLANNING", discard_worktree=True)
+    orchestrator_main.clear_run_state(
+        app, "PLANNING", discard_worktree=True, reason="reset"
+    )
 
     assert app.state["state"] == "PLANNING"
 

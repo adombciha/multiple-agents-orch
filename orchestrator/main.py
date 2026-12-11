@@ -12,7 +12,7 @@ from pathlib import Path
 
 import requests
 
-from orchestrator.core import acceptance, ollama_endpoint, scoring
+from orchestrator.core import acceptance, ollama_endpoint, role_memory, scoring
 from orchestrator.core.config import DEFAULT_AGY_SELECTOR
 from orchestrator.core.state import (
     AgentOrchestrator,
@@ -96,10 +96,13 @@ def clear_run_state(
     target_state: str,
     *,
     discard_worktree: bool = False,
+    reason: str,
 ) -> None:
     """Shared by `reset` and `reject`: wipe revision and re-plan counters, staffing,
     any pending owner pause and the worktree so a run starts over from `target_state`.
-    Keeps the request prompt; callers decide whether to clear it."""
+    Keeps the request prompt; callers decide whether to clear it.
+    `reason` ("reject" or "reset") decides the recorded outcome; only a reject
+    starts a new attempt number."""
     if (
         orchestrator.cleanup_worktree(
             merge=False, **({"discard": True} if discard_worktree else {})
@@ -107,8 +110,17 @@ def clear_run_state(
         is False
     ):
         raise RuntimeError("Git worktree cleanup failed; run state was preserved.")
+    role_memory.record_outcome(orchestrator, orchestrator.state, reason)
+    if reason == "reject":
+        orchestrator.state["run_attempt"] = (
+            int(orchestrator.state.get("run_attempt", 1)) + 1
+        )
     orchestrator.clear_pause_request()
     orchestrator.state["state"] = target_state
+    _reset_run_fields(orchestrator)
+
+
+def _reset_run_fields(orchestrator: AgentOrchestrator) -> None:
     orchestrator.state["plan_revisions"] = 0
     orchestrator.state["code_revisions"] = 0
     orchestrator.state["plan_escalations"] = 0
@@ -212,6 +224,7 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
             log_error(f"Cannot archive/start before worktree cleanup: {error}")
             return False
 
+    role_memory.record_outcome(orchestrator, previous_state, "start")
     sources = [
         orchestrator.state_path,
         orchestrator.request_path,
@@ -232,7 +245,10 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
     existing = [path for path in sources if path.exists()]
     if not existing:
         return True
+    return _archive_run_files(orchestrator, existing)
 
+
+def _archive_run_files(orchestrator: AgentOrchestrator, existing: list[Path]) -> bool:
     try:
         hashes = {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -961,6 +977,7 @@ def new_run_state(*, image_paths=(), research=False, ollama_reachable=True) -> d
         "research_roles": ["sales", "ra"] if research else [],
         "ollama_reachable": ollama_reachable,
         "run_id": uuid.uuid4().hex,
+        "run_attempt": 1,
     }
 
 
@@ -1248,7 +1265,9 @@ def _cmd_continue(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
-        clear_run_state(orchestrator, "PLANNING", discard_worktree=True)
+        clear_run_state(
+            orchestrator, "PLANNING", discard_worktree=True, reason="reject"
+        )
         orchestrator.save_state()
         log_success(
             "Project sent back to PLANNING; the original request prompt was kept."
@@ -1265,7 +1284,7 @@ def _cmd_reject(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 def _cmd_reset(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
-        clear_run_state(orchestrator, args.state, discard_worktree=True)
+        clear_run_state(orchestrator, args.state, discard_worktree=True, reason="reset")
         if orchestrator.request_path.exists():
             orchestrator.request_path.unlink()
         orchestrator.save_state()
