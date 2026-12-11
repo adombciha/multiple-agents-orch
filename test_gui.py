@@ -1073,7 +1073,7 @@ def test_gui_reset_reuses_reset_logic_and_clears_saved_prompt(monkeypatch):
     result = service.reset()
 
     clear_run_state.assert_called_once_with(
-        service.orchestrator, "PLANNING", discard_worktree=True
+        service.orchestrator, "PLANNING", discard_worktree=True, reason="reset"
     )
     service.orchestrator.request_path.unlink.assert_called_once_with()
     service.orchestrator.save_state.assert_called_once_with()

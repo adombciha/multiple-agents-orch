@@ -26,7 +26,7 @@ def test_clear_run_state_restores_the_plan_escalation_budget(
     assert app.state["plan_escalations"] == 1
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
 
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
 
     assert app.state["plan_escalations"] == 0
     assert exhaust_code_revisions(app) is True
@@ -97,7 +97,7 @@ def test_multi_escalation_budget_is_fully_restored_after_clear_run_state(
     assert app.state["plan_escalations"] == 2
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
 
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
 
     assert app.state["plan_escalations"] == 0
     assert exhaust_code_revisions(app) is True
@@ -117,7 +117,7 @@ def test_legacy_state_without_plan_escalations_key_works_and_resets(
     assert "plan_escalations" not in app.state
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
 
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
 
     assert app.state["plan_escalations"] == 0
 
@@ -142,7 +142,7 @@ def test_worktree_cleanup_failure_preserves_plan_escalations(
     monkeypatch.setattr(AgentOrchestrator, "cleanup_worktree", Mock(return_value=False))
 
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
 
     assert app.state["plan_escalations"] == 1
     assert (

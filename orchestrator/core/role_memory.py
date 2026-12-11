@@ -50,3 +50,36 @@ def record_event(
             time.time(),
         ),
     )
+
+
+def derive_outcome(state: dict, reason: str) -> str:
+    """How an attempt ended; reason is "reject", "reset" or "start" (a new run)."""
+    if state.get("workflow_mode") == "research":
+        return "research"
+    if state.get("state") == "FAILED":
+        return "failed"
+    if reason == "start":
+        delivered = (state.get("delivery") or {}).get("delivered")
+        return "completed" if delivered else "abandoned"
+    return "rejected" if reason == "reject" else "abandoned"
+
+
+def record_outcome(orchestrator, state: dict, reason: str) -> None:
+    """Record the attempt once; the UNIQUE key ignores a repeated reset or start."""
+    run_id = state.get("run_id")
+    if not run_id:
+        return
+    brain.write(
+        orchestrator,
+        "INSERT OR IGNORE INTO attempts (ai_dir, run_id, attempt, outcome,"
+        " recorded_at, decision_ids, learned_enabled) VALUES (?,?,?,?,?,?,?)",
+        (
+            str(orchestrator.ai_dir),
+            run_id,
+            int(state.get("run_attempt", 1)),
+            derive_outcome(state, reason),
+            time.time(),
+            "[]",
+            0,
+        ),
+    )

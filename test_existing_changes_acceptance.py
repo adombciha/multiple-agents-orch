@@ -296,7 +296,7 @@ def test_reset_revokes_acceptance_and_preview(acceptance_app, monkeypatch):
     preview = app.present_existing_changes()
     app.accept_existing_changes(preview["id"])
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
-    clear_run_state(app, "PLANNING")
+    clear_run_state(app, "PLANNING", reason="reset")
     assert "existing_changes_acceptance" not in app.state
     assert "owner_acceptance_preview" not in app.state
     assert "owner_acceptance_pending" not in app.state

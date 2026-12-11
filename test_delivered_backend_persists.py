@@ -87,7 +87,7 @@ def test_reset_clears_delivery_record(initialized_orchestrator):
     app = initialized_orchestrator
     _deliver(app, "ollama")
 
-    clear_run_state(app, "PLANNING")
+    clear_run_state(app, "PLANNING", reason="reset")
 
     assert "delivered_backends" not in app.state
     assert app.delivered_backend(ROLE, "codex") == "codex"
