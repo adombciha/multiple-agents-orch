@@ -922,27 +922,47 @@
 
 ### 步驟 13：每個任務的結果紀錄（`task_result`）
 
-- **前置**：步驟 2（用到 `record_outcome`）。這一步可以排在步驟 2 之後的任何位置；越早合併，員工升遷報告（`concepts_brief.md` 的 v1）越早有樣本。
-- **目的**：記下「哪個任務由哪一級、哪個後端與模型交付，結果如何」。角色記憶的 `attempts` 一次嘗試只有一列，`delivered_backends` 每個角色只留最後一筆，`llm_usage.jsonl` 沒有任務，都回答不了這個問題。
+- **前置**：步驟 2（用到 `record_outcome`）。這一步可以排在步驟 2 之後的任何位置；越早合併，員工升遷報告（設計中，`docs/designs/staff-promotion.md`）越早有樣本。
+- **目的**：記下「哪個任務先由哪一級、哪個後端與模型負責，最後由誰交付，結果如何」。角色記憶的 `attempts` 一次嘗試只有一列，`delivered_backends` 每個角色只留最後一筆，`llm_usage.jsonl` 沒有任務，都回答不了這個問題。
 - **`orchestrator/core/state.py`**：
   - 新增 `_actual_model(self, backend, model) -> str`：內容是 state.py:2147-2151 與 state.py:2164-2168 重複的 model 運算式；兩處 `record_call` 改用它。`_call_with_usage`（baseline 60）因此變短，下一行的改動不會讓它變長。
   - `_record_delivery`（state.py:2183）新增參數 `model`；state.py:2175 的呼叫傳入 `self._actual_model(backend, model)`。ollama 路由傳進來的 `model` 若是 `auto` 而不是實際模型名稱，要改傳實際解析出的模型。
   - `_record_delivery` 在 `role` 以 `developer_` 開頭、而且 `state["active_task_id"]` 有值時，另外寫入 `state.setdefault("task_deliveries", {})[task_id] = [run_id, role, backend, model]`。同一個任務重試時以最後一次成功的呼叫為準。
-- **`orchestrator/main.py`**：`RESET_DROPPED_STATE_KEYS`（main.py:85）加上 `task_deliveries`，跟 `delivered_backends` 一起在重設時清掉。結局在重設之前記錄，所以不受影響。
-- **`orchestrator/core/role_memory.py`**：`record_outcome` 寫入結局後，對 `state["tasks"]` 裡每個 `status == "completed"` 的任務記一筆 `task_result` 事件（家族 developer，`key` 是任務 id，`files` 是 `target_files`）。`detail` 是 JSON：
+  - **第一條路由（`first_route`）**：記下每個任務第一次排定的路由，失敗、被轉上級、被救火也都算在它身上。
+    - 在 `call_role_model_routes`（baseline 405）裡，把 state.py:2367-2371（`contract_failures = (...)` 五行）搬到新方法 `_start_task_routes(self, task_id, role, effective_routes) -> dict`，原處改成一行呼叫，函式淨少 4 行。
+    - `_start_task_routes` 先照原本的邏輯回傳 `contract_failures`。另外在 `task_id` 有值、`role` 以 `developer_` 開頭、`effective_routes` 不是空的時候，寫入 `state.setdefault("task_first_routes", {})[task_id] = [run_id, role, backend, model, time.time()]`，`backend`、`model` 取 `effective_routes[0]`。
+    - 只在這個任務還沒有紀錄、或紀錄的 `run_id` 跟目前不同時寫入。同一次 run 裡之後的呼叫（重試、被轉上級、被救火）都不覆寫。
+    - 這時 router 的排序和救火覆寫都已套用，ollama 的模型也已經是具體名稱。額度冷卻的路由要到後面的迴圈才被跳過，所以 agy 額度用完時，`first_route` 仍是 agy。
+- **`orchestrator/roles/developer.py`**：拆分任務時（developer.py:1320）讓子任務繼承母任務紀錄的那個 tuple 加上 `"task_first_routes"`。
+- **`orchestrator/main.py`**：`RESET_DROPPED_STATE_KEYS`（main.py:85）加上 `task_deliveries`、`task_first_routes`，跟 `delivered_backends` 一起在重設時清掉。結局在重設之前記錄，所以不受影響。
+- **`orchestrator/core/role_memory.py`**：`record_outcome` 寫入結局後，對 `state["tasks"]` 裡每個在 `task_first_routes` 有紀錄、而且 `run_id` 相符的任務記一筆 `task_result` 事件（家族 developer，`key` 是任務 id，`files` 是 `target_files`）。沒有完成的任務也要記，失敗才會留在分母裡。`detail` 是 JSON：
+  - `status`：任務的 `status`。
   - `planned_level`：任務的 `rd_level`。
+  - `complexity`：任務的 `complexity`（`routine`、`moderate`、`complex`）。
+  - `first_route`：`task_first_routes` 的紀錄，去掉 `run_id`，即 `[role, backend, model, time]`。
   - `role`、`backend`、`model`：`task_deliveries` 的紀錄（`run_id` 不符時為 null）。
   - `escalated`：任務出現在 `task_developer_promotions`。
   - `firefighted`：任務出現在 `task_backend_overrides`（`maybe_hire_vendor` 換給外包）。
   - `revisions`：`task["revisions"]`。
   - `fix_task`：任務 id 以 `FIX-QA`、`FIX-REV`、`HUMAN-REVIEW` 開頭。
   - QA 與 Reviewer 的結果是整次嘗試的，從同一次嘗試的事件和結局讀，不重複存在每一列。
+  - `detail` 的 JSON 要放得進 500 字元的上限：`first_route` 的時間取到秒，`model` 名稱超過 80 字元時截斷。
 - **測試** `test_role_memory_task_results.py`：
   - 一個由 `developer_junior` 經 ollama 完成、一次就過的任務：結局記錄後有一筆 `task_result`，`backend` 是 ollama，`model` 是實際模型名稱，`revisions` 是 0。
   - 被 `maybe_hire_vendor` 換給 agy 的任務：`firefighted` 為真，`backend` 是 agy。
   - 被 escalate 到 middle 的任務：`escalated` 為真，`role` 是 `developer_middle`。
   - `reset` 之後 `task_deliveries` 被清掉，但結局與 `task_result` 已經記下。
   - 上一個 run 的 `task_deliveries`（`run_id` 不同）不會被算進這一次。
+  - `first_route`：
+    - 由 junior 經 ollama 開始、被 escalate 到 middle 的任務：`first_route` 的角色仍是 `developer_junior`，`role` 是 `developer_middle`。
+    - 先走 ollama、再被 `maybe_hire_vendor` 換給 agy 的任務：`first_route` 的後端是 ollama。
+    - router 把 ollama 排在 agy 前面時：`first_route` 的後端是 ollama。
+    - agy 在額度冷卻中被跳過、由 ollama 完成時：`first_route` 的後端是 agy。
+    - 拆分出來的子任務繼承母任務的 `first_route`。
+    - 上一個 run 留下、`run_id` 不同的紀錄會被這次覆寫。
+  - 沒有完成的任務也有一筆 `task_result`，`status` 不是 `completed`。
+  - `detail` 有 `complexity`。
+  - `call_role_model_routes` 沒有變長（ratchet 通過）。
 
 ### Verification
 
