@@ -81,6 +81,44 @@ def test_collection_error_without_name_falls_back_to_classname(tmp_path):
     assert junit_report.failed_node_ids(xml) == [("tests.test_broken", "")]
 
 
+def test_collection_error_with_file_uses_the_file_as_node_id(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="tests.test_broken"'
+            ' file="tests/test_broken.py">'
+            '<error message="collection failure"/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [
+        ("tests/test_broken.py", "tests/test_broken.py")
+    ]
+
+
+def test_nested_collection_error_with_file_uses_the_file_as_node_id(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="tests.sub.test_b2"'
+            ' file="tests/sub/test_b2.py">'
+            '<error message="collection failure"/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [
+        ("tests/sub/test_b2.py", "tests/sub/test_b2.py")
+    ]
+
+
+def test_failing_test_with_empty_classname_keeps_its_name(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="test_x" file="t.py"><failure/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [("t.py::test_x", "t.py")]
+
+
 def test_report_without_failures_is_an_empty_list_not_none(tmp_path):
     xml = _write(
         tmp_path / "j.xml",
