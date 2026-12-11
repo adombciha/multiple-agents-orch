@@ -3,6 +3,7 @@
 ### Added
 
 - `brain.db` is upgraded to schema version 2 the first time it is opened, which adds the storage tables for role memory (issue #132, step 1 of `docs/designs/role-memory.md`), and the new `role_memory.record_event` appends events to them. No workflow step records events yet. The existing company memory, `brain search` and `brain prune` work as before. On a SQLite without the FTS5 trigram tokenizer (before 3.34) only the `role_memories_fts` search table is left out.
+- Role memory step 2 (issue #133): `reject`, `reset`, the web UI's retry-as-planning and reset actions, and the start of a new run now write how the previous attempt ended (`completed`, `rejected`, `failed`, `abandoned` or `research`) to the `attempts` table in `brain.db`, once per attempt. `reject` adds 1 to `state["run_attempt"]` and keeps the `run_id`. A failed write only logs a warning.
 
 ### Docs
 
@@ -23,6 +24,7 @@
 
 ### Fixed
 
+- Starting a new task from the web UI now loads the project's `config.json` before archiving the previous run. A freshly started GUI used the default settings for that step.
 - A `FILE_START` full rewrite now ends the file with exactly one newline (CRLF for an all-CRLF file or a CRLF reply). It used to write the file without a final newline, so the last line showed up in the diff as changed, marked as having no newline at end of file (issue #130).
 - A `FILE_START` reply that returned an existing Markdown file as it was counted as a change: the file was rewritten without its final newline and the write reported success. The comparison now ignores leading and trailing whitespace and CRLF/LF differences, so the file is left alone, the reply is rejected with `Skipping unchanged file response` and the Developer is asked again while retries remain.
 - Writing the delivery entry into a `CHANGELOG.md` whose line endings were all CRLF converted the whole file to LF, so one added line showed up as a rewrite of the owner's file. The entry is now written with CRLF kept. LF, new and mixed-ending files are written as before.
