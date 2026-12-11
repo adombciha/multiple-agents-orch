@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from orchestrator.core import acceptance, brain, roster, scoring
+from orchestrator.core import acceptance, brain, role_memory, roster, scoring
 from orchestrator.core.project_files import (
     missing_target_files,
     project_file_inventory,
@@ -1165,6 +1165,7 @@ class DeveloperAgent(BaseAgent):
         ).setdefault(task_id, {})
         signature = developer_error_signature(error)
         signatures[signature] = int(signatures.get(signature, 0)) + 1
+        role_memory.record_task_error(self.orchestrator, task, error)
         if signatures[signature] >= 3:
             feedback = (
                 f"Task {task_id} repeated the same Developer failure "
@@ -1180,11 +1181,6 @@ class DeveloperAgent(BaseAgent):
 
         self.orchestrator.escalate_developer_backend()
         self.orchestrator.maybe_hire_vendor(task)
-        brain.remember(
-            self.orchestrator,
-            "lesson",
-            f"Task {task['id']} ({task.get('description', '')[:200]}) failed and needed a retry: {error[:500]}",
-        )
         max_revisions = self.orchestrator.config.get("max_revisions", 2)
         revisions = int(task.get("revisions", 0))
         if revisions < max_revisions:

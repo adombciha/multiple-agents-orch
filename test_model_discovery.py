@@ -561,8 +561,11 @@ def test_discovery_pause_preserves_task_across_owner_continues_and_recovers(
     monkeypatch.setattr(backends, "run_model_cli", model_call)
     replan = Mock(side_effect=AssertionError("Discovery must not trigger replanning"))
     monkeypatch.setattr(app, "escalate_to_replan_or_pause", replan)
-    remember = Mock()
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", remember)
+    record_task_error = Mock()
+    monkeypatch.setattr(
+        "orchestrator.roles.developer.role_memory.record_task_error",
+        record_task_error,
+    )
     for now in (
         0,
         0,
@@ -585,7 +588,7 @@ def test_discovery_pause_preserves_task_across_owner_continues_and_recovers(
         assert apply_continue(app)
         assert app.state["state"] == "IMPLEMENTING"
     assert run.call_count == 3
-    remember.assert_not_called()
+    record_task_error.assert_not_called()
     replan.assert_not_called()
     model_call.assert_not_called()
     clock.return_value += cloud_routing.DISCOVERY_COOLDOWN
