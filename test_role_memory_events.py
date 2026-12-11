@@ -188,3 +188,96 @@ def test_no_run_id_records_nothing(initialized_orchestrator):
 
 def test_manager_no_longer_writes_meeting_memory():
     assert not hasattr(orchestrator.roles.manager, "brain")
+
+
+def _run_ids(app):
+    return brain.read(app, "SELECT run_id, family, event_type FROM memory_events")
+
+
+def test_owner_revise_from_manager_pause_records_plan_revised(tmp_path):
+    app = _plan_pause(tmp_path)
+    app.state.update(human_review_source="Manager", human_review_kind="review")
+
+    apply_review_decision(app, "revise")
+
+    assert _run_ids(app) == [("run-1", "manager", "plan_revised_by_owner")]
+    assert "human_review_source" not in app.state
+
+
+def test_architect_approval_records_no_event(initialized_orchestrator, monkeypatch):
+    app = initialized_orchestrator
+    _reject_plan(app, monkeypatch)
+    verdict = json.dumps({"status": "APPROVED", "feedback": []})
+    monkeypatch.setattr(app, "call_agent", Mock(return_value=verdict))
+
+    app.step_reviewing_plan()
+
+    assert _events(app) == []
+
+
+def test_owner_feedback_detail_is_the_validated_reason(tmp_path):
+    app = _plan_pause(tmp_path)
+
+    apply_review_decision(app, "revise", plan_feedback=f"  {FEEDBACK}\n")
+
+    feedback = [row for row in _events(app) if row[1] == "owner_feedback"]
+    assert feedback == [("manager", "owner_feedback", "", FEEDBACK)]
+
+
+def test_plan_feedback_with_pass_decision_records_nothing(tmp_path):
+    app = _plan_pause(tmp_path)
+
+    with pytest.raises(acceptance.AcceptanceError):
+        apply_review_decision(app, "pass", plan_feedback=FEEDBACK)
+
+    assert _events(app) == []
+    assert app.state["human_review_source"] == "Architect"
+
+
+def test_blank_plan_feedback_records_nothing(tmp_path):
+    app = _plan_pause(tmp_path)
+
+    with pytest.raises(acceptance.AcceptanceError):
+        acceptance.update_plan_feedback(app, "   ")
+
+    assert _events(app) == []
+
+
+@pytest.mark.parametrize(
+    ("ids", "reason"), [(["AC-99"], "Verify again"), (["AC-02"], "  ")]
+)
+def test_rejected_delivery_revise_records_nothing(
+    acceptance_app, ids, reason  # noqa: F811
+):
+    app = acceptance_app
+    app.state["run_id"] = "run-1"
+    run_qa(app, f"{TEST_NODE} PASSED [100%]")
+    snapshot_id = delivery_snapshot_id(show(app))
+
+    with pytest.raises(acceptance.AcceptanceError):
+        acceptance.revise(app, snapshot_id, ids, reason)
+
+    assert _events(app) == []
+
+
+def test_completed_step_writes_no_company_memory(tmp_path, monkeypatch):
+    from test_delivery_report_evidence import _setup
+
+    app = _setup(tmp_path, monkeypatch)
+    app.request_path.write_text("request", encoding="utf-8")
+    app.requirements_path.write_text("requirements", encoding="utf-8")
+    app.state["tasks"] = []
+    monkeypatch.setattr("orchestrator.core.acceptance.plan_rows", lambda state: [])
+    monkeypatch.setattr(app.manager, "call_manager", Mock(return_value="summary"))
+    monkeypatch.setattr(
+        app.assistant, "generate_meeting_memory", Mock(return_value="memory")
+    )
+    monkeypatch.setattr(app.assistant, "generate_changelog", Mock(return_value="- x"))
+    monkeypatch.setattr(app.manager, "_review_worker_weights", Mock())
+    monkeypatch.setattr(app.manager, "_show_delivery_preview", Mock())
+    monkeypatch.setattr(app.manager, "_merge_delivery", Mock())
+
+    app.manager.step_completed()
+
+    assert app.meeting_memory_path.read_text(encoding="utf-8")
+    assert brain.read(app, "SELECT kind FROM memories") == []
