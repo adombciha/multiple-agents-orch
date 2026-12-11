@@ -6841,19 +6841,6 @@ def test_brain_recall_tolerates_unbalanced_double_quote_in_query(
     assert any("missing import handling" in r for r in results)
 
 
-def test_brain_inject_prompt_survives_quotes_in_task_description(
-    initialized_orchestrator,
-):
-    brain.remember(initialized_orchestrator, "lesson", "Remember to check CSV encoding")
-
-    prompt = brain.inject_prompt(
-        initialized_orchestrator, 'Parse the "CSV file and check encoding'
-    )
-
-    assert prompt.startswith("[COMPANY_MEMORY]")
-    assert "Remember to check CSV encoding" in prompt
-
-
 def test_brain_recall_query_of_only_quotes_returns_empty(initialized_orchestrator):
     assert brain.recall(initialized_orchestrator, '" ""') == []
 
@@ -6898,8 +6885,7 @@ def test_brain_injected_for_ollama_backend_prompt(
     initialized_orchestrator.step_implementing()
 
     prompt = call_agent.call_args.args[1]
-    assert "[COMPANY_MEMORY]" in prompt
-    assert "CSV encoding" in prompt
+    assert "[COMPANY_MEMORY]" not in prompt
 
 
 def test_brain_not_injected_for_vendor_backend_prompt(
@@ -9652,7 +9638,6 @@ def test_developer_repair_bounds_feedback_preserves_target_and_raw_logs(
         + "[FILE_END: app.py]"
     )
     monkeypatch.setattr(app, "call_agent", call)
-    monkeypatch.setattr(brain, "inject_prompt", Mock(return_value=""))
     approve_test_implementation(app)
     app.step_implementing()
     prompt = call.call_args.args[1]

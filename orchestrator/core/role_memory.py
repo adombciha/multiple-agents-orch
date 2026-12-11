@@ -102,6 +102,13 @@ def _task_counts(state: dict) -> tuple[int, int]:
     return first_pass, counted
 
 
+def _decision_ids(orchestrator) -> str:
+    rows = brain.read(
+        orchestrator, "SELECT id FROM role_memories WHERE kind = 'decision' ORDER BY id"
+    )
+    return json.dumps([row[0] for row in rows])
+
+
 def record_outcome(orchestrator, state: dict, reason: str) -> None:
     """Record the attempt once; the UNIQUE key ignores a repeated reset or start."""
     run_id = state.get("run_id")
@@ -119,7 +126,7 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
             int(state.get("run_attempt", 1)),
             derive_outcome(state, reason),
             time.time(),
-            "[]",
+            _decision_ids(orchestrator),
             0,
             first_pass_tasks,
             counted_tasks,

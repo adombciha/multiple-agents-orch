@@ -131,7 +131,6 @@ def test_end_to_end_implementing_persists_delivery_and_qa_after_reload_penalizes
 ):
     app = implementation_app
     app.state["run_id"] = "run-e2e"
-    monkeypatch.setattr("orchestrator.roles.developer.brain.inject_prompt", Mock())
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"][ROLE] = [["codex", "auto"], ["ollama", "auto"]]
     monkeypatch.setattr(
