@@ -213,15 +213,17 @@ python3 orchestrator.py review reject
 
 ### New CLI commands
 
-| Command                              | Description                                                             |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| `weights`                            | 現在の internal staff trust weight を表示します。                       |
-| `weights set <role> <level> <value>` | weight を手動で上書きします。                                           |
-| `roster`                             | 今日利用可能な RD/QA role（staff と vendor）を表示します。              |
-| `vendors`                            | paid-vendor scorecard を表示します。                                    |
-| `brain search <query>`               | internal company memory を検索します。                                  |
-| `brain prune [--keep N]`             | 古い memory を削除し、最新の N 件だけを保持します。                     |
-| `brain report [--runs N]`            | 直近 N 回の attempt の role memory 指標と baseline の進捗を表示します。 |
+| Command                                                 | Description                                                                                              |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `weights`                                               | 現在の internal staff trust weight を表示します。                                                        |
+| `weights set <role> <level> <value>`                    | weight を手動で上書きします。                                                                            |
+| `roster`                                                | 今日利用可能な RD/QA role（staff と vendor）を表示します。                                               |
+| `vendors`                                               | paid-vendor scorecard を表示します。                                                                     |
+| `brain search <query>`                                  | internal company memory を検索します。                                                                   |
+| `brain prune [--keep N]`                                | 古い memory を削除し、最新の N 件だけを保持します。                                                      |
+| `brain report [--runs N]`                               | 直近 N 回の attempt の role memory 指標と baseline の進捗を表示します。                                  |
+| `brain list [--role R] [--kind K] [--status S] [--all]` | role memory を 1 行ずつ一覧表示します。retired は `--all` か `--status` を指定しない限り表示されません。 |
+| `brain show <id>`                                       | 1 件の role memory を、元のイベント、注入履歴、retire 理由とともに表示します。                           |
 
 ### New configuration keys
 
