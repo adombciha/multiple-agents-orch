@@ -828,6 +828,7 @@
 - **`orchestrator/core/state.py`**：`_call_with_usage`（state.py:2116，baseline 60）：
   - 把兩處幾乎一樣的 `record_call`（state.py:2143-2158 失敗、state.py:2160-2174 成功）和重複的 model 運算式，合併到新方法 `_record_usage(...)`。
   - `_record_usage` 同時呼叫 `telemetry.record_call` 和 `training_log.record_call`。
+  - 步驟 13 若已合併，model 運算式改用它新增的 `_actual_model`，不要再寫一份。
   - state.py:2141-2142 的 `LocalResourceBusy` 提早 raise 不記錄，維持原狀。
   - `_orchestrator_owned`（state.py:828）：排除 `brain-training.db` 和它的 `-journal`、`-wal`、`-shm`。兩個資料庫在同一個資料夾。
 - **`orchestrator/core/telemetry.py`**：telemetry.py:236 改成「Prompt/output content is stored only in the local brain-training.db.」。
@@ -918,6 +919,30 @@
   - 沒有 run 時，建立新的 PLANNING state，`request.md` 是需求文字。
   - 試用中的提醒被拒絕。
   - `start` 的既有行為不變（既有測試全部通過）。
+
+### 步驟 13：每個任務的結果紀錄（`task_result`）
+
+- **前置**：步驟 2（用到 `record_outcome`）。這一步可以排在步驟 2 之後的任何位置；越早合併，員工升遷報告（`concepts_brief.md` 的 v1）越早有樣本。
+- **目的**：記下「哪個任務由哪一級、哪個後端與模型交付，結果如何」。角色記憶的 `attempts` 一次嘗試只有一列，`delivered_backends` 每個角色只留最後一筆，`llm_usage.jsonl` 沒有任務，都回答不了這個問題。
+- **`orchestrator/core/state.py`**：
+  - 新增 `_actual_model(self, backend, model) -> str`：內容是 state.py:2147-2151 與 state.py:2164-2168 重複的 model 運算式；兩處 `record_call` 改用它。`_call_with_usage`（baseline 60）因此變短，下一行的改動不會讓它變長。
+  - `_record_delivery`（state.py:2183）新增參數 `model`；state.py:2175 的呼叫傳入 `self._actual_model(backend, model)`。ollama 路由傳進來的 `model` 若是 `auto` 而不是實際模型名稱，要改傳實際解析出的模型。
+  - `_record_delivery` 在 `role` 以 `developer_` 開頭、而且 `state["active_task_id"]` 有值時，另外寫入 `state.setdefault("task_deliveries", {})[task_id] = [run_id, role, backend, model]`。同一個任務重試時以最後一次成功的呼叫為準。
+- **`orchestrator/main.py`**：`RESET_DROPPED_STATE_KEYS`（main.py:85）加上 `task_deliveries`，跟 `delivered_backends` 一起在重設時清掉。結局在重設之前記錄，所以不受影響。
+- **`orchestrator/core/role_memory.py`**：`record_outcome` 寫入結局後，對 `state["tasks"]` 裡每個 `status == "completed"` 的任務記一筆 `task_result` 事件（家族 developer，`key` 是任務 id，`files` 是 `target_files`）。`detail` 是 JSON：
+  - `planned_level`：任務的 `rd_level`。
+  - `role`、`backend`、`model`：`task_deliveries` 的紀錄（`run_id` 不符時為 null）。
+  - `escalated`：任務出現在 `task_developer_promotions`。
+  - `firefighted`：任務出現在 `task_backend_overrides`（`maybe_hire_vendor` 換給外包）。
+  - `revisions`：`task["revisions"]`。
+  - `fix_task`：任務 id 以 `FIX-QA`、`FIX-REV`、`HUMAN-REVIEW` 開頭。
+  - QA 與 Reviewer 的結果是整次嘗試的，從同一次嘗試的事件和結局讀，不重複存在每一列。
+- **測試** `test_role_memory_task_results.py`：
+  - 一個由 `developer_junior` 經 ollama 完成、一次就過的任務：結局記錄後有一筆 `task_result`，`backend` 是 ollama，`model` 是實際模型名稱，`revisions` 是 0。
+  - 被 `maybe_hire_vendor` 換給 agy 的任務：`firefighted` 為真，`backend` 是 agy。
+  - 被 escalate 到 middle 的任務：`escalated` 為真，`role` 是 `developer_middle`。
+  - `reset` 之後 `task_deliveries` 被清掉，但結局與 `task_result` 已經記下。
+  - 上一個 run 的 `task_deliveries`（`run_id` 不同）不會被算進這一次。
 
 ### Verification
 
