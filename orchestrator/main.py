@@ -438,6 +438,35 @@ def apply_approve(
     return True
 
 
+def _queue_human_review_revision(orchestrator, reset_revisions: bool) -> None:
+    if reset_revisions:
+        orchestrator.state["code_revisions"] = 0
+    n = orchestrator.state.get("code_revisions", 0) + 1
+    orchestrator.state["code_revisions"] = n
+    orchestrator.state.setdefault("tasks", []).append(
+        {
+            "id": orchestrator.revision_task_id("HUMAN-REVIEW"),
+            "description": f"Implement human review revisions:\n{orchestrator.state.get('human_review_details', '')[:2000]}",
+            "target_files": orchestrator.relevant_target_files(
+                orchestrator.state.get("human_review_details", "")
+            ),
+            "status": "pending",
+            **orchestrator.fix_task_levels(),
+        }
+    )
+
+
+def _penalize_dissenting_qa(orchestrator) -> None:
+    role_memory.record_event(orchestrator, "qa", "verdict_overridden")
+    for qa_level in orchestrator.state.get("qa_dissenting_levels", []):
+        qa_role = f"qa_{qa_level}"
+        qa_backend = orchestrator.get_backend(qa_role)
+        scoring.record_worker_event(
+            orchestrator, "qa", qa_level, qa_backend, qa_role, -0.5
+        )
+        log_info(f"Recorded QA false-positive for qa_{qa_level} after owner override.")
+
+
 def apply_review_decision(
     orchestrator: AgentOrchestrator,
     decision: str,
@@ -476,32 +505,11 @@ def apply_review_decision(
                 dict.fromkeys(item for item in (feedback, latest) if item)
             )
             orchestrator.state["plan_revisions"] = 0
+            role_memory.record_event(orchestrator, "manager", "plan_revised_by_owner")
         else:
-            if reset_revisions:
-                orchestrator.state["code_revisions"] = 0
-            n = orchestrator.state.get("code_revisions", 0) + 1
-            orchestrator.state["code_revisions"] = n
-            orchestrator.state.setdefault("tasks", []).append(
-                {
-                    "id": orchestrator.revision_task_id("HUMAN-REVIEW"),
-                    "description": f"Implement human review revisions:\n{orchestrator.state.get('human_review_details', '')[:2000]}",
-                    "target_files": orchestrator.relevant_target_files(
-                        orchestrator.state.get("human_review_details", "")
-                    ),
-                    "status": "pending",
-                    **orchestrator.fix_task_levels(),
-                }
-            )
+            _queue_human_review_revision(orchestrator, reset_revisions)
     if decision == "pass" and orchestrator.state.get("human_review_source") == "QA":
-        for qa_level in orchestrator.state.get("qa_dissenting_levels", []):
-            qa_role = f"qa_{qa_level}"
-            qa_backend = orchestrator.get_backend(qa_role)
-            scoring.record_worker_event(
-                orchestrator, "qa", qa_level, qa_backend, qa_role, -0.5
-            )
-            log_info(
-                f"Recorded QA false-positive for qa_{qa_level} after owner override."
-            )
+        _penalize_dissenting_qa(orchestrator)
     if decision in {"pass", "revise", "accept-existing"}:
         orchestrator.clear_pause_request()
     if decision == "pass" and next_state == "IMPLEMENTING":

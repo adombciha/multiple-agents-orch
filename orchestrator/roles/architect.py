@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+from orchestrator.core import role_memory
 from orchestrator.roles.base_agent import BaseAgent
 
 ARCHITECT_REVIEW_SCHEMA = {
@@ -39,7 +40,6 @@ class ArchitectAgent(BaseAgent):
             log_header,
             log_info,
             log_success,
-            log_warning,
         )
 
         log_header("3. REVIEWING PLAN (Architect)")
@@ -97,22 +97,28 @@ class ArchitectAgent(BaseAgent):
             self.orchestrator.state["state"] = "IMPLEMENTING"
             self.orchestrator.save_state()
         else:
-            log_warning("Implementation plan REJECTED by Architect.")
-            self.orchestrator.escalate_developer_backend()
-            max_rev = self.orchestrator.config.get("max_revisions", 2)
-            if self.orchestrator.state["plan_revisions"] < max_rev:
-                self.orchestrator.state["plan_revisions"] += 1
-                self.orchestrator.state["state"] = "DEVELOPING_PLAN"
-                self.orchestrator.save_state()
-                log_info(
-                    f"Revising plan (Revision {self.orchestrator.state['plan_revisions']}/{max_rev})..."
-                )
-            else:
-                log_warning("Reached max plan revisions. Pausing for human review.")
-                self.orchestrator.pause_for_human_review(
-                    "Architect",
-                    review,
-                    "DEVELOPING_PLAN",
-                    "IMPLEMENTING",
-                    decision_kind="revise",
-                )
+            self._handle_plan_rejection(review)
+
+    def _handle_plan_rejection(self, review):
+        from orchestrator.core.state import log_info, log_warning
+
+        role_memory.record_event(self.orchestrator, "manager", "plan_rejected")
+        log_warning("Implementation plan REJECTED by Architect.")
+        self.orchestrator.escalate_developer_backend()
+        max_rev = self.orchestrator.config.get("max_revisions", 2)
+        if self.orchestrator.state["plan_revisions"] < max_rev:
+            self.orchestrator.state["plan_revisions"] += 1
+            self.orchestrator.state["state"] = "DEVELOPING_PLAN"
+            self.orchestrator.save_state()
+            log_info(
+                f"Revising plan (Revision {self.orchestrator.state['plan_revisions']}/{max_rev})..."
+            )
+        else:
+            log_warning("Reached max plan revisions. Pausing for human review.")
+            self.orchestrator.pause_for_human_review(
+                "Architect",
+                review,
+                "DEVELOPING_PLAN",
+                "IMPLEMENTING",
+                decision_kind="revise",
+            )

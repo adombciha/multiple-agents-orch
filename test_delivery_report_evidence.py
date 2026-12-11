@@ -64,7 +64,6 @@ def test_completed_report_changelog_uses_shared_baseline_evidence(
         app.assistant, "generate_meeting_memory", Mock(return_value="memory")
     )
     monkeypatch.setattr(app.assistant, "generate_changelog", changelog)
-    monkeypatch.setattr("orchestrator.roles.manager.brain.remember", Mock())
     monkeypatch.setattr(app.manager, "_review_worker_weights", Mock())
     monkeypatch.setattr(app.manager, "_show_delivery_preview", Mock())
     monkeypatch.setattr(app.manager, "_merge_delivery", Mock())
@@ -119,7 +118,6 @@ def test_waiting_for_delivery_uses_shared_baseline_for_report_memory_and_changel
     monkeypatch.setattr(app.manager, "call_manager", call_manager)
     monkeypatch.setattr(app.assistant, "generate_meeting_memory", meeting_memory)
     monkeypatch.setattr(app.assistant, "generate_changelog", changelog)
-    monkeypatch.setattr("orchestrator.roles.manager.brain.remember", Mock())
     monkeypatch.setattr(app.manager, "_review_worker_weights", Mock())
     monkeypatch.setattr(app, "create_delivery_preview", Mock())
 

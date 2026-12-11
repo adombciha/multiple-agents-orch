@@ -620,7 +620,6 @@ def test_gui_delivery_prepares_final_artifacts_before_presenting_snapshot(
     orchestrator.assistant.generate_meeting_memory = Mock(return_value="memory")
     orchestrator.assistant.generate_changelog = Mock(return_value="change")
     orchestrator.manager._review_worker_weights = Mock()
-    monkeypatch.setattr("orchestrator.roles.manager.brain.remember", Mock())
 
     present = orchestrator.present_delivery_preview
 
@@ -2914,7 +2913,6 @@ def test_http_delivery_blocks_operations_during_real_worker_phases(
         orchestrator.assistant.generate_meeting_memory = Mock(return_value="memory")
         orchestrator.assistant.generate_changelog = Mock(return_value="change")
         orchestrator.manager._review_worker_weights = Mock()
-        monkeypatch.setattr("orchestrator.roles.manager.brain.remember", Mock())
         orchestrator.run_to_end = orchestrator.step_waiting_for_delivery
         title = "正在準備交付資料"
     else:
