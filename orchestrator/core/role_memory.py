@@ -10,6 +10,7 @@ from orchestrator.core import brain
 FAMILIES = ("developer", "qa", "manager", "architect", "reviewer")
 _NO_FAMILY = frozenset({"assistant", "router"})
 MAX_DETAIL_CHARS = 500
+ROUTES_FAILED_PREFIX = "All configured routes failed"
 
 
 def family_of(role: str) -> str | None:
@@ -82,4 +83,20 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
             "[]",
             0,
         ),
+    )
+
+
+def record_task_error(orchestrator, task: dict, error: str) -> int | None:
+    """Record a Developer failure as a dev_error event; aggregated model-call failures are skipped."""
+    if str(error).startswith(ROUTES_FAILED_PREFIX):
+        return None
+    # Lazy import: state imports this module's callers, so a top-level import cycles.
+    from orchestrator.core.state import developer_error_key
+
+    return record_event(
+        orchestrator,
+        "developer",
+        "dev_error",
+        key=developer_error_key(error),
+        files=task.get("target_files") or (),
     )
