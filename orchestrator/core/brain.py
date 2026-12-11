@@ -8,17 +8,64 @@ from pathlib import Path
 MAX_CONTENT_CHARS = 4000
 MAX_INJECT_CHARS = 1500
 TOP_K = 3
+BUSY_TIMEOUT_MS = 5000
+SCHEMA_VERSION = 2
+
+# Role memory tables, see docs/designs/role-memory.md.
+_ROLE_MEMORY_TABLES_SQL = (
+    """CREATE TABLE IF NOT EXISTS role_memories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT NOT NULL, kind TEXT NOT NULL,
+        content TEXT NOT NULL, status TEXT NOT NULL, trigger_kind TEXT, trigger_key TEXT,
+        trigger_files TEXT NOT NULL DEFAULT '[]',
+        injected_attempts INTEGER NOT NULL DEFAULT 0, helped INTEGER NOT NULL DEFAULT 0,
+        not_helped INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL,
+        source_events TEXT NOT NULL DEFAULT '[]', retired_reason TEXT,
+        created_at REAL NOT NULL, updated_at REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS memory_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, ai_dir TEXT, run_id TEXT, attempt INTEGER,
+        family TEXT, event_type TEXT, key TEXT, files TEXT, detail TEXT, created_at REAL)""",
+    """CREATE TABLE IF NOT EXISTS memory_injections (
+        ai_dir TEXT, run_id TEXT, attempt INTEGER, memory_id INTEGER, first_seq INTEGER,
+        UNIQUE(ai_dir, run_id, attempt, memory_id))""",
+    """CREATE TABLE IF NOT EXISTS attempts (
+        ai_dir TEXT, run_id TEXT, attempt INTEGER, outcome TEXT, recorded_at REAL,
+        decision_ids TEXT DEFAULT '[]', learned_enabled INTEGER DEFAULT 0,
+        first_pass_tasks INTEGER, counted_tasks INTEGER,
+        UNIQUE(ai_dir, run_id, attempt))""",
+    """CREATE TABLE IF NOT EXISTS pending_retrospectives (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ai_dir TEXT, run_id TEXT, attempt INTEGER,
+        family TEXT, trigger_key TEXT, event_seqs TEXT DEFAULT '[]',
+        failed_tries INTEGER DEFAULT 0, created_family_attempt INTEGER)""",
+)
+_ROLE_MEMORIES_FTS_SQL = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS role_memories_fts USING fts5("
+    "content, content='role_memories', content_rowid='id', tokenize='trigram')"
+)
 
 
 def _db_path(orchestrator) -> Path:
     return orchestrator.workspace / orchestrator.config.get("brain_db", "brain.db")
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+        return
+    for statement in _ROLE_MEMORY_TABLES_SQL:
+        conn.execute(statement)
+    try:
+        conn.execute(_ROLE_MEMORIES_FTS_SQL)
+    except sqlite3.OperationalError:
+        pass  # SQLite < 3.34 has no trigram; the other tables must still work
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
 def _connect(orchestrator) -> sqlite3.Connection:
     conn = sqlite3.connect(_db_path(orchestrator))
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     conn.execute(
         "CREATE VIRTUAL TABLE IF NOT EXISTS memories USING fts5(kind UNINDEXED, content, created_at UNINDEXED)"
     )
+    _migrate(conn)
     return conn
 
 
@@ -26,6 +73,30 @@ def _warn(action: str, error: sqlite3.Error) -> None:
     from orchestrator.core.state import describe_error, log_warning
 
     log_warning(f"Company memory (brain) {action} failed: {describe_error(error)}")
+
+
+def write(orchestrator, sql: str, params: tuple = ()) -> int | None:
+    """Run one statement in its own short transaction; returns lastrowid, None on failure."""
+    try:
+        with closing(_connect(orchestrator)) as conn, conn:
+            return conn.execute(sql, params).lastrowid
+    except sqlite3.Error as error:
+        _warn("write", error)
+        return None
+
+
+def read(orchestrator, sql: str, params: tuple = ()) -> list[tuple]:
+    try:
+        with closing(_connect(orchestrator)) as conn:
+            return conn.execute(sql, params).fetchall()
+    except sqlite3.Error as error:
+        _warn("read", error)
+        return []
+
+
+def trigram_available(orchestrator) -> bool:
+    sql = "SELECT 1 FROM sqlite_master WHERE name = 'role_memories_fts'"
+    return bool(read(orchestrator, sql))
 
 
 def remember(orchestrator, kind: str, content: str) -> None:
