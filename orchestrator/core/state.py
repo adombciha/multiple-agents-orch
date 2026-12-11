@@ -1768,6 +1768,7 @@ class AgentOrchestrator:
         capture: bool = True,
         cwd: Path | None = None,
         progress_path: Path | None = None,
+        env: dict | None = None,
     ) -> tuple[int, str]:
         """Runs a subprocess command safety and returns (returncode, output)."""
         exec_cwd = cwd or self.agent_workspace()
@@ -1775,7 +1776,7 @@ class AgentOrchestrator:
         try:
             if progress_path is not None and capture:
                 result = self._run_command_with_progress(
-                    cmd, exec_cwd, timeout, progress_path
+                    cmd, exec_cwd, timeout, progress_path, env
                 )
             else:
                 result = subprocess.run(
@@ -1786,6 +1787,7 @@ class AgentOrchestrator:
                     errors="replace",  # text mode; undecodable bytes become U+FFFD
                     timeout=timeout,
                     check=False,
+                    env={**os.environ, **env} if env else None,
                 )
             output = ""
             if capture:
@@ -1809,7 +1811,7 @@ class AgentOrchestrator:
         except Exception as e:  # noqa: BLE001 - failure is returned to the caller as command output
             return -1, f"Error running command: {e}"
 
-    def _run_command_with_progress(self, cmd, cwd, timeout, progress_path):
+    def _run_command_with_progress(self, cmd, cwd, timeout, progress_path, env=None):
         """Publish test output without writing workflow state or acquiring another lock."""
         started = time.monotonic()
         self._test_progress = {
@@ -1831,7 +1833,7 @@ class AgentOrchestrator:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 errors="replace",  # text mode; bad bytes become U+FFFD
-                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+                env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
                 start_new_session=os.name == "posix",
             )
             while True:

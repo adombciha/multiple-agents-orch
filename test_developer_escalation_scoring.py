@@ -210,7 +210,6 @@ def test_qa_failure_escalates_ollama_staff_without_lookup(
         "call_agent",
         Mock(return_value="QA_STATUS: FAILED\napp.py: assertion failed."),
     )
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     before = app.config["worker_weights"]["rd"]["junior"]
 
     app.step_testing()

@@ -2,8 +2,9 @@
 
 ### Added
 
-- `brain.db` is upgraded to schema version 2 the first time it is opened, which adds the storage tables for role memory (issue #132, step 1 of `docs/designs/role-memory.md`), and the new `role_memory.record_event` appends events to them. No workflow step records events yet. The existing company memory, `brain search` and `brain prune` work as before. On a SQLite without the FTS5 trigram tokenizer (before 3.34) only the `role_memories_fts` search table is left out.
+- `brain.db` is upgraded to schema version 2 the first time it is opened, which adds the storage tables for role memory (issue #132, step 1 of `docs/designs/role-memory.md`), and the new `role_memory.record_event` appends events to them. The existing company memory, `brain search` and `brain prune` work as before. On a SQLite without the FTS5 trigram tokenizer (before 3.34) only the `role_memories_fts` search table is left out.
 - Role memory step 2 (issue #133): `reject`, `reset`, the web UI's retry-as-planning and reset actions, and the start of a new run now write how the previous attempt ended (`completed`, `rejected`, `failed`, `abandoned` or `research`) to the `attempts` table in `brain.db`, once per attempt. `reject` adds 1 to `state["run_attempt"]` and keeps the `run_id`. A failed write only logs a warning.
+- Role memory step 3 (issue #134): when the test command QA runs contains `pytest` and the project does not set junitxml itself, QA adds `--junitxml` (xunit1) through `PYTEST_ADDOPTS`, writing `junit.xml` in the run directory. Each failed node ID is recorded as a `test_failed` event, followed by one `junit_status` event (`ok`, `missing` or `environment`). The `Output:` section of `test_results.txt` then starts with a line showing the added options. QA no longer writes a `lesson` to company memory when verification fails.
 
 ### Docs
 

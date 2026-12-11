@@ -333,7 +333,6 @@ def test_qa_step_handles_non_utf8_test_output_and_git_diff(
     monkeypatch.setattr(app, "call_agent", call)
     monkeypatch.setattr(app, "escalate_developer_backend", Mock())
     monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
 
     app.step_testing()

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 from pathlib import Path
 
-from orchestrator.core import acceptance, brain, scoring
+from orchestrator.core import acceptance, junit_report, role_memory, scoring
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.base_agent import BaseAgent
@@ -301,6 +302,58 @@ def _penalize_developer(orchestrator, rd_level: str) -> None:
     scoring.record_worker_event(orchestrator, "rd", rd_level, backend, role, -0.5)
 
 
+def _record_junit_events(orchestrator, output: str, xml: Path) -> None:
+    """One test_failed event per failed node ID, then how the report went."""
+    status = "environment"
+    if not qa_environment_dependency(output):
+        failed = junit_report.failed_node_ids(xml)
+        status = "missing" if failed is None else "ok"
+        for node_id, test_file in failed or []:
+            role_memory.record_event(
+                orchestrator,
+                "developer",
+                "test_failed",
+                key=node_id,
+                files=(test_file,) if test_file else (),
+            )
+    role_memory.record_event(orchestrator, "developer", "junit_status", detail=status)
+
+
+def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
+    """Run the configured test command; returns (command, exit code, output)."""
+    from orchestrator.core.state import log_info
+
+    test_cmd = orchestrator.config.get("test_command", "git diff --stat")
+    if (
+        before is not None
+        and test_cmd == DEFAULT_CONFIG["test_command"]
+        and any(
+            item["kind"] == "pytest"
+            for item in orchestrator.state["acceptance_criteria"]
+        )
+    ):
+        test_cmd = test_cmd.removesuffix(" -q") + " -v"
+    log_info(f"Running test command: {test_cmd}")
+    xml = junit_report.xml_path(orchestrator)
+    xml.unlink(missing_ok=True)  # a stale report must never count for this run
+    env = junit_report.pytest_env(
+        orchestrator.agent_workspace(), test_cmd, os.environ, xml
+    )
+    note = ""
+    if env is not None:
+        note = f"[orchestrator] PYTEST_ADDOPTS={env['PYTEST_ADDOPTS']}\n"
+        log_info(note.strip())
+    code, output = orchestrator.run_command(
+        ["bash", "-c", test_cmd],
+        timeout=600,
+        capture=True,
+        progress_path=orchestrator.test_results_path,
+        env=env,
+    )
+    _record_junit_events(orchestrator, output, xml)
+    return test_cmd, code, note + output
+
+
 class QAAgent(BaseAgent):
 
     def step_testing(self):
@@ -348,23 +401,7 @@ class QAAgent(BaseAgent):
                 else f"Read {len(target_files)} Markdown target(s)."
             )
         else:
-            test_cmd = self.orchestrator.config.get("test_command", "git diff --stat")
-            if (
-                before is not None
-                and test_cmd == DEFAULT_CONFIG["test_command"]
-                and any(
-                    item["kind"] == "pytest"
-                    for item in self.orchestrator.state["acceptance_criteria"]
-                )
-            ):
-                test_cmd = test_cmd.removesuffix(" -q") + " -v"
-            log_info(f"Running test command: {test_cmd}")
-            code, output = self.orchestrator.run_command(
-                ["bash", "-c", test_cmd],
-                timeout=600,
-                capture=True,
-                progress_path=self.orchestrator.test_results_path,
-            )
+            test_cmd, code, output = _run_test_command(self.orchestrator, before)
 
         with open(self.orchestrator.test_results_path, "w", encoding="utf-8") as f:
             f.write(f"Command: {test_cmd}\nExit Code: {code}\nOutput:\n{output}")
@@ -677,11 +714,6 @@ class QAAgent(BaseAgent):
             log_warning("QA verification FAILED!")
             self.orchestrator.state["qa_dissenting_levels"] = sorted(
                 {level for _, level, report in qa_reports if not passed(report)}
-            )
-            brain.remember(
-                self.orchestrator,
-                "lesson",
-                f"QA verification failed (exit code {code}). Test output:\n{output[:500]}",
             )
             self.orchestrator.escalate_developer_backend()
             for rd_level in {

@@ -62,7 +62,6 @@ def _setup(tmp_path, monkeypatch, response):
     monkeypatch.setattr(app, "call_agent", call_agent)
     monkeypatch.setattr(app, "escalate_developer_backend", Mock())
     monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
     return app, worktree, prompts
 
@@ -194,7 +193,6 @@ def test_qa_combines_tracked_and_untracked_targets_without_duplicating_tracked_d
     monkeypatch.setattr(app, "call_agent", call_agent)
     monkeypatch.setattr(app, "escalate_developer_backend", Mock())
     monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
 
     app.step_testing()
@@ -349,7 +347,6 @@ def _configure_qa_mocks(app, monkeypatch, response):
     monkeypatch.setattr(app, "call_agent", call_agent)
     monkeypatch.setattr(app, "escalate_developer_backend", Mock())
     monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", Mock())
     return prompts
 

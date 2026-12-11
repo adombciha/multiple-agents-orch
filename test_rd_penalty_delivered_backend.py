@@ -99,7 +99,6 @@ def test_qa_failure_penalizes_ollama_staff_that_delivered_not_configured_codex(
         "call_agent",
         Mock(return_value="QA_STATUS: FAILED\napp.py: assertion failed."),
     )
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     before = app.config["worker_weights"]["rd"]["senior"]
 
     app.step_testing()
@@ -160,7 +159,6 @@ def _fail_in_qa(app, monkeypatch, assignments=None):
         "call_agent",
         Mock(return_value="QA_STATUS: FAILED\napp.py: assertion failed."),
     )
-    monkeypatch.setattr("orchestrator.roles.qa.brain.remember", Mock())
     app.step_testing()
 
 

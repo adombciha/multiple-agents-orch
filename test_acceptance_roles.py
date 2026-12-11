@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -142,6 +142,7 @@ def test_approved_plan_through_qa_and_review(
         timeout=600,
         capture=True,
         progress_path=app.test_results_path,
+        env=ANY,
     )
     assert [row["status"] for row in acceptance.rows(app)] == [status, "pending"]
     assert app.state["state"] == "REVIEWING_CODE"
