@@ -176,7 +176,6 @@ def implementation_app(initialized_orchestrator, monkeypatch):
         Mock(return_value=([("rd-senior-1", "senior")], {"T1": "rd-senior-1"})),
     )
     monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", Mock())
     monkeypatch.setattr(
         "requests.sessions.Session.request",
         Mock(side_effect=AssertionError("Unexpected network")),

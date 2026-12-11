@@ -278,7 +278,6 @@ def test_developer_retry_escalates_ollama_staff_without_lookup(
     http_calls, endpoint_calls = _spy_offline_http(monkeypatch)
     lookup = Mock(side_effect=AssertionError("no lookup for staff"))
     monkeypatch.setattr(app, "get_active_model_for_role", lookup)
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", Mock())
     before = app.config["worker_weights"]["rd"]["junior"]
 
     DeveloperAgent(app).retry_task_or_pause(task, "SyntaxError in app.py")

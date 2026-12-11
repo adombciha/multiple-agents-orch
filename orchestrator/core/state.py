@@ -56,9 +56,25 @@ class ImplementationApprovalError(RuntimeError):
     """A writable operation lacks matching persisted owner approval evidence."""
 
 
+_QUOTED_TEXT = re.compile(r"\"[^\"\n]*\"|(?<!\w)'[^'\n]*'|`[^`\n]*`")
+_PATH_TEXT = re.compile(
+    r"(?:[A-Za-z]:)?[\w.~-]*[\\/][\w.~\\/-]*|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{0,4}\b"
+)
+DEVELOPER_ERROR_KEY_CHARS = 120
+
+
+def developer_error_key(text: str) -> str:
+    """Readable trigger key: first line without quoted content, paths and digits."""
+    lines = str(text).splitlines()
+    first = lines[0] if lines else ""
+    first = _QUOTED_TEXT.sub('""', first)
+    first = _PATH_TEXT.sub("", first)
+    first = re.sub(r"\d+", "", first)
+    return " ".join(first.split())[:DEVELOPER_ERROR_KEY_CHARS]
+
+
 def developer_error_signature(error: str) -> str:
-    normalized = " ".join(re.sub(r"\d+", "", str(error)).split())
-    return hashlib.sha256(normalized[:160].encode("utf-8")).hexdigest()
+    return hashlib.sha256(developer_error_key(error).encode("utf-8")).hexdigest()
 
 
 class Colors:

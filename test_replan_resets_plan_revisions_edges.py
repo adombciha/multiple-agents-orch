@@ -327,7 +327,6 @@ def test_developer_repeated_error_signature_escalation_resets_plan_revisions(
     task = {"id": "T-SIG", "revisions": 0}
     monkeypatch.setattr(app, "escalate_developer_backend", Mock())
     monkeypatch.setattr(app, "maybe_hire_vendor", Mock())
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", Mock())
 
     for line_no in (12, 47, 99):
         app.developer.retry_task_or_pause(

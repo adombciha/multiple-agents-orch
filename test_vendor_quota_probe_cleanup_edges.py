@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-from unittest.mock import Mock
 
 import pytest
 
@@ -191,7 +190,6 @@ def test_developer_retry_task_or_pause_survives_kill_session_timeout(
         active_task_id="T-1",
         tasks=[task],
     )
-    monkeypatch.setattr("orchestrator.roles.developer.brain.remember", Mock())
 
     def handler(argv, _kwargs):
         subcmd = argv[1]
