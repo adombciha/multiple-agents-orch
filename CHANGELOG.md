@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- `brain.db` is upgraded to schema version 2 the first time it is opened, which adds the storage tables for role memory (issue #132, step 1 of `docs/designs/role-memory.md`), and the new `role_memory.record_event` appends events to them. No workflow step records events yet. The existing company memory, `brain search` and `brain prune` work as before. On a SQLite without the FTS5 trigram tokenizer (before 3.34) only the `role_memories_fts` search table is left out.
+
 ### Docs
 
 - `docs/workflow-fsm.md`, `docs/chairman-gui.md` and the Traditional Chinese software manual now describe `require_delivery_confirmation: false`: without acceptance criteria, an approved run completes and merges with no preview or confirmation (issue #67). `docs/litellm-telemetry.md` lists the `run_id` field and the `error_category` values, and `docs/hindsight-local-priority.md` no longer contains a personal home path. The operating guide explains how to turn confirmation off.
