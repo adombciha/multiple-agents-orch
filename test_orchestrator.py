@@ -980,6 +980,7 @@ def test_run_command_success_returns_stdout_and_stderr(
         errors="replace",
         timeout=1800,
         check=False,
+        env=None,
     )
 
 
