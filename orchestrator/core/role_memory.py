@@ -11,6 +11,9 @@ FAMILIES = ("developer", "qa", "manager", "architect", "reviewer")
 _NO_FAMILY = frozenset({"assistant", "router"})
 MAX_DETAIL_CHARS = 500
 ROUTES_FAILED_PREFIX = "All configured routes failed"
+BASELINE_ATTEMPTS = 20
+MEMORY_REPORT_NAME = "memory_report.md"
+_FIX_TASK_PREFIXES = ("FIX-QA", "FIX-REV", "HUMAN-REVIEW")
 
 
 def family_of(role: str) -> str | None:
@@ -65,15 +68,51 @@ def derive_outcome(state: dict, reason: str) -> str:
     return "rejected" if reason == "reject" else "abandoned"
 
 
+def completed_attempts(orchestrator) -> int:
+    """Attempts recorded for this workspace, research runs excluded."""
+    rows = brain.read(
+        orchestrator,
+        "SELECT COUNT(*) FROM attempts WHERE ai_dir = ? AND outcome != 'research'",
+        (str(orchestrator.ai_dir),),
+    )
+    return int(rows[0][0]) if rows else 0
+
+
+def learned_enabled(orchestrator) -> bool:
+    """Learned memory starts after the baseline, or when the owner overrides it."""
+    return (
+        completed_attempts(orchestrator) >= BASELINE_ATTEMPTS
+        or orchestrator.config.get("role_memory_baseline_override") is True
+    )
+
+
+def _task_counts(state: dict) -> tuple[int, int]:
+    """(first_pass, counted) completed tasks that wrote files, FIX/HUMAN-REVIEW tasks excluded."""
+    counted = first_pass = 0
+    for task in state.get("tasks") or ():
+        if (
+            not isinstance(task, dict)
+            or task.get("status") != "completed"
+            or not task.get("target_files")
+            or str(task.get("id", "")).startswith(_FIX_TASK_PREFIXES)
+        ):
+            continue
+        counted += 1
+        first_pass += int(task.get("revisions") or 0) == 0
+    return first_pass, counted
+
+
 def record_outcome(orchestrator, state: dict, reason: str) -> None:
     """Record the attempt once; the UNIQUE key ignores a repeated reset or start."""
     run_id = state.get("run_id")
     if not run_id:
         return
+    first_pass_tasks, counted_tasks = _task_counts(state)
     brain.write(
         orchestrator,
         "INSERT OR IGNORE INTO attempts (ai_dir, run_id, attempt, outcome,"
-        " recorded_at, decision_ids, learned_enabled) VALUES (?,?,?,?,?,?,?)",
+        " recorded_at, decision_ids, learned_enabled, first_pass_tasks, counted_tasks)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
         (
             str(orchestrator.ai_dir),
             run_id,
@@ -82,8 +121,14 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
             time.time(),
             "[]",
             0,
+            first_pass_tasks,
+            counted_tasks,
         ),
     )
+    # Lazy import: memory_report imports this module.
+    from orchestrator.core import memory_report
+
+    memory_report.write_report(orchestrator)
 
 
 def record_task_error(orchestrator, task: dict, error: str) -> int | None:

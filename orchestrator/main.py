@@ -12,7 +12,14 @@ from pathlib import Path
 
 import requests
 
-from orchestrator.core import acceptance, ollama_endpoint, role_memory, scoring
+from orchestrator import brain_cli
+from orchestrator.core import (
+    acceptance,
+    memory_report,
+    ollama_endpoint,
+    role_memory,
+    scoring,
+)
 from orchestrator.core.config import DEFAULT_AGY_SELECTOR
 from orchestrator.core.state import (
     AgentOrchestrator,
@@ -726,6 +733,49 @@ def set_pause_request(
     log_success("Pause requested; the workflow will stop after its current step.")
 
 
+_BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
+    "search": ("Search company memory", [(("query",), {})]),
+    "prune": (
+        "Prune old memories",
+        [
+            (
+                ("--keep",),
+                {
+                    "type": int,
+                    "default": 200,
+                    "help": "Number of most recent memories to keep (default: 200)",
+                },
+            )
+        ],
+    ),
+    "report": (
+        "Show role memory metrics and baseline progress",
+        [
+            (
+                ("--runs",),
+                {
+                    "type": int,
+                    "default": memory_report.DEFAULT_RUNS,
+                    "help": "Number of most recent attempts to show (default: 20)",
+                },
+            )
+        ],
+    ),
+}
+_LOCKED_BRAIN_SUBCOMMANDS = frozenset({"prune"})
+
+
+def _add_brain_parsers(subparsers) -> None:
+    brain_parser = subparsers.add_parser(
+        "brain", help="Inspect or prune the internal company memory"
+    )
+    brain_sub = brain_parser.add_subparsers(dest="brain_command")
+    for name, (help_text, arguments) in _BRAIN_SUBCOMMANDS.items():
+        sub = brain_sub.add_parser(name, help=help_text)
+        for flags, options in arguments:
+            sub.add_argument(*flags, **options)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Multi-Agent Orchestrator CLI")
     subparsers = parser.add_subparsers(dest="command", help="Sub-commands")
@@ -925,19 +975,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     subparsers.add_parser("vendors", help="Show the paid-vendor scorecard")
 
-    brain_parser = subparsers.add_parser(
-        "brain", help="Inspect or prune the internal company memory"
-    )
-    brain_sub = brain_parser.add_subparsers(dest="brain_command")
-    brain_search_parser = brain_sub.add_parser("search", help="Search company memory")
-    brain_search_parser.add_argument("query")
-    brain_prune_parser = brain_sub.add_parser("prune", help="Prune old memories")
-    brain_prune_parser.add_argument(
-        "--keep",
-        type=int,
-        default=200,
-        help="Number of most recent memories to keep (default: 200)",
-    )
+    _add_brain_parsers(subparsers)
 
     return parser
 
@@ -1448,20 +1486,11 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             "Project not initialized. Please run 'python3 orchestrator.py init' first."
         )
         return 1
-    from orchestrator.core import brain
-
-    if args.brain_command == "search":
-        results = brain.recall(orchestrator, args.query, limit=10)
-        if not results:
-            print("No matching memories.")
-        for item in results:
-            print(f"- {item}\n")
-    elif args.brain_command == "prune":
-        deleted = brain.prune(orchestrator, keep_last=args.keep)
-        log_success(f"Pruned {deleted} old memories; kept the most recent {args.keep}.")
-    else:
-        log_error("Specify a brain subcommand: search or prune.")
+    handler = brain_cli.HANDLERS.get(args.brain_command)
+    if handler is None:
+        log_error("Specify a brain subcommand: search, prune or report.")
         return 1
+    return handler(orchestrator, args)
 
 
 COMMAND_HANDLERS = {
@@ -1524,7 +1553,11 @@ def main():
     locked = (
         command in _LOCKED_COMMANDS
         or (command == "weights" and len(sys.argv) > 2 and sys.argv[2] == "set")
-        or (command == "brain" and len(sys.argv) > 2 and sys.argv[2] == "prune")
+        or (
+            command == "brain"
+            and len(sys.argv) > 2
+            and sys.argv[2] in _LOCKED_BRAIN_SUBCOMMANDS
+        )
     )
     if not locked:
         return _run_cli()

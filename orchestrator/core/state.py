@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
-from orchestrator.core import acceptance
+from orchestrator.core import acceptance, role_memory
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.base_agent import inject_ponytail_prompt
@@ -338,7 +338,7 @@ class AgentOrchestrator:
         )
 
     def _preserved_run_files(self) -> dict[Path, bytes]:
-        """Files that survive clear_run_artifacts: the config and the LLM usage log."""
+        """Files that survive clear_run_artifacts: the config, the LLM usage log and the memory report."""
         files: dict[Path, bytes] = {}
         name = self.config.get("llm_usage_log", "llm_usage.jsonl")
         if self.config_path.exists():
@@ -359,6 +359,9 @@ class AgentOrchestrator:
             and usage.resolve().is_relative_to(self.ai_dir.resolve())
         ):
             files[usage] = usage.read_bytes()
+        report = self.ai_dir / role_memory.MEMORY_REPORT_NAME
+        if report.is_file() and not report.is_symlink():
+            files[report] = report.read_bytes()
         return files
 
     def clear_run_artifacts(self):
