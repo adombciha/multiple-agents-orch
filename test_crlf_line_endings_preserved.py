@@ -71,10 +71,10 @@ def test_file_start_rewrite_of_crlf_file_keeps_crlf(initialized_orchestrator):
     path = _file(app, "app.py", CRLF_APP)
 
     _write(app, "app.py", _start("def a():\n    return 5"))
-    assert path.read_bytes() == b"def a():\r\n    return 5"
+    assert path.read_bytes() == b"def a():\r\n    return 5\r\n"
 
     _write(app, "app.py", _start("def a():\r\n    return 6", newline="\r\n"))
-    assert path.read_bytes() == b"def a():\r\n    return 6"
+    assert path.read_bytes() == b"def a():\r\n    return 6\r\n"
 
 
 def test_lf_and_new_files_stay_lf(initialized_orchestrator):

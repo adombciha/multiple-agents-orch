@@ -47,4 +47,4 @@ def test_fenced_file_block_still_writes_inner_content(initialized_orchestrator):
     ]
     assert (initialized_orchestrator.workspace / "app.py").read_text(
         encoding="utf-8"
-    ) == "value = 2"
+    ) == "value = 2\n"
