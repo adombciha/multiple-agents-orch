@@ -761,6 +761,22 @@ _BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
             )
         ],
     ),
+    "list": (
+        "List role memories (retired ones only with --all or --status)",
+        [
+            (("--role",), {"help": "Only this role family (e.g. qa, developer, all)"}),
+            (("--kind",), {"choices": ("decision", "lesson", "expertise")}),
+            (
+                ("--status",),
+                {"choices": ("pending_approval", "trial", "active", "retired")},
+            ),
+            (("--all",), {"action": "store_true", "help": "Include retired"}),
+        ],
+    ),
+    "show": (
+        "Show one role memory: source events, injections and retirement reason",
+        [(("id",), {"type": int})],
+    ),
 }
 _LOCKED_BRAIN_SUBCOMMANDS = frozenset({"prune"})
 
@@ -1488,7 +1504,7 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         return 1
     handler = brain_cli.HANDLERS.get(args.brain_command)
     if handler is None:
-        log_error("Specify a brain subcommand: search, prune or report.")
+        log_error("Specify a brain subcommand: search, prune, report, list or show.")
         return 1
     return handler(orchestrator, args)
 

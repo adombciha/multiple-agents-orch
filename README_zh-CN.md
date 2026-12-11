@@ -215,15 +215,17 @@ python3 orchestrator.py review reject
 
 ### New CLI commands
 
-| Command                              | Description                                    |
-| ------------------------------------ | ---------------------------------------------- |
-| `weights`                            | 显示当前 internal staff trust weights          |
-| `weights set <role> <level> <value>` | 手动覆盖一个 weight                            |
-| `roster`                             | 显示今天可用的 RD/QA roles（staff 和 vendors） |
-| `vendors`                            | 显示 paid-vendor scorecard                     |
-| `brain search <query>`               | 搜索 internal company memory                   |
-| `brain prune [--keep N]`             | 清理旧 memory，仅保留最近的 N 条               |
-| `brain report [--runs N]`            | 显示最近 N 次尝试的角色记忆指标与基准进度      |
+| Command                                                 | Description                                                             |
+| ------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `weights`                                               | 显示当前 internal staff trust weights                                   |
+| `weights set <role> <level> <value>`                    | 手动覆盖一个 weight                                                     |
+| `roster`                                                | 显示今天可用的 RD/QA roles（staff 和 vendors）                          |
+| `vendors`                                               | 显示 paid-vendor scorecard                                              |
+| `brain search <query>`                                  | 搜索 internal company memory                                            |
+| `brain prune [--keep N]`                                | 清理旧 memory，仅保留最近的 N 条                                        |
+| `brain report [--runs N]`                               | 显示最近 N 次尝试的角色记忆指标与基准进度                               |
+| `brain list [--role R] [--kind K] [--status S] [--all]` | 每行列出一条角色记忆；已退役的默认隐藏，加 `--all` 或 `--status` 才显示 |
+| `brain show <id>`                                       | 显示单条角色记忆的来源事件、注入记录与退役原因                          |
 
 ### New configuration keys
 

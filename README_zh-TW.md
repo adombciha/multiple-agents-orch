@@ -262,15 +262,17 @@ python3 orchestrator.py review reject
 
 ### New CLI commands
 
-| Command                              | Description                                  |
-| ------------------------------------ | -------------------------------------------- |
-| `weights`                            | 顯示目前 internal staff 的信任權重           |
-| `weights set <role> <level> <value>` | 手動覆寫權重                                 |
-| `roster`                             | 顯示今日可用的 RD/QA role（staff 與 vendor） |
-| `vendors`                            | 顯示 paid-vendor scorecard                   |
-| `brain search <query>`               | 搜尋 internal company memory                 |
-| `brain prune [--keep N]`             | 清理舊的 memory，只保留最近的 N 筆           |
-| `brain report [--runs N]`            | 顯示最近 N 次嘗試的角色記憶指標與基準進度    |
+| Command                                                 | Description                                                             |
+| ------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `weights`                                               | 顯示目前 internal staff 的信任權重                                      |
+| `weights set <role> <level> <value>`                    | 手動覆寫權重                                                            |
+| `roster`                                                | 顯示今日可用的 RD/QA role（staff 與 vendor）                            |
+| `vendors`                                               | 顯示 paid-vendor scorecard                                              |
+| `brain search <query>`                                  | 搜尋 internal company memory                                            |
+| `brain prune [--keep N]`                                | 清理舊的 memory，只保留最近的 N 筆                                      |
+| `brain report [--runs N]`                               | 顯示最近 N 次嘗試的角色記憶指標與基準進度                               |
+| `brain list [--role R] [--kind K] [--status S] [--all]` | 每行列出一筆角色記憶；已退役的預設隱藏，加 `--all` 或 `--status` 才顯示 |
+| `brain show <id>`                                       | 顯示單筆角色記憶的來源事件、注入紀錄與退役原因                          |
 
 ### New configuration keys
 

@@ -224,15 +224,17 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 
 ### New CLI commands
 
-| Command                              | Description                                                            |
-| ------------------------------------ | ---------------------------------------------------------------------- |
-| `weights`                            | Show current internal staff trust weights                              |
-| `weights set <role> <level> <value>` | Manually override a weight                                             |
-| `roster`                             | Show today's available RD/QA roles (staff and vendors)                 |
-| `vendors`                            | Show the paid-vendor scorecard                                         |
-| `brain search <query>`               | Search the internal company memory                                     |
-| `brain prune [--keep N]`             | Prune old memories, keeping only the most recent N                     |
-| `brain report [--runs N]`            | Show role-memory metrics and baseline progress for the last N attempts |
+| Command                                                 | Description                                                                                     |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `weights`                                               | Show current internal staff trust weights                                                       |
+| `weights set <role> <level> <value>`                    | Manually override a weight                                                                      |
+| `roster`                                                | Show today's available RD/QA roles (staff and vendors)                                          |
+| `vendors`                                               | Show the paid-vendor scorecard                                                                  |
+| `brain search <query>`                                  | Search the internal company memory                                                              |
+| `brain prune [--keep N]`                                | Prune old memories, keeping only the most recent N                                              |
+| `brain report [--runs N]`                               | Show role-memory metrics and baseline progress for the last N attempts                          |
+| `brain list [--role R] [--kind K] [--status S] [--all]` | List role memories, one per line; retired ones are hidden unless `--all` or `--status` is given |
+| `brain show <id>`                                       | Show one role memory with its source events, injections and retirement reason                   |
 
 ### New configuration keys
 
