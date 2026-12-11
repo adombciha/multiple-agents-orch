@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from orchestrator.core import acceptance
+from orchestrator.core import acceptance, role_memory
 from orchestrator.core.runlock import RunLock
 from orchestrator.core.state import (
     AgentOrchestrator,
@@ -46,6 +46,14 @@ from orchestrator.main import (
 )
 
 HOST = "127.0.0.1"
+REPORT_NAMES = {
+    "review": "人工審核報告",
+    "tests": "測試結果",
+    "qa": "QA 報告",
+    "final": "最終報告",
+    "plan": "實作計畫",
+    "memory": "記憶報告",
+}
 
 HTML = r"""<!doctype html>
 <html lang="en">
@@ -258,6 +266,7 @@ class GuiService:
             "qa": self.orchestrator.qa_report_path,
             "final": self.orchestrator.final_report_path,
             "plan": self.orchestrator.plan_path,
+            "memory": self.orchestrator.ai_dir / role_memory.MEMORY_REPORT_NAME,
         }
         return {
             name: path.read_text(encoding="utf-8", errors="replace")
@@ -1540,16 +1549,9 @@ def render_page(status: dict) -> str:
             )
             + "</div></li>"
         )
-    report_names = {
-        "review": "人工審核報告",
-        "tests": "測試結果",
-        "qa": "QA 報告",
-        "final": "最終報告",
-        "plan": "實作計畫",
-    }
     report_html = "".join(
         f'<details name="workflow-reports" data-report="{_safe_text(name)}" data-detail="report-{_safe_text(name)}">'
-        f"<summary>{_safe_text(report_names.get(name, name))}</summary>"
+        f"<summary>{_safe_text(REPORT_NAMES.get(name, name))}</summary>"
         f'<pre id="report-{_safe_text(name)}" tabindex="0">{_report_html(value)}</pre></details>'
         for name, value in reports.items()
         if value

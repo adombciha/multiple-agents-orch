@@ -208,18 +208,20 @@ python3 orchestrator.py review reject
 ### Internal company memory（brain）
 
 - Internal staff（Ollama backend のみ）は、failure の lessons と meeting summary を記録する sandbox 化された SQLite + FTS5 の「brain」database にアクセスできます。これらは RAG を使用して関連する future prompt に注入されます。Vendor prompt がこの memory を見ることはないため、company knowledge が sandbox の外に出ることはありません。
+- attempt が記録されるたびに、`.ai-company-*/` の `memory_report.md` が書き直されます（`brain.db` から model を呼ばずに計算した指標と baseline の進捗）。GUI の reports に表示され、新しい run を開始しても保持されます。
 - この database に write するのは固定された code hook だけです。model output が直接書き込まれることはなく、prompt injection による long-term memory の汚染を防ぎます。
 
 ### New CLI commands
 
-| Command                              | Description                                                |
-| ------------------------------------ | ---------------------------------------------------------- |
-| `weights`                            | 現在の internal staff trust weight を表示します。          |
-| `weights set <role> <level> <value>` | weight を手動で上書きします。                              |
-| `roster`                             | 今日利用可能な RD/QA role（staff と vendor）を表示します。 |
-| `vendors`                            | paid-vendor scorecard を表示します。                       |
-| `brain search <query>`               | internal company memory を検索します。                     |
-| `brain prune [--keep N]`             | 古い memory を削除し、最新の N 件だけを保持します。        |
+| Command                              | Description                                                             |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| `weights`                            | 現在の internal staff trust weight を表示します。                       |
+| `weights set <role> <level> <value>` | weight を手動で上書きします。                                           |
+| `roster`                             | 今日利用可能な RD/QA role（staff と vendor）を表示します。              |
+| `vendors`                            | paid-vendor scorecard を表示します。                                    |
+| `brain search <query>`               | internal company memory を検索します。                                  |
+| `brain prune [--keep N]`             | 古い memory を削除し、最新の N 件だけを保持します。                     |
+| `brain report [--runs N]`            | 直近 N 回の attempt の role memory 指標と baseline の進捗を表示します。 |
 
 ### New configuration keys
 

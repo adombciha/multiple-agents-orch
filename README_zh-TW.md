@@ -257,6 +257,7 @@ python3 orchestrator.py review reject
 ### Internal company memory（brain）
 
 - Internal staff（僅 Ollama backend）可存取 sandboxed SQLite + FTS5「brain」database，記錄 failure 的 lessons 和 meeting summaries，並透過 RAG 注入相關的後續 prompt。Vendor prompt 看不到這份 memory，因此 company knowledge 不會離開 sandbox。
+- 每記錄一次嘗試，就會重寫 `.ai-company-*/` 裡的 `memory_report.md`（指標與基準進度，從 `brain.db` 計算，不經過模型）。GUI 的報告區會顯示它，開始新 run 時也會保留。
 - 只有固定的 code hooks 會寫入此 database；model output 不會直接寫入，避免 prompt injection 污染長期 memory。
 
 ### New CLI commands
@@ -269,6 +270,7 @@ python3 orchestrator.py review reject
 | `vendors`                            | 顯示 paid-vendor scorecard                   |
 | `brain search <query>`               | 搜尋 internal company memory                 |
 | `brain prune [--keep N]`             | 清理舊的 memory，只保留最近的 N 筆           |
+| `brain report [--runs N]`            | 顯示最近 N 次嘗試的角色記憶指標與基準進度    |
 
 ### New configuration keys
 

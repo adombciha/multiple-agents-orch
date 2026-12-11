@@ -185,15 +185,15 @@ def record_call(
         return
 
 
-def _usage_records(orchestrator) -> tuple[list[dict], int]:
-    """Readable usage records of the current run (every record when the state has no valid run ID) and the number of unreadable lines."""
+def _usage_records(orchestrator, *, every_run: bool = False) -> tuple[list[dict], int]:
+    """Readable usage records of the current run (every record when the state has no valid run ID or every_run is set) and the number of unreadable lines."""
     try:
         # Undecodable bytes become U+FFFD so one bad line cannot sink the whole log.
         text = _usage_path(orchestrator).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return [], 0
 
-    run_id = current_run_id(orchestrator)
+    run_id = None if every_run else current_run_id(orchestrator)
     records = []
     skipped = 0
     for line in text.splitlines():

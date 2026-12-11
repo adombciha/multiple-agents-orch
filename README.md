@@ -219,18 +219,20 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 ### Internal company memory (brain)
 
 - Internal staff (Ollama backend only) have access to a sandboxed SQLite + FTS5 "brain" database that records lessons from failures and meeting summaries, injected back into relevant future prompts using RAG. Vendor prompts never see this memory, so company knowledge never leaves the sandbox.
+- Each recorded attempt rewrites `memory_report.md` in `.ai-company-*/` (metrics and baseline progress, computed from `brain.db` without a model call). The GUI shows it under reports, and it is kept when a new run starts.
 - Only fixed code hooks write to this database; model output is never written directly, which prevents prompt injection from poisoning long-term memory.
 
 ### New CLI commands
 
-| Command                              | Description                                            |
-| ------------------------------------ | ------------------------------------------------------ |
-| `weights`                            | Show current internal staff trust weights              |
-| `weights set <role> <level> <value>` | Manually override a weight                             |
-| `roster`                             | Show today's available RD/QA roles (staff and vendors) |
-| `vendors`                            | Show the paid-vendor scorecard                         |
-| `brain search <query>`               | Search the internal company memory                     |
-| `brain prune [--keep N]`             | Prune old memories, keeping only the most recent N     |
+| Command                              | Description                                                            |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| `weights`                            | Show current internal staff trust weights                              |
+| `weights set <role> <level> <value>` | Manually override a weight                                             |
+| `roster`                             | Show today's available RD/QA roles (staff and vendors)                 |
+| `vendors`                            | Show the paid-vendor scorecard                                         |
+| `brain search <query>`               | Search the internal company memory                                     |
+| `brain prune [--keep N]`             | Prune old memories, keeping only the most recent N                     |
+| `brain report [--runs N]`            | Show role-memory metrics and baseline progress for the last N attempts |
 
 ### New configuration keys
 
