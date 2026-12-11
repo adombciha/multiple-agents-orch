@@ -269,7 +269,6 @@ def test_end_to_end_implementing_fallback_to_qa_failure_penalizes_delivering_oll
     implementation_app, monkeypatch
 ):
     app = implementation_app
-    monkeypatch.setattr("orchestrator.roles.developer.brain.inject_prompt", Mock())
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"][ROLE] = [["codex", "auto"], ["ollama", "auto"]]
     assert app.get_backend(ROLE) == "codex"

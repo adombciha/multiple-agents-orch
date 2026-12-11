@@ -15,6 +15,7 @@ import requests
 from orchestrator import brain_cli
 from orchestrator.core import (
     acceptance,
+    memory_inject,
     memory_report,
     ollama_endpoint,
     role_memory,
@@ -777,8 +778,24 @@ _BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
         "Show one role memory: source events, injections and retirement reason",
         [(("id",), {"type": int})],
     ),
+    "remember": (
+        "Save an owner decision (injected into every backend of that role family)",
+        [
+            (("text",), {}),
+            (("--role",), {"help": "Role family (e.g. qa, developer, or all)"}),
+            (("--kind",), {"choices": ("decision", "expertise"), "default": None}),
+            (
+                ("--replace",),
+                {"type": int, "help": "Replace the text of this memory id"},
+            ),
+        ],
+    ),
+    "forget": (
+        "Delete an owner decision or retire a learned memory",
+        [(("id",), {"type": int})],
+    ),
 }
-_LOCKED_BRAIN_SUBCOMMANDS = frozenset({"prune"})
+_LOCKED_BRAIN_SUBCOMMANDS = frozenset({"prune", "remember", "forget"})
 
 
 def _add_brain_parsers(subparsers) -> None:
@@ -790,6 +807,43 @@ def _add_brain_parsers(subparsers) -> None:
         sub = brain_sub.add_parser(name, help=help_text)
         for flags, options in arguments:
             sub.add_argument(*flags, **options)
+
+
+def _add_review_parser(subparsers) -> None:
+    review_parser = subparsers.add_parser("review", help="Decide a paused human review")
+    review_parser.add_argument(
+        "decision",
+        choices=[
+            "pass",
+            "revise",
+            "reject",
+            "preview-plan",
+            "preview-existing",
+            "accept-existing",
+        ],
+    )
+    review_parser.add_argument(
+        "--reason", help="Owner feedback for revising acceptance criteria in the plan"
+    )
+    review_parser.add_argument(
+        "--snapshot", default="", help="Snapshot ID shown by review preview-existing"
+    )
+    review_parser.add_argument(
+        "--run", action="store_true", help="Continue the workflow after the decision"
+    )
+    review_parser.add_argument(
+        "--reset-revisions",
+        action="store_true",
+        help="With 'revise': clear the code/plan revision counter first, giving the "
+        "auto-revise loop a fresh budget instead of immediately re-pausing if it "
+        "was paused for hitting max_revisions. Keeps the current worktree and "
+        "tasks -- unlike 'reset', nothing already implemented is discarded.",
+    )
+    review_parser.add_argument(
+        "--remember",
+        action="store_true",
+        help="With revise --reason: also save the reason as a manager-family owner decision",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -885,35 +939,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Clear cached temporary and contract route failures for the active task before approval.",
     )
-    review_parser = subparsers.add_parser("review", help="Decide a paused human review")
-    review_parser.add_argument(
-        "decision",
-        choices=[
-            "pass",
-            "revise",
-            "reject",
-            "preview-plan",
-            "preview-existing",
-            "accept-existing",
-        ],
-    )
-    review_parser.add_argument(
-        "--reason", help="Owner feedback for revising acceptance criteria in the plan"
-    )
-    review_parser.add_argument(
-        "--snapshot", default="", help="Snapshot ID shown by review preview-existing"
-    )
-    review_parser.add_argument(
-        "--run", action="store_true", help="Continue the workflow after the decision"
-    )
-    review_parser.add_argument(
-        "--reset-revisions",
-        action="store_true",
-        help="With 'revise': clear the code/plan revision counter first, giving the "
-        "auto-revise loop a fresh budget instead of immediately re-pausing if it "
-        "was paused for hitting max_revisions. Keeps the current worktree and "
-        "tasks -- unlike 'reset', nothing already implemented is discarded.",
-    )
+    _add_review_parser(subparsers)
 
     reject_parser = subparsers.add_parser(
         "reject",
@@ -1295,6 +1321,13 @@ def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             else:
                 log_info("This plan has no per-requirement acceptance criteria.")
             return 0
+        if args.remember:
+            overflow = memory_inject.decision_overflow(
+                orchestrator, "manager", args.reason.strip()
+            )
+            if overflow:
+                log_error(overflow)
+                return 1
         apply_review_decision(
             orchestrator,
             args.decision,
@@ -1302,6 +1335,14 @@ def _cmd_review(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             args.snapshot,
             **({"plan_feedback": args.reason} if args.reason is not None else {}),
         )
+        if args.remember and not memory_inject.write_owner_memory(
+            orchestrator, "manager", "decision", args.reason.strip()
+        ):
+            log_error(
+                "The review decision was applied, but the owner decision was not saved; "
+                "run brain remember --role manager … again."
+            )
+            return 1
         if args.run and args.decision not in {"reject", "preview-existing"}:
             run_workflow(orchestrator)
     except FileNotFoundError:
@@ -1504,7 +1545,9 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         return 1
     handler = brain_cli.HANDLERS.get(args.brain_command)
     if handler is None:
-        log_error("Specify a brain subcommand: search, prune, report, list or show.")
+        log_error(
+            "Specify a brain subcommand: search, prune, report, list, show, remember or forget."
+        )
         return 1
     return handler(orchestrator, args)
 
@@ -1535,6 +1578,8 @@ COMMAND_HANDLERS = {
 def _run_cli(orchestrator: AgentOrchestrator | None = None):
     parser = _build_parser()
     args = parser.parse_args()
+    if getattr(args, "remember", False) and args.reason is None:
+        parser.error("--remember requires --reason")
 
     workspace = Path(os.getcwd())
     orchestrator = orchestrator or AgentOrchestrator(workspace)

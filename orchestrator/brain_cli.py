@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 
-from orchestrator.core import brain, memory_report
+from orchestrator.core import brain, memory_inject, memory_report
 from orchestrator.core.state import log_error, log_success
 
 
@@ -134,10 +135,96 @@ def show(orchestrator, args: argparse.Namespace) -> int | None:
     return None
 
 
+def _replace_memory(orchestrator, args: argparse.Namespace, text: str) -> int | None:
+    if args.role or args.kind:
+        log_error("--replace cannot be combined with --role or --kind.")
+        return 1
+    rows = brain.read(
+        orchestrator,
+        "SELECT family, kind FROM role_memories WHERE id = ?",
+        (args.replace,),
+    )
+    if not rows:
+        log_error(f"No role memory with id {args.replace}.")
+        return 1
+    family, kind = rows[0]
+    if kind == "decision":
+        overflow = memory_inject.decision_overflow(
+            orchestrator, family, text, replace_id=args.replace
+        )
+        if overflow:
+            log_error(overflow)
+            return 1
+    updated = brain.write(
+        orchestrator,
+        "UPDATE role_memories SET content = ?, updated_at = ? WHERE id = ?",
+        (text, time.time(), args.replace),
+    )
+    if updated is None:
+        log_error("Could not update the role memory; see the warning above.")
+        return 1
+    memory_inject.sync_fts(orchestrator)
+    log_success(f"Updated role memory #{args.replace}.")
+    return None
+
+
+def remember(orchestrator, args: argparse.Namespace) -> int | None:
+    text = args.text.strip()
+    if not text:
+        log_error("The memory text must not be empty.")
+        return 1
+    if args.replace is not None:
+        return _replace_memory(orchestrator, args, text)
+    allowed = ["all", *memory_inject.known_families(orchestrator.config)]
+    if args.role not in allowed:
+        log_error(f"--role is required; use one of: {', '.join(allowed)}.")
+        return 1
+    kind = args.kind or "decision"
+    if kind == "decision":
+        overflow = memory_inject.decision_overflow(orchestrator, args.role, text)
+        if overflow:
+            log_error(overflow)
+            return 1
+    memory_id = memory_inject.write_owner_memory(orchestrator, args.role, kind, text)
+    if memory_id is None:
+        log_error("Could not save the role memory; see the warning above.")
+        return 1
+    log_success(f"Saved {args.role} {kind} as role memory #{memory_id}.")
+    return None
+
+
+def forget(orchestrator, args: argparse.Namespace) -> int | None:
+    rows = brain.read(
+        orchestrator, "SELECT kind FROM role_memories WHERE id = ?", (args.id,)
+    )
+    if not rows:
+        log_error(f"No role memory with id {args.id}.")
+        return 1
+    if rows[0][0] == "decision":
+        written = brain.write(
+            orchestrator, "DELETE FROM role_memories WHERE id = ?", (args.id,)
+        )
+    else:
+        written = brain.write(
+            orchestrator,
+            "UPDATE role_memories SET status = 'retired', retired_reason = 'owner',"
+            " updated_at = ? WHERE id = ?",
+            (time.time(), args.id),
+        )
+    if written is None:
+        log_error("Could not change the role memory; see the warning above.")
+        return 1
+    memory_inject.sync_fts(orchestrator)
+    log_success(f"Forgot role memory #{args.id}.")
+    return None
+
+
 HANDLERS = {
     "search": search,
     "prune": prune,
     "report": report,
     "list": list_memories,
     "show": show,
+    "remember": remember,
+    "forget": forget,
 }

@@ -19,7 +19,7 @@ from pathlib import Path
 from orchestrator.core import acceptance, role_memory
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
-from orchestrator.roles.base_agent import inject_ponytail_prompt
+from orchestrator.core.memory_inject import system_prompt_for
 
 # Counters and route memory kept per task id.
 PER_TASK_STATE_KEYS = (
@@ -2689,9 +2689,7 @@ class AgentOrchestrator:
         backend = self._start_agent_call(role)
         log_info(f"Requesting Agent '{role}' (Backend: {backend})...")
 
-        system_prompt = inject_ponytail_prompt(
-            system_prompt, self.config.get("use_ponytail", False), role
-        )
+        system_prompt = system_prompt_for(self, role, system_prompt)
 
         routed = self.call_role_model_routes(
             role,

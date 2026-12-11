@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import brain
+from orchestrator.core import brain, memory_inject
 from orchestrator.core.state import AgentOrchestrator
 from test_workflow_e2e import git
 
@@ -60,7 +60,13 @@ def test_first_ollama_implementation_is_not_blocked_by_creating_company_memory(
     assert not database.exists()
     app.record_implementation_approval("approve")
     reply = "[FILE_START: app.py]\nVALUE = 1\n[FILE_END: app.py]"
-    monkeypatch.setattr(app, "call_agent", Mock(return_value=reply))
+
+    def call_agent(role, prompt, system_prompt=None, *args, **kwargs):
+        # The real call_agent reads role memory here, which creates brain.db.
+        memory_inject.system_prompt_for(app, role, system_prompt)
+        return reply
+
+    monkeypatch.setattr(app, "call_agent", Mock(side_effect=call_agent))
 
     app.step_implementing()
 

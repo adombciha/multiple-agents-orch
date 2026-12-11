@@ -13,7 +13,6 @@ FILE_BLOCKS = "[FILE_START: app.py]\nVALUE = 1\n[FILE_END: app.py]"
 @pytest.fixture
 def scored_app(implementation_app, monkeypatch):
     app = implementation_app
-    monkeypatch.setattr("orchestrator.roles.developer.brain.inject_prompt", Mock())
     app.config["ollama_router_enabled"] = False
     monkeypatch.setattr(
         backends, "ollama_auto_candidates", Mock(return_value=["qwen3:8b"])

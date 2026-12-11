@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from orchestrator.core import acceptance, brain, role_memory, roster, scoring
+from orchestrator.core import acceptance, role_memory, roster, scoring
 from orchestrator.core.project_files import (
     missing_target_files,
     project_file_inventory,
@@ -1537,11 +1537,6 @@ class DeveloperAgent(BaseAgent):
                     + "\n\n".join(current_files)
                     + "\n"
                 )
-
-            if backend == "ollama":
-                memory_block = brain.inject_prompt(self.orchestrator, task_description)
-                if memory_block:
-                    prompt += f"\n{memory_block}\n"
 
             if backend in ["ollama", "agy", "codex"]:
                 if use_section_blocks:
