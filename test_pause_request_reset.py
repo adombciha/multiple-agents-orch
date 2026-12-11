@@ -19,7 +19,7 @@ def test_clear_run_state_removes_pending_owner_pause_request(
     app.pause_request_path.write_text(content)
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
 
-    clear_run_state(app, "PLANNING")
+    clear_run_state(app, "PLANNING", reason="reset")
 
     assert not app.pause_request_path.exists()
     assert app.state["state"] == "PLANNING"
@@ -33,7 +33,7 @@ def test_clear_run_state_keeps_pause_request_when_worktree_cleanup_fails(
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=False))
 
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING")
+        clear_run_state(app, "PLANNING", reason="reset")
 
     assert app.pause_request_path.exists()
 
@@ -80,7 +80,7 @@ def test_clear_run_state_succeeds_without_pause_file_and_under_execution_lock(
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
 
     with app.execution_lock():
-        clear_run_state(app, "PLANNING")
+        clear_run_state(app, "PLANNING", reason="reset")
 
     assert not app.pause_request_path.exists()
     assert app.state["state"] == "PLANNING"
@@ -269,12 +269,12 @@ def test_real_worktree_reset_clears_or_preserves_pause_request(tmp_path, monkeyp
 
     monkeypatch.setattr(app, "run_command", fail_remove)
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert app.pause_request_path.exists()
     assert worktree.exists()
 
     monkeypatch.setattr(app, "run_command", real_run)
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert not app.pause_request_path.exists()
     assert not worktree.exists()
     assert app.state["state"] == "PLANNING"

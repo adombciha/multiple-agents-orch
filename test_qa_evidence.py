@@ -203,7 +203,7 @@ def test_revising_or_resetting_revokes_previous_approval(qa_app, monkeypatch, ac
         apply_review_decision(app, "revise")
     else:
         monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
-        clear_run_state(app, "PLANNING")
+        clear_run_state(app, "PLANNING", reason="reset")
     assert not app.implementation_approval_evidence()[
         "matches_current_request_and_plan"
     ]

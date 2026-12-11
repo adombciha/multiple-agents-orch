@@ -63,7 +63,7 @@ def test_explicit_reset_backups_can_restore_commit_index_and_working_files(
     app = dirty_app
     wt = app.ai_dir / "worktree"
     head = git(wt, "rev-parse", "HEAD")
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert app.state["state"] == "PLANNING" and app.state["tasks"] == []
     assert not wt.exists()
     assert "ai-feature-branch" not in git(tmp_path, "branch", "--list")
@@ -118,7 +118,7 @@ def test_backup_failure_never_removes_worktree_or_changes_state(dirty_app, monke
 
     monkeypatch.setattr(app, "run_command", fail_bundle)
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert app.state == before
     assert not any(cmd[:3] == ["git", "worktree", "remove"] for cmd in calls)
     assert (app.ai_dir / "worktree" / "new.bin").exists()
@@ -139,7 +139,7 @@ def test_remove_failure_reuses_backup_and_preserves_state(dirty_app, monkeypatch
     monkeypatch.setattr(app, "run_command", fail_remove)
     for _ in range(2):
         with pytest.raises(RuntimeError, match="cleanup failed"):
-            clear_run_state(app, "PLANNING", discard_worktree=True)
+            clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert app.state == before
     assert len(list((app.workspace / ".ai-company-archive").glob("reset-*"))) == 1
     assert (app.ai_dir / "worktree" / "new.bin").exists()
@@ -260,7 +260,7 @@ def test_worktree_changed_during_backup_is_preserved(dirty_app, monkeypatch):
 
     monkeypatch.setattr(app, "run_command", mutate_during_backup)
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert (
         app.ai_dir / "worktree" / "tracked.txt"
     ).read_text() == "changed during backup\n"
@@ -505,7 +505,7 @@ def test_reset_backup_patches_restore_non_utf8_staged_and_working_bytes(
 ):
     app = dirty_app
     staged, working = _stage_latin1(app)
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
     for name in ("index.patch", "working.patch"):
         assert b"\xef\xbf\xbd" not in (archive / name).read_bytes()
@@ -531,7 +531,7 @@ def test_reset_backup_patches_restore_non_utf8_staged_and_working_bytes(
 def test_reset_backup_manifest_patch_hashes_match_file_bytes(dirty_app, tmp_path):
     app = dirty_app
     _stage_latin1(app)
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
     manifest = json.loads((archive / "manifest.json").read_text())
     for name in ("index.patch", "working.patch"):
@@ -542,7 +542,7 @@ def test_reset_backup_manifest_patch_hashes_match_file_bytes(dirty_app, tmp_path
 
 def _assert_diff_failure_preserves(app, tmp_path):
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert app.state["state"] == "FAILED"
     assert (app.ai_dir / "worktree" / "new.bin").exists()
     assert "ai-feature-branch" in git(tmp_path, "branch", "--list")
@@ -675,7 +675,7 @@ def test_retry_after_remove_failure_reuses_non_utf8_backup_and_detects_tampering
 
     monkeypatch.setattr(app, "run_command", fail_remove)
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
 
     (archive,) = (tmp_path / ".ai-company-archive").glob("reset-*")
     original_index = (archive / "index.patch").read_bytes()
@@ -683,11 +683,11 @@ def test_retry_after_remove_failure_reuses_non_utf8_backup_and_detects_tampering
     monkeypatch.setattr(app, "run_command", orig_run)
     (archive / "index.patch").write_bytes(b"corrupted")
     with pytest.raises(RuntimeError, match="cleanup failed"):
-        clear_run_state(app, "PLANNING", discard_worktree=True)
+        clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert (app.ai_dir / "worktree" / "new.bin").exists()
 
     (archive / "index.patch").write_bytes(original_index)
-    clear_run_state(app, "PLANNING", discard_worktree=True)
+    clear_run_state(app, "PLANNING", discard_worktree=True, reason="reset")
     assert len(list((tmp_path / ".ai-company-archive").glob("reset-*"))) == 1
     assert not (app.ai_dir / "worktree").exists()
 

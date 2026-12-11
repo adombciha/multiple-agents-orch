@@ -113,7 +113,7 @@ def test_owner_plan_revision_keeps_feedback_until_success(
     assert "pending_plan_feedback" not in app.state
     app.state["pending_plan_feedback"] = "old run"
     monkeypatch.setattr(app, "cleanup_worktree", Mock(return_value=True))
-    clear_run_state(app, "PLANNING")
+    clear_run_state(app, "PLANNING", reason="reset")
     assert "pending_plan_feedback" not in app.state
 
 
