@@ -18,7 +18,7 @@ def test_fenced_variants_write_only_the_inner_content(initialized_orchestrator, 
         "app.py"
     ]
     target = initialized_orchestrator.workspace / "app.py"
-    assert target.read_text(encoding="utf-8") == "value = 2"
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
 
 
 def test_inner_fences_are_kept_when_content_does_not_start_with_one(
@@ -31,7 +31,7 @@ def test_inner_fences_are_kept_when_content_does_not_start_with_one(
         "guide.md"
     ]
     target = initialized_orchestrator.workspace / "guide.md"
-    assert target.read_text(encoding="utf-8") == body
+    assert target.read_text(encoding="utf-8") == body + "\n"
 
 
 @pytest.mark.parametrize("body", ["```", "```markdown\r\n\r\n```"])

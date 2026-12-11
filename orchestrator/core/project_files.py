@@ -114,6 +114,11 @@ def missing_target_files(
     return list(missing)
 
 
+def with_final_newline(text: str) -> str:
+    """Return stripped text plus one line break in its own CRLF/LF style."""
+    return text + ("\r\n" if "\r\n" in text else "\n")
+
+
 def write_text_keeping_crlf(path: Path, text: str) -> None:
     """Write text; keep CRLF endings when the existing file uses only CRLF."""
     raw = path.read_bytes() if path.is_file() else b""

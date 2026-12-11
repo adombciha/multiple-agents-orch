@@ -10,6 +10,7 @@ from orchestrator.core import acceptance, brain, roster, scoring
 from orchestrator.core.project_files import (
     missing_target_files,
     project_file_inventory,
+    with_final_newline,
     write_text_keeping_crlf,
 )
 from orchestrator.roles.base_agent import (
@@ -996,7 +997,7 @@ class DeveloperAgent(BaseAgent):
                 continue
 
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            write_text_keeping_crlf(target_path, content)
+            write_text_keeping_crlf(target_path, with_final_newline(content))
             written_files.append(filepath_str)
             log_success(f"Developer wrote file: {filepath_str}")
 

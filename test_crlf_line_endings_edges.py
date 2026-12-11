@@ -133,7 +133,7 @@ def test_out_of_order_edits_and_file_start_plus_edit_keep_crlf(
     )
     written = app.developer.parse_and_write_files(combined, ["app.py"])
     assert written == ["app.py"]
-    assert path.read_bytes() == b"A = 1\r\nB = 20"
+    assert path.read_bytes() == b"A = 1\r\nB = 20\r\n"
 
 
 def test_dry_run_and_rejected_edits_leave_crlf_files_untouched(
@@ -237,17 +237,17 @@ def test_single_line_empty_crlf_only_and_bare_markdown_edge_cases(
     app.developer.parse_and_write_files(
         _file_start("app.py", "x = 1\ny = 2"), ["app.py"]
     )
-    assert path.read_bytes() == b"x = 1\ny = 2"
+    assert path.read_bytes() == b"x = 1\ny = 2\n"
 
     path.write_bytes(b"\r\n")
     app.developer.parse_and_write_files(
         _file_start("app.py", "x = 1\ny = 2"), ["app.py"]
     )
-    assert path.read_bytes() == b"x = 1\r\ny = 2"
+    assert path.read_bytes() == b"x = 1\r\ny = 2\r\n"
 
     md_path = _setup_file(app, "README.md", b"# Title\r\n\r\nold\r\n")
     app.developer.parse_and_write_files("# Title\n\nnew", ["README.md"])
-    assert md_path.read_bytes() == b"# Title\r\n\r\nnew"
+    assert md_path.read_bytes() == b"# Title\r\n\r\nnew\r\n"
 
 
 def test_step_implementing_worktree_crlf_edit_produces_minimal_git_diff(

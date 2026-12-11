@@ -82,4 +82,4 @@ def test_changed_markdown_file_start_still_written(initialized_orchestrator):
 
     assert written == ["README.md"]
     assert errors == []
-    assert path.read_bytes() == b"# Title\n\nnew"
+    assert path.read_bytes() == b"# Title\n\nnew\n"

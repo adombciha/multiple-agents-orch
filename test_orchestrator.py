@@ -2996,7 +2996,7 @@ def test_file_blocks_can_replace_headings_for_explicit_full_rewrite(
     )
 
     assert written == ["README.md"]
-    assert readme.read_text(encoding="utf-8") == "# Replacement\n\nNew content"
+    assert readme.read_text(encoding="utf-8") == "# Replacement\n\nNew content\n"
 
 
 def test_direct_developer_task_stays_pending_when_no_file_changes(
@@ -3369,7 +3369,7 @@ def test_legacy_fix_task_inherits_original_target_files(
     assert initialized_orchestrator.state["tasks"][-1]["target_files"] == ["app.py"]
     assert (initialized_orchestrator.workspace / "app.py").read_text(
         encoding="utf-8"
-    ) == "fixed"
+    ) == "fixed\n"
 
 
 def test_human_review_task_inherits_original_target_files(
@@ -3414,7 +3414,7 @@ def test_human_review_task_inherits_original_target_files(
     assert initialized_orchestrator.state["tasks"][-1]["target_files"] == ["app.py"]
     assert (initialized_orchestrator.workspace / "app.py").read_text(
         encoding="utf-8"
-    ) == "fixed"
+    ) == "fixed\n"
 
 
 def test_multi_file_fix_task_splits_and_keeps_route_state(
@@ -9675,7 +9675,7 @@ def test_developer_repair_bounds_feedback_preserves_target_and_raw_logs(
     assert app.state["tasks"][0]["status"] == "completed"
     assert (app.workspace / "app.py").read_text() == source.replace(
         "value = 1", "value = 2"
-    ).rstrip("\n")
+    ).rstrip("\n") + "\n"
 
 
 def test_test_command_publishes_output_before_exit_without_changing_state(

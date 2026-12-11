@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- A `FILE_START` full rewrite now ends the file with exactly one newline (CRLF for an all-CRLF file or a CRLF reply). It used to write the file without a final newline, so the last line showed up in the diff as changed, marked as having no newline at end of file (issue #130).
 - A `FILE_START` reply that returned an existing Markdown file as it was counted as a change: the file was rewritten without its final newline and the write reported success. The comparison now ignores leading and trailing whitespace and CRLF/LF differences, so the file is left alone, the reply is rejected with `Skipping unchanged file response` and the Developer is asked again while retries remain.
 - Writing the delivery entry into a `CHANGELOG.md` whose line endings were all CRLF converted the whole file to LF, so one added line showed up as a rewrite of the owner's file. The entry is now written with CRLF kept. LF, new and mixed-ending files are written as before.
 - Editing a file whose line endings were all CRLF converted the whole file to LF. A `FILE_EDIT`, `SECTION_EDIT` or `FILE_START` rewrite now keeps CRLF, so a one-line change is no longer a whole-file diff that the Reviewer could reject as out of scope. LF, new and mixed-ending files are written as before. The delivery check `git diff --check` now adds `cr-at-eol` to the repository's `core.whitespace`, so the kept CR is read as part of the line ending instead of trailing whitespace; without it every CRLF edit queued a `FIX-DELIVERY` repair that could not succeed.
