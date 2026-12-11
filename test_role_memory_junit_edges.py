@@ -81,6 +81,44 @@ def test_collection_error_without_name_falls_back_to_classname(tmp_path):
     assert junit_report.failed_node_ids(xml) == [("tests.test_broken", "")]
 
 
+def test_collection_error_with_file_uses_the_file_as_node_id(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="tests.test_broken"'
+            ' file="tests/test_broken.py">'
+            '<error message="collection failure"/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [
+        ("tests/test_broken.py", "tests/test_broken.py")
+    ]
+
+
+def test_nested_collection_error_with_file_uses_the_file_as_node_id(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="tests.sub.test_b2"'
+            ' file="tests/sub/test_b2.py">'
+            '<error message="collection failure"/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [
+        ("tests/sub/test_b2.py", "tests/sub/test_b2.py")
+    ]
+
+
+def test_failing_test_with_empty_classname_keeps_its_name(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="test_x" file="t.py"><failure/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [("t.py::test_x", "t.py")]
+
+
 def test_report_without_failures_is_an_empty_list_not_none(tmp_path):
     xml = _write(
         tmp_path / "j.xml",
@@ -271,3 +309,42 @@ def test_real_pytest_run_through_qa_records_its_node_id(qa_app, monkeypatch):
         ("junit_status", "", "[]", "ok"),
     ]
     assert "PYTEST_ADDOPTS=" in qa_app.test_results_path.read_text(encoding="utf-8")
+
+
+# --- collection errors (#154) ----------------------------------------------
+
+
+def test_windows_collection_error_uses_the_file_as_written(tmp_path):
+    xml = _write(
+        tmp_path / "j.xml",
+        _suite(
+            '<testcase classname="" name="tests.test_broken"'
+            ' file="tests\\test_broken.py"><error/></testcase>'
+        ),
+    )
+    assert junit_report.failed_node_ids(xml) == [
+        ("tests\\test_broken.py", "tests\\test_broken.py")
+    ]
+
+
+def test_real_collection_error_through_qa_is_keyed_by_pytest_node_id(
+    qa_app, monkeypatch
+):
+    _prepare(qa_app, monkeypatch)
+    monkeypatch.setattr(
+        qa_app, "run_command", MethodType(AgentOrchestrator.run_command, qa_app)
+    )
+    workspace = qa_app.agent_workspace()
+    (workspace / "tests" / "sub").mkdir(parents=True, exist_ok=True)
+    _write(workspace / "tests" / "sub" / "test_broken.py", "def broken(:\n")
+    pytest_args = ["-m", "pytest", "-p", "no:cacheprovider", "--rootdir=."]
+    target = "tests/sub/test_broken.py"
+    qa_app.config["test_command"] = shlex.join([sys.executable, *pytest_args, target])
+
+    qa_app.step_testing()
+
+    # pytest's own node ID for a module that fails to import is the file path.
+    assert brain.read(qa_app, EVENTS_SQL) == [
+        ("test_failed", target, f'["{target}"]', ""),
+        ("junit_status", "", "[]", "ok"),
+    ]

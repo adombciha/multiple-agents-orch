@@ -60,6 +60,8 @@ def _node_id(case: ET.Element) -> tuple[str, str]:
     if not file:  # collection error
         return name or classname, ""
     module = file.removesuffix(".py").replace("\\", "/").replace("/", ".")
+    if not classname and name == module:  # collection error: pytest's ID is the file
+        return file, file
     classes = []
     if classname.startswith(f"{module}."):
         classes = classname.removeprefix(f"{module}.").split(".")
