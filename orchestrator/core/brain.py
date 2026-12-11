@@ -100,9 +100,9 @@ def trigram_available(orchestrator) -> bool:
 
 
 def remember(orchestrator, kind: str, content: str) -> None:
-    """Write a lesson/summary to the internal company memory (staff only, sandboxed to
-    this workspace). Called only from fixed orchestrator hooks; model output never
-    reaches this directly, so a prompt cannot poison long-term memory."""
+    """Write a row to the legacy company memory (`memories` table, sandboxed to this
+    workspace). The orchestrator no longer calls this; role memory events go through
+    `role_memory.record_event`. `brain search` / `prune` still read existing rows."""
     content = content.strip()[:MAX_CONTENT_CHARS]
     if not content:
         return

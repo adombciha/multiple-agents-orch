@@ -6,8 +6,8 @@ import math
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from orchestrator.core import brain, scoring
 from orchestrator.core import changelog as changelog_md
+from orchestrator.core import scoring
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
@@ -413,11 +413,6 @@ class ManagerAgent(BaseAgent):
             log_success(
                 f"Meeting memory saved at {self.orchestrator.meeting_memory_path}"
             )
-            brain.remember(
-                self.orchestrator,
-                "meeting",
-                f"Request: {request[:500]}\n\n{meeting_memory}",
-            )
 
             if not self.orchestrator.state.get("changelog_written", False):
                 log_info("Asking Assistant to generate CHANGELOG.md...")
@@ -628,11 +623,6 @@ class ManagerAgent(BaseAgent):
             )
             log_success(
                 f"Meeting memory saved at {self.orchestrator.meeting_memory_path}"
-            )
-            brain.remember(
-                self.orchestrator,
-                "meeting",
-                f"Request: {request[:500]}\n\n{meeting_memory}",
             )
 
             log_info("Asking Assistant to generate CHANGELOG.md...")

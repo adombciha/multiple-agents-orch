@@ -6,6 +6,8 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
+from orchestrator.core import role_memory
+
 
 class AcceptanceError(RuntimeError):
     """An acceptance action is invalid for the current workflow."""
@@ -306,6 +308,7 @@ def update_plan_feedback(app, reason: str) -> None:
         for part in (prior, f"Owner acceptance criteria feedback: {reason}")
         if part
     )
+    role_memory.record_event(app, "manager", "owner_feedback", detail=reason)
 
 
 def revise(app, snapshot_id: str, ids: list[str], reason: str) -> None:
@@ -351,6 +354,7 @@ def revise(app, snapshot_id: str, ids: list[str], reason: str) -> None:
     app.state.setdefault("delivery", {})["report_done"] = False
     app.state["state"] = "IMPLEMENTING"
     app.save_state()
+    role_memory.record_event(app, "manager", "owner_feedback", detail=reason)
 
 
 def delivery_decision(preview: dict, reason: str) -> dict | None:
