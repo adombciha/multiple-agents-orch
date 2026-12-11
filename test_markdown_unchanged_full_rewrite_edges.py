@@ -80,7 +80,7 @@ def test_step_implementing_retries_unchanged_markdown_with_error_and_succeeds(
     retry_prompt = call.call_args_list[1].args[0]
     assert f"{SKIP}: README.md" in retry_prompt
     assert app.state["tasks"][0]["status"] == "completed"
-    assert readme.read_bytes() == b"# Title\n\nnew body"
+    assert readme.read_bytes() == b"# Title\n\nnew body\n"
 
 
 def test_step_implementing_does_not_complete_or_truncate_when_markdown_stays_unchanged(
@@ -186,7 +186,7 @@ def test_unchanged_uppercase_nested_markdown_rejected_and_new_markdown_written(
 
     assert new_written == ["docs/NEW.md"]
     assert new_errors == []
-    assert (app.workspace / "docs/NEW.md").read_bytes() == b"# New\n\nhello"
+    assert (app.workspace / "docs/NEW.md").read_bytes() == b"# New\n\nhello\n"
 
 
 def test_unchanged_markdown_in_mixed_multi_file_response_keeps_md_untouched(
@@ -214,7 +214,7 @@ def test_unchanged_markdown_in_mixed_multi_file_response_keeps_md_untouched(
     assert written == ["app.py"]
     assert any(f"{SKIP}: README.md" in error for error in errors)
     assert readme.read_bytes() == original_md
-    assert py_path.read_bytes() == b"x = 2"
+    assert py_path.read_bytes() == b"x = 2\n"
 
 
 def test_unchanged_non_markdown_file_start_is_not_rejected_as_unchanged(
