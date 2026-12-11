@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- Role memory recorded a pytest collection error (a test module that fails to import) as `tests/test_broken.py::tests.test_broken`, while pytest's node ID is `tests/test_broken.py`. The `test_failed` event is now keyed by the test file, as pytest names it (issue #154).
 - Starting a new task from the web UI now loads the project's `config.json` before archiving the previous run. A freshly started GUI used the default settings for that step.
 - A `FILE_START` full rewrite now ends the file with exactly one newline (CRLF for an all-CRLF file or a CRLF reply). It used to write the file without a final newline, so the last line showed up in the diff as changed, marked as having no newline at end of file (issue #130).
 - A `FILE_START` reply that returned an existing Markdown file as it was counted as a change: the file was rewritten without its final newline and the write reported success. The comparison now ignores leading and trailing whitespace and CRLF/LF differences, so the file is left alone, the reply is rejected with `Skipping unchanged file response` and the Developer is asked again while retries remain.
