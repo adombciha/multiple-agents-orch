@@ -41,7 +41,6 @@ def test_fresh_workspace_gets_version_2_and_old_memory_api_still_works(app):
     brain.remember(app, "lesson", "  freshgadget needs a retry  ")
 
     assert brain.recall(app, "freshgadget") == ["freshgadget needs a retry"]
-    assert "freshgadget" in brain.inject_prompt(app, "fix freshgadget")
     assert query(app, "PRAGMA user_version") == [(2,)]
     assert ROLE_TABLES <= table_names(app)
 

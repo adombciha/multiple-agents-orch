@@ -6,7 +6,6 @@ from contextlib import closing
 from pathlib import Path
 
 MAX_CONTENT_CHARS = 4000
-MAX_INJECT_CHARS = 1500
 TOP_K = 3
 BUSY_TIMEOUT_MS = 5000
 SCHEMA_VERSION = 2
@@ -133,15 +132,6 @@ def recall(orchestrator, query: str, limit: int = TOP_K) -> list[str]:
     except sqlite3.Error as error:
         _warn("recall", error)
         return []
-
-
-def inject_prompt(orchestrator, task_description: str) -> str:
-    """RAG-style recall for internal staff prompts only; vendor prompts never call this."""
-    memories = recall(orchestrator, task_description)
-    if not memories:
-        return ""
-    body = "\n---\n".join(memories)[:MAX_INJECT_CHARS]
-    return f"[COMPANY_MEMORY]\n{body}\n[END_COMPANY_MEMORY]"
 
 
 def prune(orchestrator, keep_last: int = 200) -> int:
