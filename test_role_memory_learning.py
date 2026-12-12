@@ -425,11 +425,132 @@ def test_error_lesson_helped_only_by_a_completed_task_on_its_files(
     mid = add_error_lesson(app)
     assert LESSON_TEXT in prompt(app)
     app.state["tasks"][0].update(status=status, target_files=[files])
+    if status == "completed":
+        role_memory.record_task_completed(app, app.state["tasks"][0])
 
     close_attempt(app, JUNIT_OK)
 
     row = memory(app, mid)
     assert (row["helped"], row["not_helped"], row["injected"]) == (helped, 0, 1)
+
+
+def test_error_lesson_not_judged_by_a_task_completed_before_injection(app):
+    done = {"id": "T0", "target_files": [TRIGGER_FILE], "status": "completed"}
+    retry = {"id": "T1", "target_files": ["src/other.py"], "status": "pending"}
+    app.state["tasks"] = [done, retry]
+    app.state["active_task_id"] = "T1"
+    role_memory.record_task_completed(app, done)
+    role_memory.record_task_error(app, retry, ERROR)
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (0, 0, 1)
+
+
+def test_error_lesson_helped_by_a_task_completed_after_injection(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    role_memory.record_task_completed(app, app.state["tasks"][0])
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (1, 0, 1)
+
+
+def record_raw_completion(app, files_json):
+    brain.write(
+        app,
+        "INSERT INTO memory_events (ai_dir, run_id, attempt, family, event_type, key,"
+        " files, detail, created_at)"
+        " VALUES (?,?,?,'developer','task_completed','T1',?,'',?)",
+        (str(app.ai_dir), RUN, int(app.state["run_attempt"]), files_json, time.time()),
+    )
+
+
+@pytest.mark.parametrize(
+    "files_json",
+    ["not json", '{"src/app.py": 1}', '"src/app.py"', "[1, null]", None],
+)
+def test_error_lesson_ignores_a_completion_with_corrupt_files(app, files_json):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    record_raw_completion(app, files_json)
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (0, 0, 1)
+
+
+def test_error_lesson_with_corrupt_trigger_files_is_not_judged(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    brain.write(
+        app, "UPDATE role_memories SET trigger_files = 'oops' WHERE id = ?", (mid,)
+    )
+    role_memory.record_task_completed(app, app.state["tasks"][0])
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (0, 0, 1)
+
+
+def test_error_lesson_helped_when_a_completion_shares_one_trigger_file(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    task = {"id": "T2", "target_files": ["src/other.py", TRIGGER_FILE]}
+    role_memory.record_task_completed(app, task)
+
+    close_attempt(app)
+
+    assert memory(app, mid)["helped"] == 1
+
+
+def test_error_lesson_not_helped_when_the_error_repeats_after_a_completion(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    role_memory.record_task_completed(app, app.state["tasks"][0])
+    role_memory.record_task_error(app, app.state["tasks"][0], ERROR)
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"]) == (0, 1)
+
+
+def test_error_lesson_not_helped_by_completed_task_state_without_an_event(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    app.state["tasks"][0]["status"] = "completed"
+
+    close_attempt(app)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (0, 0, 1)
+
+
+def test_error_lesson_ignores_a_completion_from_another_attempt(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    app.state["run_attempt"] = 2
+    role_memory.record_task_completed(app, app.state["tasks"][0])
+    app.state["run_attempt"] = 1
+
+    close_attempt(app)
+
+    assert memory(app, mid)["helped"] == 0
+
+
+def test_record_task_completed_without_a_run_records_nothing(app):
+    app.state.pop("run_id")
+
+    assert role_memory.record_task_completed(app, app.state["tasks"][0]) is None
+    assert brain.read(app, "SELECT 1 FROM memory_events") == []
 
 
 def test_test_lesson_not_judged_when_the_junit_report_is_missing(app):

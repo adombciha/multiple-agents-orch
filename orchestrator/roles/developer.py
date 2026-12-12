@@ -1200,6 +1200,23 @@ class DeveloperAgent(BaseAgent):
             "Developer", error, "IMPLEMENTING", "IMPLEMENTING"
         )
 
+    def _record_task_completed(
+        self, task: dict, effective_role: str, backend: str
+    ) -> None:
+        """Mark the task done, log it for role memory, and score a first-pass success."""
+        task["status"] = "completed"
+        role_memory.record_task_completed(self.orchestrator, task)
+        if int(task.get("revisions", 0)) == 0:
+            effective_level = effective_role.rsplit("_", 1)[-1]
+            scoring.record_worker_event(
+                self.orchestrator,
+                "rd",
+                effective_level,
+                self.orchestrator.delivered_backend(effective_role, backend),
+                effective_role,
+                1.0,
+            )
+
     def step_implementing(self):
         from orchestrator.core.cloud_routing import ModelDiscoveryError
         from orchestrator.core.state import (
@@ -1716,17 +1733,7 @@ class DeveloperAgent(BaseAgent):
             developer_logs.append(
                 f"--- Task {task['id']} implementation output ---\n{dev_output}\n"
             )
-            task["status"] = "completed"
-            if int(task.get("revisions", 0)) == 0:
-                effective_level = effective_role.rsplit("_", 1)[-1]
-                scoring.record_worker_event(
-                    self.orchestrator,
-                    "rd",
-                    effective_level,
-                    self.orchestrator.delivered_backend(effective_role, backend),
-                    effective_role,
-                    1.0,
-                )
+            self._record_task_completed(task, effective_role, backend)
             self.orchestrator.state.pop("active_task_id", None)
             self.orchestrator.save_state()
 

@@ -88,6 +88,33 @@ def test_step_implementing_failure_records_dev_error(dev_app, monkeypatch):
     assert events[0][2] == json.dumps(["app.py"])
 
 
+def test_step_implementing_success_records_task_completed(dev_app, monkeypatch):
+    app = dev_app
+    app.record_implementation_approval("approve")
+    reply = "[FILE_START: app.py]\nVALUE = 1\n[FILE_END: app.py]"
+    monkeypatch.setattr(app, "call_agent", Mock(return_value=reply))
+
+    app.step_implementing()
+
+    assert app.state["state"] == "TESTING"
+    assert _events(app) == [("task_completed", "T1", json.dumps(["app.py"]))]
+
+
+def test_step_implementing_retry_success_still_records_task_completed(
+    dev_app, monkeypatch
+):
+    app = dev_app
+    app.record_implementation_approval("approve")
+    app.state["tasks"][0]["revisions"] = 1
+    reply = "[FILE_START: app.py]\nVALUE = 1\n[FILE_END: app.py]"
+    monkeypatch.setattr(app, "call_agent", Mock(return_value=reply))
+
+    app.step_implementing()
+
+    assert app.state["tasks"][0]["status"] == "completed"
+    assert _events(app) == [("task_completed", "T1", json.dumps(["app.py"]))]
+
+
 def test_third_repeated_error_is_recorded_before_replan(dev_app, monkeypatch):
     app = dev_app
     app.config["max_revisions"] = 10

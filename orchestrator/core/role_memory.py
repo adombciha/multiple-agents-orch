@@ -172,17 +172,15 @@ def _injected(orch, state: dict) -> list[tuple]:
     )
 
 
-def _completed_overlap(state: dict, trigger_files: str) -> bool:
+def _file_set(raw: str) -> set[str]:
+    """The file paths in a JSON list; empty when it is corrupt or not a list."""
     try:
-        files = set(json.loads(trigger_files or "[]"))
+        files = json.loads(raw or "[]")
     except (TypeError, ValueError):
-        return False
-    return any(
-        isinstance(task, dict)
-        and task.get("status") == "completed"
-        and files & set(task.get("target_files") or ())
-        for task in state.get("tasks") or ()
-    )
+        return set()
+    if not isinstance(files, list):
+        return set()
+    return {item for item in files if isinstance(item, str)}
 
 
 def _verdict(memory: tuple, after: list[tuple], state: dict, reason: str) -> str | None:
@@ -191,7 +189,11 @@ def _verdict(memory: tuple, after: list[tuple], state: dict, reason: str) -> str
     if kind == "lesson" and trigger_kind == "error":
         if any(e[1] == "dev_error" and e[2] == key for e in after):
             return "not_helped"
-        return "helped" if _completed_overlap(state, files) else None
+        done = any(
+            e[1] == "task_completed" and _file_set(files) & _file_set(e[4])
+            for e in after
+        )
+        return "helped" if done else None
     if kind == "lesson":
         if any(e[1] == "test_failed" and e[2] == key for e in after):
             return "not_helped"
@@ -219,7 +221,7 @@ def judge_injections(orchestrator, state: dict, reason: str) -> None:
     """Score each learned memory injected in this attempt once, then promote or retire it."""
     events = brain.read(
         orchestrator,
-        "SELECT seq, family, event_type, key, detail FROM memory_events"
+        "SELECT seq, family, event_type, key, detail, files FROM memory_events"
         " WHERE ai_dir = ? AND run_id = ? AND attempt = ? ORDER BY seq",
         (
             str(orchestrator.ai_dir),
@@ -230,7 +232,9 @@ def judge_injections(orchestrator, state: dict, reason: str) -> None:
     changed = False
     for memory in _injected(orchestrator, state):
         after = [
-            (f, kind, k or "", d or "") for s, f, kind, k, d in events if s > memory[10]
+            (f, kind, k or "", d or "", fl or "")
+            for s, f, kind, k, d, fl in events
+            if s > memory[10]
         ]
         verdict = _verdict(memory, after, state, reason)
         injected = memory[7] + 1
@@ -263,5 +267,16 @@ def record_task_error(orchestrator, task: dict, error: str) -> int | None:
         "developer",
         "dev_error",
         key=developer_error_key(error),
+        files=task.get("target_files") or (),
+    )
+
+
+def record_task_completed(orchestrator, task: dict) -> int | None:
+    """Record a task the Developer finished, so error lessons are judged only on later results."""
+    return record_event(
+        orchestrator,
+        "developer",
+        "task_completed",
+        key=str(task.get("id", "")),
         files=task.get("target_files") or (),
     )
