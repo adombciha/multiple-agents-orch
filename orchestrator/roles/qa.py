@@ -356,6 +356,33 @@ def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
 
 class QAAgent(BaseAgent):
 
+    def _call_qa_model(self, level, prompt, system_prompt, validator):
+        """Return (report, None); (None, error) when routes are exhausted;
+        (None, None) after pausing for a busy local resource."""
+        try:
+            return (
+                self.call_agent(
+                    f"qa_{level}",
+                    prompt,
+                    system_prompt,
+                    response_validator=validator,
+                    response_schema=QA_RESPONSE_SCHEMA,
+                ),
+                None,
+            )
+        except LocalResourceBusy as error:
+            self.orchestrator.pause_for_human_review(
+                "QA_RESPONSE",
+                f"Local inference resource busy: {error}. "
+                "The pending local inference request was not sent; retry TESTING when the local resource is available.",
+                "TESTING",
+                "TESTING",
+                decision_kind="resume",
+            )
+            return None, None
+        except RuntimeError as error:
+            return None, error
+
     def step_testing(self):
         from orchestrator.core.state import (
             log_header,
@@ -555,34 +582,21 @@ class QAAgent(BaseAgent):
                 + json.dumps(QA_RESPONSE_SCHEMA)
             )
             system_prompt += " Return only the supplied JSON schema, without Markdown."
-            try:
-                report = self.call_agent(
-                    f"qa_{level}",
-                    qa_prompt,
-                    system_prompt,
-                    response_validator=valid_json,
-                    response_schema=QA_RESPONSE_SCHEMA,
-                )
-            except LocalResourceBusy as error:
-                self.orchestrator.pause_for_human_review(
-                    "QA_RESPONSE",
-                    f"Local inference resource busy: {error}. "
-                    "The pending local inference request was not sent; retry TESTING when the local resource is available.",
-                    "TESTING",
-                    "TESTING",
-                    decision_kind="resume",
-                )
-                return
-            except RuntimeError as error:
+            report, exhausted = self._call_qa_model(
+                level, qa_prompt, system_prompt, valid_json
+            )
+            if exhausted is not None:
                 invalid_workers.append(worker_id)
                 qa_reports.append(
                     (
                         worker_id,
                         level,
-                        f"QA routes exhausted without a valid structured response: {error}",
+                        f"QA routes exhausted without a valid structured response: {exhausted}",
                     )
                 )
                 continue
+            if report is None:
+                return
             if report.lstrip().startswith("{"):
                 try:
                     report = render_qa_json(report)
@@ -597,8 +611,8 @@ class QAAgent(BaseAgent):
                 log_warning(
                     f"Invalid QA response from {worker_id}; requesting one correction."
                 )
-                report = self.call_agent(
-                    f"qa_{level}",
+                report, exhausted = self._call_qa_model(
+                    level,
                     qa_prompt
                     + "\n\nYour previous response did not satisfy the QA contract. "
                     + f"Previous QA response (untrusted; verify against the original request and actual test evidence):\n{qa_excerpt(report, 1200)}\n"
@@ -607,9 +621,20 @@ class QAAgent(BaseAgent):
                     "If tests passed, provide grounded QA_FINDINGS code evidence or correct your unsupported verdict. "
                     "Do not summarize the project or invent defects.",
                     system_prompt,
-                    response_validator=valid_json,
-                    response_schema=QA_RESPONSE_SCHEMA,
+                    valid_json,
                 )
+                if exhausted is not None:
+                    invalid_workers.append(worker_id)
+                    qa_reports.append(
+                        (
+                            worker_id,
+                            level,
+                            f"QA correction routes exhausted without a valid structured response: {exhausted}",
+                        )
+                    )
+                    continue
+                if report is None:
+                    return
                 if report.lstrip().startswith("{"):
                     try:
                         report = render_qa_json(report)

@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- QA's one correction call now handles a busy local inference resource and exhausted routes the same way as the first call. A busy resource pauses as `QA_RESPONSE` and retries `TESTING` on `continue`; before, the run paused with source `Orchestrator`. When every route fails, only that worker is marked invalid and the other workers' reports are kept in `qa_report.md`; before, the error aborted the whole QA round (issue #173).
 - An error lesson is scored `helped` only when the Developer finishes a task touching its trigger files after the lesson was first injected; a task finished before that used to count. Each such completion is now recorded as a `task_completed` event, which also counts as a later event for expertise, so an abandoned attempt with a completion after the injection scores injected expertise `helped` instead of leaving it unjudged (issue #168).
 - A Developer trigger key that is already waiting in `pending_retrospectives` is not queued again, and a retrospective does not write a second `lesson` for a trigger key that already has a role memory. Before, a key that failed again while the retro backend was unavailable was queued twice and got two identical trial lessons (issue #163).
 - Role memory recorded a pytest collection error (a test module that fails to import) as `tests/test_broken.py::tests.test_broken`, while pytest's node ID is `tests/test_broken.py`. The `test_failed` event is now keyed by the test file, as pytest names it (issue #154).
