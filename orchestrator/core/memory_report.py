@@ -221,7 +221,33 @@ def render(orch, runs: int = DEFAULT_RUNS) -> str:
     repeated, chronic = _failure_keys(attempts, events)
     lines += _key_list("Repeated trigger keys", repeated)
     lines += _key_list("Chronic failures", chronic)
+    lines += _retro_lines(orch)
     return "\n".join(lines)
+
+
+def _retro_lines(orch) -> list[str]:
+    """Queue length, dropped retrospectives and memories waiting for `brain approve`."""
+    ai_dir = (str(orch.ai_dir),)
+    queued = brain.read(
+        orch, "SELECT COUNT(*) FROM pending_retrospectives WHERE ai_dir = ?", ai_dir
+    )
+    dropped = brain.read(
+        orch,
+        "SELECT family, key, detail FROM memory_events WHERE ai_dir = ?"
+        " AND event_type = 'retro_dropped' ORDER BY seq",
+        ai_dir,
+    )
+    pending = brain.read(
+        orch,
+        "SELECT id, family, kind, content FROM role_memories"
+        " WHERE status = 'pending_approval' ORDER BY id",
+    )
+    lines = ["## Retrospectives", "", f"Queue: {queued[0][0] if queued else 0}", ""]
+    lines += ["Dropped:"]
+    lines += [f"- {f} {k or '-'}: {d}" for f, k, d in dropped] or ["None"]
+    lines += ["", "## Pending approval", ""]
+    lines += [f"- #{i} {f} {k}: {c[:80]}" for i, f, k, c in pending] or ["None"]
+    return lines + [""]
 
 
 def write_report(orch) -> None:

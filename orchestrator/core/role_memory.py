@@ -115,6 +115,12 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
     if not run_id:
         return
     first_pass_tasks, counted_tasks = _task_counts(state)
+    attempt = int(state.get("run_attempt", 1))
+    already = brain.read(
+        orchestrator,
+        "SELECT 1 FROM attempts WHERE ai_dir=? AND run_id=? AND attempt=?",
+        (str(orchestrator.ai_dir), run_id, attempt),
+    )
     brain.write(
         orchestrator,
         "INSERT OR IGNORE INTO attempts (ai_dir, run_id, attempt, outcome,"
@@ -123,7 +129,7 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
         (
             str(orchestrator.ai_dir),
             run_id,
-            int(state.get("run_attempt", 1)),
+            attempt,
             derive_outcome(state, reason),
             time.time(),
             _decision_ids(orchestrator),
@@ -132,9 +138,11 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
             counted_tasks,
         ),
     )
-    # Lazy import: memory_report imports this module.
-    from orchestrator.core import memory_report
+    # Lazy import: memory_report and memory_retro import this module.
+    from orchestrator.core import memory_report, memory_retro
 
+    if not already:
+        memory_retro.enqueue(orchestrator, state)
     memory_report.write_report(orchestrator)
 
 
