@@ -11,7 +11,6 @@ from orchestrator.core import scoring
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
-    is_strict_json_response,
     missing_request_files,
 )
 
@@ -157,12 +156,39 @@ def is_weight_adjustment_response(response: str) -> bool:
         return False
 
 
-def is_requirements_json_response(response: str) -> bool:
+def _json_object(response: str) -> dict | None:
     try:
         data = json.loads(response.strip())
-        return all(key in data for key in REQUIREMENTS_SCHEMA["required"])
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return False
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def is_requirements_json_response(response: str) -> bool:
+    data = _json_object(response)
+    return data is not None and all(
+        key in data for key in REQUIREMENTS_SCHEMA["required"]
+    )
+
+
+def is_sales_selection_response(response: str) -> bool:
+    data = _json_object(response)
+    return data is not None and isinstance(data.get("use_sales"), bool)
+
+
+def is_research_tracks_response(response: str) -> bool:
+    data = _json_object(response)
+    tracks = data.get("tracks") if data is not None else None
+    return (
+        isinstance(tracks, list)
+        and len(tracks) <= 3
+        and all(
+            isinstance(item, dict)
+            and item.get("role") in ("sales", "ra")
+            and isinstance(item.get("focus"), str)
+            for item in tracks
+        )
+    )
 
 
 def render_requirements(data: dict) -> str:
@@ -227,7 +253,7 @@ class ManagerAgent(BaseAgent):
         sales_selection = self.call_manager(
             f"""Decide whether this request needs a Sales specialist before requirements are written:\n\n{request}\n\nRespond only with {{"use_sales": true}} when business scope, users, value, or acceptance criteria are unclear; otherwise respond with {{"use_sales": false}}.""",
             f"You are a Project Manager. {JSON_RULES}",
-            is_strict_json_response,
+            is_sales_selection_response,
             SALES_SELECTION_SCHEMA,
         )
         try:
@@ -295,7 +321,7 @@ class ManagerAgent(BaseAgent):
             tracks = self.call_manager(
                 f"""Split this research request into 1-3 independent Sales or RA research tracks.\n\n{request}\n\nRespond only with JSON: {{\"tracks\":[{{\"role\":\"sales\" or \"ra\",\"focus\":\"specific research question\"}}]}}.""",
                 f"You are a research program manager. {JSON_RULES}",
-                is_strict_json_response,
+                is_research_tracks_response,
                 RESEARCH_TRACKS_SCHEMA,
             )
             try:
