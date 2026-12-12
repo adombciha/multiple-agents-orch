@@ -123,6 +123,14 @@ def test_two_consecutive_failures_queue_a_developer_retro(app):
     assert [row[1:3] for row in queue(app)] == [("developer", KEY)]
 
 
+def test_two_failures_around_a_skipped_attempt_queue_a_developer_retro(app):
+    close_attempt(app, failed(), JUNIT_OK)
+    close_attempt(app)  # tests did not run
+    close_attempt(app, failed(), JUNIT_OK)
+
+    assert [row[1:3] for row in queue(app)] == [("developer", KEY)]
+
+
 def test_no_queue_before_baseline(app):
     app.config["role_memory_baseline_override"] = False
     repeat_failure(app)
