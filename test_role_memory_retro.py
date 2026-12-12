@@ -106,10 +106,29 @@ def test_repeated_test_failure_queues_retro_and_drain_writes_trial_lesson(app):
 
 
 def test_chronic_failure_is_not_queued(app):
-    close_attempt(app, failed(), JUNIT_OK)
+    # The second failure is still "repeated", so learning starts at the third.
+    app.config["role_memory_baseline_override"] = False
+    for _ in range(2):
+        close_attempt(app, failed(), JUNIT_OK)
+    app.config["role_memory_baseline_override"] = True
     close_attempt(app, failed(), JUNIT_OK)
 
     assert queue(app) == []
+
+
+def test_two_consecutive_failures_queue_a_developer_retro(app):
+    for _ in range(2):
+        close_attempt(app, failed(), JUNIT_OK)
+
+    assert [row[1:3] for row in queue(app)] == [("developer", KEY)]
+
+
+def test_two_failures_around_a_skipped_attempt_queue_a_developer_retro(app):
+    close_attempt(app, failed(), JUNIT_OK)
+    close_attempt(app)  # tests did not run
+    close_attempt(app, failed(), JUNIT_OK)
+
+    assert [row[1:3] for row in queue(app)] == [("developer", KEY)]
 
 
 def test_no_queue_before_baseline(app):

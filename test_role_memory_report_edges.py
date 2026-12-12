@@ -55,11 +55,50 @@ def test_dev_error_key_counts_as_executed_without_junit_status(app):
     assert KEY not in section(text, "Chronic failures")
 
 
+def test_dev_error_failing_two_attempts_in_a_row_is_repeated(app):
+    for _ in range(2):
+        close_attempt(app, ("developer", "dev_error", KEY, ""))
+
+    metrics = memory_report.attempt_metrics(app)
+    text = memory_report.render(app)
+
+    assert [m["repeated_failures"] for m in metrics] == [0, 1]
+    assert KEY in section(text, "Repeated trigger keys")
+    assert KEY not in section(text, "Chronic failures")
+
+
 def test_test_key_skipped_by_an_attempt_without_junit_ok_stays_chronic(app):
     failed = ("qa", "test_failed", KEY, "")
     close_attempt(app, failed, JUNIT_OK)
     close_attempt(app)  # tests did not run: not an executed attempt for KEY
     close_attempt(app, failed, JUNIT_OK)
+    close_attempt(app, failed, JUNIT_OK)
+
+    metrics = memory_report.attempt_metrics(app)
+    text = memory_report.render(app)
+
+    assert [m["repeated_failures"] for m in metrics] == [0, 0, 0, 0]
+    assert KEY in section(text, "Chronic failures")
+    assert KEY not in section(text, "Repeated trigger keys")
+
+
+def test_test_key_failing_twice_around_a_skipped_attempt_is_repeated(app):
+    failed = ("qa", "test_failed", KEY, "")
+    close_attempt(app, failed, JUNIT_OK)
+    close_attempt(app)  # tests did not run: not an executed attempt for KEY
+    close_attempt(app, failed, JUNIT_OK)
+
+    metrics = memory_report.attempt_metrics(app)
+    text = memory_report.render(app)
+
+    assert [m["repeated_failures"] for m in metrics] == [0, 0, 1]
+    assert KEY in section(text, "Repeated trigger keys")
+    assert KEY not in section(text, "Chronic failures")
+
+
+def test_dev_error_failing_three_attempts_in_a_row_is_chronic(app):
+    for _ in range(3):
+        close_attempt(app, ("developer", "dev_error", KEY, ""))
 
     metrics = memory_report.attempt_metrics(app)
     text = memory_report.render(app)

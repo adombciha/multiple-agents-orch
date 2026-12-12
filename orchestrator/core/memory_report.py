@@ -11,6 +11,7 @@ from orchestrator.core import brain, role_memory, telemetry
 FAILURE_EVENTS = ("test_failed", "dev_error")
 PLAN_EVENTS = ("plan_rejected", "plan_revised_by_owner")
 REPEAT_SIMILARITY = 0.6
+CHRONIC_MIN_FAILURES = 3
 DEFAULT_RUNS = 20
 
 Attempt = (
@@ -58,7 +59,9 @@ def _failed_keys(attempt: Attempt, events: Events) -> set[tuple[str, str]]:
 def _failure_keys(
     attempts: list[Attempt], events: Events
 ) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], int]]:
-    """(repeated, chronic): trigger key -> number of attempts in which it failed."""
+    """(repeated, chronic): trigger key -> failed attempts; chronic = at least
+    CHRONIC_MIN_FAILURES failures and failed in every executed attempt since the first.
+    """
     failed = [_failed_keys(attempt, events) for attempt in attempts]
     junit_ok = [
         any(
@@ -80,7 +83,8 @@ def _failure_keys(
             if trigger[0] == "dev_error" or junit_ok[i]
         ]
         always = all(trigger in failed[i] for i in executed)
-        (chronic if always else repeated)[trigger] = count
+        is_chronic = always and count >= CHRONIC_MIN_FAILURES
+        (chronic if is_chronic else repeated)[trigger] = count
     return repeated, chronic
 
 
