@@ -3455,8 +3455,11 @@ class AgentOrchestrator:
             return False
 
     def run_to_end(self):
+        from orchestrator.core import memory_retro
+
         self.load_config_and_state()
         self._require_known_state()
+        memory_retro.drain_if_due(self)
         delivery = self.state.get("delivery", {})
         if self.state.get("state") == "COMPLETED" and delivery.get("delivered"):
             log_success("Project already delivered; nothing to continue.")
@@ -3493,14 +3496,17 @@ class AgentOrchestrator:
             if not self._reload_after_step():
                 return
         if self.state["state"] == "COMPLETED":
-            if self.consume_pause_request():
-                return
-            try:
-                self.step()
-            except DeliveryRepairQueued:
-                raise
-            except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
-                raise RuntimeError(
-                    f"Could not finish the completed run: {describe_error(error)}. "
-                    "Fix the cause, then use `run` to retry."
-                ) from error
+            self._finish_completed()
+
+    def _finish_completed(self):
+        if self.consume_pause_request():
+            return
+        try:
+            self.step()
+        except DeliveryRepairQueued:
+            raise
+        except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
+            raise RuntimeError(
+                f"Could not finish the completed run: {describe_error(error)}. "
+                "Fix the cause, then use `run` to retry."
+            ) from error

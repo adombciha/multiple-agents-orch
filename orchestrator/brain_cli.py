@@ -219,6 +219,28 @@ def forget(orchestrator, args: argparse.Namespace) -> int | None:
     return None
 
 
+def approve(orchestrator, args: argparse.Namespace) -> int | None:
+    rows = brain.read(
+        orchestrator, "SELECT status FROM role_memories WHERE id = ?", (args.id,)
+    )
+    if not rows:
+        log_error(f"No role memory with id {args.id}.")
+        return 1
+    if rows[0][0] != "pending_approval":
+        log_error(f"Role memory #{args.id} is not waiting for approval.")
+        return 1
+    written = brain.write(
+        orchestrator,
+        "UPDATE role_memories SET status = 'trial', updated_at = ? WHERE id = ?",
+        (time.time(), args.id),
+    )
+    if written is None:
+        log_error("Could not change the role memory; see the warning above.")
+        return 1
+    log_success(f"Approved role memory #{args.id}; it starts its trial.")
+    return None
+
+
 HANDLERS = {
     "search": search,
     "prune": prune,
@@ -227,4 +249,5 @@ HANDLERS = {
     "show": show,
     "remember": remember,
     "forget": forget,
+    "approve": approve,
 }
