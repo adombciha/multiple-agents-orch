@@ -211,7 +211,7 @@ python3 orchestrator.py review reject
 - 旧 `memories` テーブル（`brain search`、`brain prune`）はどの prompt にも注入されなくなりました。
 - attempt が記録されるたびに、`.ai-company-*/` の `memory_report.md` が書き直されます（`brain.db` から model を呼ばずに計算した指標と baseline の進捗）。GUI の reports に表示され、新しい run を開始しても保持されます。
 - `brain-training.db` は `brain.db` の隣に置かれ、run の model 呼び出し（role、実際の backend、実際に応答した model、成否、system prompt・prompt・出力の本文。同じ本文は 1 回だけ）を保存します。保持するのは直近 20 run だけです。delivery に含まれず承認時の baseline からも除外されますが、ファイル内容や秘密情報を含むことがあります。手動の `git add -A` で commit されないように、プロジェクトの `.gitignore` に `brain.db*` と `brain-training.db*` を追加してください。
-- `role_memories` の学習済み memory は、gate 付きの retrospective からだけ作られます。Developer の繰り返し失敗や negative event がキューに入り、次の attempt で 1 本だけの `memory_retro_<family>` route に最大 3 件を求めます。各項目は code が検査し（lesson は Developer のみ、300 文字以内、prompt marker 禁止、trigger event と共通の語を含むこと、近似重複は不可）、trial として書き込みます。QA、Reviewer、Architect の memory は `brain approve` を待ちます。event log（`memory_events`）に書き込むのは固定された code hook だけです。
+- `role_memories` の学習済み memory は、gate 付きの retrospective からだけ作られます。Developer の繰り返し失敗や negative event がキューに入り、次の attempt で 1 本だけの `memory_retro_<family>` route に最大 3 件を求めます。各項目は code が検査し（lesson は Developer のみ、trigger key ごとに 1 本まで、300 文字以内、prompt marker 禁止、trigger event と共通の語を含むこと、近似重複は不可）、trial として書き込みます。QA、Reviewer、Architect の memory は `brain approve` を待ちます。event log（`memory_events`）に書き込むのは固定された code hook だけです。
 
 ### New CLI commands
 
