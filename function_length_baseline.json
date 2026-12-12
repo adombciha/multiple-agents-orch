@@ -50,7 +50,7 @@
   "orchestrator/gui.py::make_handler.Handler.do_POST": 94,
   "orchestrator/gui.py::render_page": 479,
   "orchestrator/main.py::_all_available_developer_routes_failed_contract": 63,
-  "orchestrator/main.py::_build_parser": 174,
+  "orchestrator/main.py::_build_parser": 170,
   "orchestrator/main.py::_cmd_deliver": 61,
   "orchestrator/main.py::_cmd_status": 51,
   "orchestrator/main.py::_deliver_waiting_workflow": 62,

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import requests
 
-from orchestrator import brain_cli
+from orchestrator import brain_cli, staff_cli
 from orchestrator.core import (
     acceptance,
     memory_inject,
@@ -856,6 +856,33 @@ def _add_brain_parsers(subparsers) -> None:
             sub.add_argument(*flags, **options)
 
 
+_LOCKED_STAFF_SUBCOMMANDS = frozenset({"promote", "revert"})
+
+
+def _add_staffing_parsers(subparsers) -> None:
+    subparsers.add_parser(
+        "roster", help="Show today's available RD/QA roles (staff and vendors)"
+    )
+    subparsers.add_parser("vendors", help="Show the paid-vendor scorecard")
+    staff_parser = subparsers.add_parser(
+        "staff", help="Promote an ollama model to a developer level, or undo it"
+    )
+    staff_sub = staff_parser.add_subparsers(dest="staff_command")
+    staff_sub.add_parser("report", help="List the recorded staff promotions")
+    promote = staff_sub.add_parser(
+        "promote", help="Route a developer level to a named ollama model"
+    )
+    promote.add_argument("role", choices=["developer_middle", "developer_senior"])
+    promote.add_argument("--model", required=True, help="Installed ollama model")
+    revert = staff_sub.add_parser("revert", help="Restore the config of a promotion")
+    revert.add_argument("id", type=int)
+    revert.add_argument(
+        "--force",
+        action="store_true",
+        help="Revert even if the role's settings changed since the promotion",
+    )
+
+
 def _add_review_parser(subparsers) -> None:
     review_parser = subparsers.add_parser("review", help="Decide a paused human review")
     review_parser.add_argument(
@@ -1059,11 +1086,7 @@ def _build_parser() -> argparse.ArgumentParser:
     weights_set_parser.add_argument("level", choices=["senior", "middle", "junior"])
     weights_set_parser.add_argument("value", type=float)
 
-    subparsers.add_parser(
-        "roster", help="Show today's available RD/QA roles (staff and vendors)"
-    )
-    subparsers.add_parser("vendors", help="Show the paid-vendor scorecard")
-
+    _add_staffing_parsers(subparsers)
     _add_brain_parsers(subparsers)
 
     return parser
@@ -1633,6 +1656,21 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     return handler(orchestrator, args)
 
 
+def _cmd_staff(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    try:
+        orchestrator.load_config_and_state()
+    except FileNotFoundError:
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return 1
+    handler = staff_cli.HANDLERS.get(args.staff_command)
+    if handler is None:
+        log_error("Specify a staff subcommand: report, promote or revert.")
+        return 1
+    return handler(orchestrator, args)
+
+
 COMMAND_HANDLERS = {
     "init": _cmd_init,
     "start": _cmd_start,
@@ -1653,6 +1691,7 @@ COMMAND_HANDLERS = {
     "roster": _cmd_roster,
     "vendors": _cmd_vendors,
     "brain": _cmd_brain,
+    "staff": _cmd_staff,
 }
 
 
@@ -1699,6 +1738,11 @@ def main():
             command == "brain"
             and len(sys.argv) > 2
             and sys.argv[2] in _LOCKED_BRAIN_SUBCOMMANDS
+        )
+        or (
+            command == "staff"
+            and len(sys.argv) > 2
+            and sys.argv[2] in _LOCKED_STAFF_SUBCOMMANDS
         )
     )
     if not locked:

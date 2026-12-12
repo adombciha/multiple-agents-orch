@@ -13,6 +13,12 @@ WEIGHT_MIN = 0.2
 WEIGHT_MAX = 3.0
 ALPHA = 0.3
 EVENT_SCALE = 0.1
+ROUTING_KEYS = (
+    "backends",
+    "role_model_backends",
+    "role_model_tiers",
+    "role_model_routes",
+)
 
 
 def clamp(value: float, lo: float = WEIGHT_MIN, hi: float = WEIGHT_MAX) -> float:
@@ -71,6 +77,28 @@ def write_config_changes(path: Path, changes: dict) -> None:
         allow_nan=False,
     )
     _write_atomic(path, text)
+
+
+def restore_config_keys(path: Path, role: str, values: dict) -> None:
+    """Set or delete `role`'s routing entries on disk, as recorded in `values`.
+
+    Unlike write_config_changes this can delete keys, and never merges defaults.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ROUTING_KEYS:
+        if values[key] == {"absent": True}:
+            data.get(key, {}).pop(role, None)
+        else:
+            data.setdefault(key, {})[role] = values[key]
+    order = data.get("fixed_route_order", [])
+    if not values["fixed_route_order"] and role in order:
+        data["fixed_route_order"] = [name for name in order if name != role]
+    elif values["fixed_route_order"] and role not in order:
+        data["fixed_route_order"] = [*order, role]
+    for key in (*ROUTING_KEYS, "fixed_route_order"):
+        if key not in values["present_keys"] and data.get(key) in ({}, []):
+            del data[key]
+    _write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 def _save_config(orchestrator, config: dict) -> None:

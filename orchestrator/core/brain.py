@@ -40,6 +40,11 @@ _ROLE_MEMORIES_FTS_SQL = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS role_memories_fts USING fts5("
     "content, content='role_memories', content_rowid='id', tokenize='trigram')"
 )
+# Staff promotions, see docs/designs/staff-promotion.md. Not tied to user_version.
+_STAFF_PROMOTIONS_SQL = """CREATE TABLE IF NOT EXISTS staff_promotions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ai_dir TEXT NOT NULL, role TEXT NOT NULL,
+    model TEXT NOT NULL, from_role TEXT NOT NULL, config_before TEXT NOT NULL,
+    config_after TEXT NOT NULL, applied_at REAL NOT NULL, reverted_at REAL)"""
 
 
 def _db_path(orchestrator) -> Path:
@@ -64,6 +69,7 @@ def _connect(orchestrator) -> sqlite3.Connection:
     conn.execute(
         "CREATE VIRTUAL TABLE IF NOT EXISTS memories USING fts5(kind UNINDEXED, content, created_at UNINDEXED)"
     )
+    conn.execute(_STAFF_PROMOTIONS_SQL)
     _migrate(conn)
     return conn
 
@@ -84,11 +90,18 @@ def write(orchestrator, sql: str, params: tuple = ()) -> int | None:
         return None
 
 
-def read(orchestrator, sql: str, params: tuple = ()) -> list[tuple]:
+def read(
+    orchestrator, sql: str, params: tuple = (), *, strict: bool = False
+) -> list[tuple]:
+    """Rows of one query. On failure `[]` plus a warning; RuntimeError if `strict`."""
     try:
         with closing(_connect(orchestrator)) as conn:
             return conn.execute(sql, params).fetchall()
     except sqlite3.Error as error:
+        if strict:
+            raise RuntimeError(
+                f"Company memory (brain) read failed: {error}"
+            ) from error
         _warn("read", error)
         return []
 
