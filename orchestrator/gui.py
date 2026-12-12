@@ -21,12 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from orchestrator.core import acceptance, role_memory
+from orchestrator.core import acceptance, brain, role_memory, staff
 from orchestrator.core.runlock import RunLock
 from orchestrator.core.state import (
     AgentOrchestrator,
     DeliveryRepairQueued,
     delivery_snapshot_id,
+    log_warning,
 )
 from orchestrator.core.status import (
     STAGE_LABELS,
@@ -268,12 +269,24 @@ class GuiService:
             "plan": self.orchestrator.plan_path,
             "memory": self.orchestrator.ai_dir / role_memory.MEMORY_REPORT_NAME,
         }
-        return {
+        reports = {
             name: path.read_text(encoding="utf-8", errors="replace")
             if path.exists()
             else ""
             for name, path in files.items()
         }
+        # Opening a missing brain.db creates it, and a new file in the workspace
+        # changes the Git impact a delivery confirmation was shown.
+        if (
+            self.orchestrator.config_path.exists()
+            and brain._db_path(self.orchestrator).exists()
+        ):
+            try:
+                reports["staff"] = staff.render_report(self.orchestrator)
+            except Exception as error:  # noqa: BLE001 - GUI status poll; warned, report left empty
+                log_warning(f"Staff report failed: {error}")
+                reports["staff"] = ""
+        return reports
 
     def _worker_is_running(self) -> bool:
         with self.worker_lock:

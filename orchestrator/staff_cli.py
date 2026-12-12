@@ -4,23 +4,36 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
 
 from orchestrator.core import backends, brain, scoring, staff
 from orchestrator.core.state import log_error, log_success, log_warning
 
 
-def _model_ready(orchestrator, model: str) -> bool:
-    if not backends.discover_installed_ollama_models(orchestrator, force_refresh=True):
+def _full_name(installed, model: str) -> str:
+    """The installed model a name cut to staff.MODEL_CHARS (as task results and
+    the report's promote command keep it) stands for, when exactly one matches."""
+    if model in installed or len(model) != staff.MODEL_CHARS:
+        return model
+    matches = [name for name in installed if name[: staff.MODEL_CHARS] == model]
+    return matches[0] if len(matches) == 1 else model
+
+
+def _ready_model(orchestrator, model: str) -> str | None:
+    """The full installed name of `model` when it can chat, else None (logged)."""
+    installed = backends.discover_installed_ollama_models(
+        orchestrator, force_refresh=True
+    )
+    if not installed:
         log_error("Cannot reach Ollama (or it has no installed models).")
-        return False
+        return None
+    model = _full_name(installed, model)
     chat_models = backends.discover_ollama_chat_models(
         orchestrator, force_refresh=True, only=[model]
     )
     if model not in chat_models:
         log_error(f"Ollama model '{model}' is not installed or cannot chat.")
-        return False
-    return True
+        return None
+    return model
 
 
 def _record(orchestrator, role: str, model: str, before: dict, after: dict):
@@ -59,9 +72,20 @@ def _apply(orchestrator, role: str, row_id: int, values: dict) -> int:
     return 0
 
 
+def _warn_if_not_candidate(orchestrator, role: str, model: str) -> None:
+    results = staff.load_results(orchestrator)[0]
+    found = staff.candidates(orchestrator, results)
+    names = {c["model"] for c in found if c["role"] == role}
+    if model[: staff.MODEL_CHARS] not in names:
+        log_warning(
+            f"{model} is not on the candidate list for {role}; applying anyway."
+        )
+
+
 def promote(orchestrator, args) -> int:
-    role, model = args.role, args.model
-    if not _model_ready(orchestrator, model):
+    role = args.role
+    model = _ready_model(orchestrator, args.model)
+    if model is None:
         return 1
     active = staff.active_promotion(orchestrator, role)
     if active is not None:
@@ -77,6 +101,7 @@ def promote(orchestrator, args) -> int:
     except (OSError, ValueError) as error:
         log_error(f"Could not read {orchestrator.config_path}: {error}")
         return 1
+    _warn_if_not_candidate(orchestrator, role, model)
     after = staff.promotion_values(orchestrator, role, model)
     row_id = _record(orchestrator, role, model, before, after)
     if row_id is None:
@@ -149,21 +174,13 @@ def revert(orchestrator, args) -> int:
     return 1
 
 
-def _when(timestamp: float) -> str:
-    return datetime.fromtimestamp(timestamp).isoformat(timespec="seconds")
-
-
 def report(orchestrator, args) -> int:
     try:
-        rows = staff.promotion_list(orchestrator)
-    except RuntimeError as error:  # unlocked command: main() does not catch it
+        print(staff.render_report(orchestrator, check_installed=True))
+    except (RuntimeError, OSError, ValueError) as error:
+        # unlocked command: main() does not catch it
         log_error(str(error))
         return 1
-    if not rows:
-        print("No staff promotions recorded.")
-    for row_id, ai_dir, role, model, _, _, _, applied_at, reverted_at in rows:
-        status = "active" if reverted_at is None else f"reverted {_when(reverted_at)}"
-        print(f"#{row_id} {ai_dir} {role} {model} {_when(applied_at)} {status}")
     return 0
 
 

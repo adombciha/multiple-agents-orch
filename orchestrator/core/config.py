@@ -219,6 +219,9 @@ DEFAULT_CONFIG = {
     "weight_adjustment_max_delta": 0.3,
     "vendor_scores": {},
     "vendor_hire_min_jobs": 5,
+    "staff_promotion_min_tasks": 10,
+    "staff_promotion_min_first_pass": 0.7,
+    "staff_promotion_max_handoff": 0.2,
     "brain_db": "brain.db",
 }
 
