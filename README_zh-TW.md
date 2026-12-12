@@ -260,7 +260,7 @@ python3 orchestrator.py review reject
 - 舊的 `memories` 表（`brain search`、`brain prune`）不再注入任何 prompt。
 - 每記錄一次嘗試，就會重寫 `.ai-company-*/` 裡的 `memory_report.md`（指標與基準進度，從 `brain.db` 計算，不經過模型）。GUI 的報告區會顯示它，開始新 run 時也會保留。
 - `brain-training.db` 和 `brain.db` 放在一起，儲存一次 run 的模型呼叫：角色、實際後端、實際回答的模型、成敗，以及 system prompt、prompt 和輸出文字（相同內容只存一份）。只保留最近 20 個 run。它不會被交付，也不列入核准基準，但可能含有檔案內容和密鑰：請把 `brain.db*` 和 `brain-training.db*` 加進專案的 `.gitignore`，避免手動 `git add -A` 把它們 commit 進去。
-- `role_memories` 裡學到的記憶只來自有關卡的檢討：Developer 重複失敗或負面事件會排入佇列，下一次嘗試向唯一的 `memory_retro_<family>` 路由要最多 3 條。每條都由程式把關（提醒只限 Developer、最多 300 字元、不能含 prompt 標記、要和觸發事件有共同的詞、不能和既有記憶近似）後才以試用（trial）寫入；QA、Reviewer、Architect 的記憶要等 `brain approve`。事件記錄（`memory_events`）只由固定的 code hooks 寫入。
+- `role_memories` 裡學到的記憶只來自有關卡的檢討：Developer 重複失敗或負面事件會排入佇列，下一次嘗試向唯一的 `memory_retro_<family>` 路由要最多 3 條。每條都由程式把關（提醒只限 Developer、每個 trigger key 最多一條、最多 300 字元、不能含 prompt 標記、要和觸發事件有共同的詞、不能和既有記憶近似）後才以試用（trial）寫入；QA、Reviewer、Architect 的記憶要等 `brain approve`。事件記錄（`memory_events`）只由固定的 code hooks 寫入。
 
 ### New CLI commands
 

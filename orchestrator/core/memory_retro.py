@@ -72,9 +72,14 @@ def _developer_items(orch, rows: list[tuple]) -> list[tuple[str, list[int]]]:
             and kind in memory_report.FAILURE_EVENTS
         ]
         covered = brain.read(
-            orch, "SELECT 1 FROM role_memories WHERE trigger_key = ?", (key,)
+            orch,
+            "SELECT 1 FROM role_memories WHERE trigger_key = ? UNION ALL"
+            " SELECT 1 FROM pending_retrospectives"
+            " WHERE ai_dir = ? AND trigger_key = ?",
+            (key, str(orch.ai_dir), key),
         )
-        if seqs and not covered:
+        # The same key can repeat under two event types.
+        if seqs and not covered and key not in dict(items):
             items.append((key, seqs))
     return items
 
@@ -320,6 +325,13 @@ def guard(
 
 
 def _write(orch, item: tuple, events: list[tuple], memory: dict) -> None:
+    from orchestrator.core.state import log_info
+
+    if memory["kind"] == "lesson" and brain.read(
+        orch, "SELECT 1 FROM role_memories WHERE trigger_key = ?", (item[2],)
+    ):
+        log_info(f"Retrospective lesson skipped: {item[2]} already has a memory.")
+        return
     family, now = item[1], time.time()
     status = "pending_approval" if family in APPROVAL_FAMILIES else "trial"
     trigger_kind = trigger_key = None

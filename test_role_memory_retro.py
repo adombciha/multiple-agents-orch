@@ -550,3 +550,83 @@ def test_retro_calls_exactly_the_configured_route(
     assert calls[method].call_args.kwargs["model"] == model
     assert sum(mock.call_count for mock in calls.values()) == 1
     assert [row[1] for row in memories(app)] == ["lesson"]
+
+
+def test_key_already_queued_is_not_queued_again(app):
+    repeat_failure(app)
+    app.state["quota_exhausted_backends"] = {"codex": time.time() + 3600}
+    memory_retro.drain(app)
+    app.call_role_model_routes.assert_not_called()
+    assert len(queue(app)) == 1
+
+    close_attempt(app, failed(), JUNIT_OK)
+
+    assert len(queue(app)) == 1
+    app.state.pop("quota_exhausted_backends")
+    memory_retro.drain(app)
+    rows = brain.read(app, "SELECT kind, trigger_key FROM role_memories")
+    assert rows == [("lesson", KEY)]
+    assert queue(app) == []
+
+
+def test_duplicate_queued_items_write_one_lesson(app):
+    seq = role_memory.record_event(
+        app, "developer", "test_failed", key=KEY, files=FILES
+    )
+    insert_item(app, "developer", KEY, seqs=[seq])
+    insert_item(app, "developer", KEY, seqs=[seq])
+
+    memory_retro.drain(app)
+
+    rows = brain.read(app, "SELECT kind, trigger_key FROM role_memories")
+    assert rows == [("lesson", KEY)]
+    assert queue(app) == []
+
+
+def test_queued_item_in_another_ai_dir_does_not_block_queuing(app):
+    brain.write(
+        app,
+        "INSERT INTO pending_retrospectives (ai_dir, run_id, attempt, family,"
+        " trigger_key, event_seqs, failed_tries, created_family_attempt)"
+        " VALUES (?,?,?,?,?,?,0,0)",
+        (str(app.ai_dir) + "-other", RUN, 1, "developer", KEY, "[]"),
+    )
+
+    repeat_failure(app)
+
+    mine = brain.read(
+        app,
+        "SELECT trigger_key FROM pending_retrospectives WHERE ai_dir = ?",
+        (str(app.ai_dir),),
+    )
+    assert mine == [(KEY,)]
+
+
+def test_key_repeated_as_test_failure_and_dev_error_is_queued_once(app):
+    error = ("developer", "dev_error", KEY, "", FILES)
+    close_attempt(app, failed(), error, JUNIT_OK)
+    close_attempt(app, JUNIT_OK)
+    close_attempt(app, failed(), error, JUNIT_OK)
+
+    assert [row[1:3] for row in queue(app)] == [("developer", KEY)]
+
+
+def test_one_reply_with_two_lessons_writes_one_lesson_and_keeps_expertise(app):
+    reply = {
+        "memories": [
+            {"kind": "lesson", "content": "Run test_a after editing app.py."},
+            {"kind": "lesson", "content": "Always rerun test_a before done."},
+            {"kind": "expertise", "content": "test_a covers the parser paths."},
+        ]
+    }
+    app.call_role_model_routes.return_value = json.dumps(reply)
+    repeat_failure(app)
+
+    memory_retro.drain(app)
+
+    rows = brain.read(
+        app, "SELECT kind, content, trigger_key FROM role_memories ORDER BY id"
+    )
+    assert [row[0] for row in rows] == ["lesson", "expertise"]
+    assert rows[0] == ("lesson", "Run test_a after editing app.py.", KEY)
+    assert queue(app) == []

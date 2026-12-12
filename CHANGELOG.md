@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- A Developer trigger key that is already waiting in `pending_retrospectives` is not queued again, and a retrospective does not write a second `lesson` for a trigger key that already has a role memory. Before, a key that failed again while the retro backend was unavailable was queued twice and got two identical trial lessons (issue #163).
 - Role memory recorded a pytest collection error (a test module that fails to import) as `tests/test_broken.py::tests.test_broken`, while pytest's node ID is `tests/test_broken.py`. The `test_failed` event is now keyed by the test file, as pytest names it (issue #154).
 - Starting a new task from the web UI now loads the project's `config.json` before archiving the previous run. A freshly started GUI used the default settings for that step.
 - A `FILE_START` full rewrite now ends the file with exactly one newline (CRLF for an all-CRLF file or a CRLF reply). It used to write the file without a final newline, so the last line showed up in the diff as changed, marked as having no newline at end of file (issue #130).
