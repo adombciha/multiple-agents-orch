@@ -222,7 +222,7 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 - The legacy `memories` table (`brain search`, `brain prune`) is no longer injected into any prompt.
 - Each recorded attempt rewrites `memory_report.md` in `.ai-company-*/` (metrics and baseline progress, computed from `brain.db` without a model call). The GUI shows it under reports, and it is kept when a new run starts.
 - `brain-training.db`, next to `brain.db`, stores the model calls of a run: role, actual backend, the model that answered, ok/failed, and the system prompt, prompt and output text (each distinct text once). Only the 20 most recent runs are kept. It is never delivered and is left out of approval baselines, but it can contain file contents and secrets: add `brain.db*` and `brain-training.db*` to your project's `.gitignore` so a manual `git add -A` does not commit them.
-- `role_memories` is written only by owner commands; model output is never written there, which prevents prompt injection from poisoning long-term memory. The event log (`memory_events`) is written only by fixed code hooks.
+- Learned memories in `role_memories` come only from gated retrospectives: a repeated Developer failure or a negative event queues one, and the next attempt asks the single `memory_retro_<family>` route for at most 3 items. Code checks every item (lessons only for Developer, at most 300 characters, no prompt markers, must share a word with the trigger events, no near-duplicates) before writing it as a trial memory; QA, Reviewer and Architect memories wait for `brain approve`. The event log (`memory_events`) is written only by fixed code hooks.
 
 ### New CLI commands
 
@@ -239,6 +239,7 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 | `brain show <id>`                                            | Show one role memory with its source events, injections and retirement reason                                              |
 | `brain remember [--role R] [--kind K] [--replace ID] <text>` | Save an owner decision (`--role` is a family or `all`; `--kind` is `decision` or `expertise`); `--replace ID` rewrites one |
 | `brain forget <id>`                                          | Delete an owner decision, or retire a learned memory with reason `owner`                                                   |
+| `brain approve <id>`                                         | Approve a learned QA/Reviewer/Architect memory so it starts its trial                                                      |
 
 ### New configuration keys
 

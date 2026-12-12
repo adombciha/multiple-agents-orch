@@ -165,6 +165,12 @@ DEFAULT_CONFIG = {
         "security": [
             ["ollama", "auto"],
         ],
+        # Role memory retrospectives: one route each, the family leader's first route.
+        "memory_retro_developer": [["codex", "auto"]],
+        "memory_retro_qa": [["ollama", "auto"]],
+        "memory_retro_manager": [["codex", "auto"]],
+        "memory_retro_architect": [["codex", "auto"]],
+        "memory_retro_reviewer": [["codex", "auto"]],
         "devops": [
             ["ollama", "auto"],
         ],
