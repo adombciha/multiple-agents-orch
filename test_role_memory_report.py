@@ -69,6 +69,21 @@ def test_key_failing_every_attempt_is_chronic_and_not_counted(app):
     assert KEY in chronic
 
 
+def test_key_failing_two_attempts_in_a_row_is_repeated_not_chronic(app):
+    for _ in range(2):
+        close_attempt(app, failed(KEY), JUNIT_OK)
+
+    metrics = memory_report.attempt_metrics(app)
+    text = memory_report.render(app)
+
+    assert [m["repeated_failures"] for m in metrics] == [0, 1]
+    repeated, chronic = text.split("## Repeated trigger keys")[1].split(
+        "## Chronic failures"
+    )
+    assert KEY in repeated
+    assert KEY not in chronic.split("## ")[0]
+
+
 def test_fix_qa_tasks_are_excluded_from_first_pass_share(app):
     tasks = [
         {"id": "T1", "status": "completed", "revisions": 0, "target_files": ["a.py"]},
