@@ -28,7 +28,7 @@ _TIMESTAMP_CORE = rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?"
 _TIMESTAMP = re.compile(
     rf"(\*\*)?(?:\[{_TIMESTAMP_CORE}\]|\({_TIMESTAMP_CORE}\)|{_TIMESTAMP_CORE})(?(1)\*\*)"
 )
-_LEADING_SEPARATOR = re.compile(r"^[:\-–—]+\s*")
+_LEADING_SEPARATOR = re.compile(r"^[:\-–—]+(?=\s|$)\s*")
 _BULLET = re.compile(r"^([-*+]|\d+[.)])(?:\s+|$)")
 _UNRELEASED = re.compile(r"^##\s+\[?unreleased\]?", re.IGNORECASE)
 _RUN_MARKER_TAIL = re.compile(r"\s*<!-- ai-company-run: [^>]*-->\s*$")
