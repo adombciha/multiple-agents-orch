@@ -11,3 +11,4 @@ __pycache__/
 
 # Internal-staff-only company memory (never shared with vendors, never committed)
 brain.db*
+brain-training.db*
