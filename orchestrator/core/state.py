@@ -33,6 +33,12 @@ PER_TASK_STATE_KEYS = (
     "task_deliveries",
 )
 
+ROUTER_BACKEND_DESCRIPTIONS = {
+    "codex": "Cloud coding agent with selectable models and reasoning effort",
+    "agy": "Cloud agent with selectable model and reasoning effort",
+    "ollama": "Locally installed chat models; limited by host hardware",
+}
+
 
 class ModelCallCancelled(BaseException):
     """Unwind provider fallback loops; only the workflow boundary handles cancellation."""
@@ -2431,18 +2437,16 @@ class AgentOrchestrator:
         if (
             self.config.get("ollama_router_enabled", True)
             and len(available_backends) > 1
+            and role not in self.config.get("fixed_route_order", [])
         ):
-            descriptions = {
-                "codex": "Cloud coding agent with selectable models and reasoning effort",
-                "agy": "Cloud agent with selectable model and reasoning effort",
-                "ollama": "Locally installed chat models; limited by host hardware",
-            }
             ranked_backends = backends.route_ollama_model_with_router(
                 self,
                 role,
                 available_backends,
                 self._get_compact_task_summary(role, prompt),
-                criteria={name: descriptions.get(name) for name in available_backends},
+                criteria={
+                    n: ROUTER_BACKEND_DESCRIPTIONS.get(n) for n in available_backends
+                },
                 require_installed=False,
             )
             if ranked_backends and set(ranked_backends) == set(available_backends):

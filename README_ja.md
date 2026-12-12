@@ -65,7 +65,7 @@ agy models
 - **モデルの検出**：設定済み Ollama endpoint の `/api/tags` からインストール済みモデルを動的に検出します。モデルの pull や削除は行いません。
 - **プライバシー**：候補選択には role、短いタスク要約、候補モデルの説明のみを送信し、完全な task prompt はルーターに送信しません。
 - **検証と fallback**：選択結果、confidence、インストール済み候補それぞれの確率を検証し、確率の高い順にローカルモデルを試します。低 confidence は記録しますが、有効な順位付けは使用します。endpoint／ルーターが利用できない場合や応答が無効な場合は、ローカルモデルの固定順序を使用します。
-- **実行時のクラウド選択**：D3 はタスクごとに設定済み backend も順位付けします。Codex `auto` の候補モデルと推論強度は `codex debug models`、AGY `auto:*` の候補は `agy models` から取得します。ローカルルーターに送るのは短いタスク要約のみです。明示指定モデルは固定し、検出や評価に失敗した場合は従来の route 順序と auto 動作を維持します。
+- **実行時のクラウド選択**：D3 はタスクごとに設定済み backend も順位付けします（`fixed_route_order` に列挙されたロールを除く）。Codex `auto` の候補モデルと推論強度は `codex debug models`、AGY `auto:*` の候補は `agy models` から取得します。ローカルルーターに送るのは短いタスク要約のみです。明示指定モデルは固定し、検出や評価に失敗した場合は従来の route 順序と auto 動作を維持します。
 
 ## 自動 review と human review
 
@@ -235,7 +235,7 @@ python3 orchestrator.py review reject
 
 ### New configuration keys
 
-`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`（デフォルトは `orchestrator/core/config.py` を参照）。
+`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`、`fixed_route_order`（デフォルトは `orchestrator/core/config.py` を参照）。`fixed_route_order` には、router がバックエンドの順序を並べ替えないロールを列挙します。これらのロールは `role_model_routes` の設定順に試行されます。router は引き続き Ollama モデルの中から選択し、その候補は `role_model_tiers` で決まります。
 
 ## テストと検証
 

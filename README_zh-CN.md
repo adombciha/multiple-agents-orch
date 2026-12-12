@@ -67,7 +67,7 @@ agy models
 - **模型发现**：通过已配置的 Ollama endpoint 的 `/api/tags` 动态发现已安装模型；不会自动拉取或删除模型。
 - **隐私**：路由器只接收角色、精简任务摘要和候选模型说明，不会收到完整 task prompt。
 - **验证与回退**：验证所选模型、confidence 和每个已安装候选模型的概率，并按概率从高到低尝试本地模型。低 confidence 会被记录，但有效排序仍可使用；endpoint 或路由器不可用、结果无效时，使用本地模型的固定顺序。
-- **运行时云端选型**：D3 也会按任务排序已配置的后端。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。本地路由器只接收精简任务摘要；明确指定的模型保持不变。发现或评分失败时，保留原路由顺序及 auto 行为。
+- **运行时云端选型**：D3 也会按任务排序已配置的后端，但 `fixed_route_order` 中列出的角色除外。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。本地路由器只接收精简任务摘要；明确指定的模型保持不变。发现或评分失败时，保留原路由顺序及 auto 行为。
 
 ## Automatic 与 human review
 
@@ -237,7 +237,7 @@ python3 orchestrator.py review reject
 
 ### New configuration keys
 
-`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`（默认值请参阅 `orchestrator/core/config.py`）。
+`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`、`fixed_route_order`（默认值请参阅 `orchestrator/core/config.py`）。`fixed_route_order` 列出 router 永远不重排后端顺序的角色：这些角色按 `role_model_routes` 的配置顺序尝试。router 仍会在 Ollama 模型中挑选，可选范围由 `role_model_tiers` 决定。
 
 ## Tests and verification
 

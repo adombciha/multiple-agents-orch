@@ -19,6 +19,7 @@ DEFAULT_CONFIG = {
     "ollama_think": "high",
     "ollama_router_model": "d3:4b",
     "ollama_router_enabled": True,
+    "fixed_route_order": [],  # Roles whose backend order is never reordered by the router
     "ollama_router_min_confidence": 0.5,
     "ollama_router_timeout": 10,
     "ollama_inspect_timeout": 120,  # /api/show capability inspection; generous because cold models are slow

@@ -110,7 +110,7 @@ agy models
 - **端點模型探索**：透過已設定的 Ollama 端點（`/api/tags`）動態探索本機已安裝模型，絕不自動 pull 或刪除模型。
 - **隱私與精簡摘要**：在候選模型間選型時，僅傳送角色名稱、精簡任務摘要與候選模型特點描述，絕不將完整任務 prompt 傳送給路由器。
 - **結果驗證與安全回退**：驗證選型結果、信心分數與每個已安裝候選模型的機率，依機率由高至低嘗試本機模型。低信心會記錄，但有效排序仍可使用；端點或路由器不可用、回覆無效時，則使用本機模型的固定順序。
-- **執行時雲端選型**：D3 也會為每項任務排序已設定的後端。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。本機路由器只接收精簡任務摘要；明確指定的模型不變。探索或評分失敗時，保留既有路由順序與 auto 行為。
+- **執行時雲端選型**：D3 也會為每項任務排序已設定的後端，但 `fixed_route_order` 列出的角色除外。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。本機路由器只接收精簡任務摘要；明確指定的模型不變。探索或評分失敗時，保留既有路由順序與 auto 行為。
 
 載入舊設定時，已移除的 Grok／Claude Code backend 會遷移至該角色的新預設；Ollama 仍只使用本機已安裝的模型，不會自動下載。
 
@@ -284,7 +284,7 @@ python3 orchestrator.py review reject
 
 ### New configuration keys
 
-`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`（請參閱 `orchestrator/core/config.py` 中的預設值）。
+`worker_weights`、`qa_vote_threshold`、`weight_adjustment_max_delta`、`vendor_scores`、`vendor_hire_min_jobs`、`brain_db`、`fixed_route_order`（請參閱 `orchestrator/core/config.py` 中的預設值）。`fixed_route_order` 列出 router 永遠不重排後端順序的角色：這些角色依 `role_model_routes` 的設定順序嘗試。router 仍會在 Ollama 模型中挑選，可選範圍由 `role_model_tiers` 決定。
 
 ## 測試與驗證
 
