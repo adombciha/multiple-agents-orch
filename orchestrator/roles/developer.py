@@ -34,6 +34,12 @@ _MISSING_PLAN_ERROR = (
 )
 
 
+# Per-task records each file-scoped subtask copies from the task it was split from.
+_SPLIT_INHERITED_STATE_KEYS = (
+    "task_developer_promotions",
+    "task_failed_model_routes",
+    "task_first_routes",
+)
 _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+\S")
 # A backtick fence's info string has no backtick: ```x``` is inline code.
 _MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -1330,7 +1336,7 @@ class DeveloperAgent(BaseAgent):
                     split_task["section_heading"] = heading
                 split_tasks.append(split_task)
             tasks[task_index : task_index + 1] = split_tasks
-            for state_key in ("task_developer_promotions", "task_failed_model_routes"):
+            for state_key in _SPLIT_INHERITED_STATE_KEYS:
                 task_state = self.orchestrator.state.setdefault(state_key, {})
                 inherited = task_state.pop(task_id, None)
                 if inherited is not None:

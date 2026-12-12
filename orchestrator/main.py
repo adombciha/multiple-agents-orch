@@ -96,6 +96,8 @@ RESET_DROPPED_STATE_KEYS = (
     "acceptance_history",
     "acceptance_delivery",
     "delivered_backends",
+    "task_deliveries",
+    "task_first_routes",
 )
 
 

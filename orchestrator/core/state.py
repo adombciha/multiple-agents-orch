@@ -29,6 +29,8 @@ PER_TASK_STATE_KEYS = (
     "task_failed_model_routes",
     "task_developer_promotions",
     "task_backend_overrides",
+    "task_first_routes",
+    "task_deliveries",
 )
 
 
@@ -2152,8 +2154,7 @@ class AgentOrchestrator:
         """One finished model call: usage metadata, then its text for training data."""
         from orchestrator.core import telemetry, training_log
 
-        if backend in {"codex", "agy"}:
-            model = getattr(self, "_resolved_cloud_model", None) or model
+        model = self._actual_model(backend, model)
         telemetry.record_call(
             self,
             role=role,
@@ -2224,7 +2225,13 @@ class AgentOrchestrator:
             started,
             image_paths,
         )
-        return self._record_delivery(role, backend, response)
+        return self._record_delivery(role, backend, model, response)
+
+    def _actual_model(self, backend: str, model: str | None) -> str | None:
+        """The model that ran: codex and agy resolve selectors such as "auto"."""
+        if backend in {"codex", "agy"}:
+            return getattr(self, "_resolved_cloud_model", None) or model
+        return model
 
     def _start_agent_call(self, role: str) -> str:
         """Forget `role`'s last delivery so a call that fails on every route is not
@@ -2232,13 +2239,22 @@ class AgentOrchestrator:
         self.state.get("delivered_backends", {}).pop(role, None)
         return self.get_backend(role)
 
-    def _record_delivery(self, role: str, backend: str, response: str) -> str:
-        """Remember which backend last returned a response for `role`. Persisted in
-        state (so it survives `continue`/`step`) and scoped by `run_id`."""
-        self.state.setdefault("delivered_backends", {})[role] = [
-            self.state.get("run_id"),
-            backend,
-        ]
+    def _record_delivery(
+        self, role: str, backend: str, model: str | None, response: str
+    ) -> str:
+        """Remember which backend last returned a response for `role`, and who
+        delivered the active task. Persisted in state (so it survives
+        `continue`/`step`) and scoped by `run_id`."""
+        run_id = self.state.get("run_id")
+        self.state.setdefault("delivered_backends", {})[role] = [run_id, backend]
+        task_id = self.state.get("active_task_id")
+        if task_id and role.startswith("developer_"):
+            self.state.setdefault("task_deliveries", {})[task_id] = [
+                run_id,
+                role,
+                backend,
+                self._actual_model(backend, model),
+            ]
         return response
 
     def delivered_backend(self, role: str, default: str) -> str:
@@ -2264,6 +2280,24 @@ class AgentOrchestrator:
             if line and not line.startswith("<!--") and not line.startswith("["):
                 return line[:120]
         return f"{role} task execution"
+
+    def _start_task_routes(
+        self, task_id: str | None, role: str, effective_routes: list
+    ) -> dict:
+        """Return the task's contract failures, and keep the first route planned
+        for it in this run: retries, escalation and firefighting count against it."""
+        if not task_id:
+            return {}
+        if role.startswith("developer_") and effective_routes:
+            run_id = self.state.get("run_id")
+            firsts = self.state.setdefault("task_first_routes", {})
+            existing = firsts.get(task_id)
+            if not isinstance(existing, list) or existing[:1] != [run_id]:
+                backend, model = effective_routes[0]
+                firsts[task_id] = [run_id, role, backend, model, time.time()]
+        return self.state.setdefault("task_contract_failures", {}).setdefault(
+            task_id, {}
+        )
 
     def call_role_model_routes(
         self,
@@ -2416,11 +2450,7 @@ class AgentOrchestrator:
         if backend_override:
             effective_routes.sort(key=lambda route: route[0] != backend_override)
 
-        contract_failures = (
-            self.state.setdefault("task_contract_failures", {}).setdefault(task_id, {})
-            if task_id
-            else {}
-        )
+        contract_failures = self._start_task_routes(task_id, role, effective_routes)
         try:
             max_developer_calls = max(
                 0, int(self.config.get("max_developer_calls_per_task", 6))

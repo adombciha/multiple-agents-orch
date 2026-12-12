@@ -45,9 +45,12 @@ def record_event(
     key: str = "",
     files: tuple[str, ...] | list[str] = (),
     detail: str = "",
+    state: dict | None = None,
 ) -> int | None:
-    """Append one memory event; returns its seq, or None without a run or on a DB error."""
-    run_id = orchestrator.state.get("run_id")
+    """Append one memory event; returns its seq, or None without a run or on a DB error.
+    `state` attributes it to another run than the current one."""
+    state = orchestrator.state if state is None else state
+    run_id = state.get("run_id")
     if not run_id:
         return None
     return brain.write(
@@ -57,7 +60,7 @@ def record_event(
         (
             str(orchestrator.ai_dir),
             run_id,
-            int(orchestrator.state.get("run_attempt", 1)),
+            int(state.get("run_attempt", 1)),
             family,
             event_type,
             key,
@@ -121,6 +124,72 @@ def _decision_ids(orchestrator) -> str:
     return json.dumps([row[0] for row in rows])
 
 
+def _run_record(state: dict, key: str, task_id: str, size: int) -> list | None:
+    """This run's [run_id, ...] record for a task; None when absent or malformed."""
+    record = (state.get(key) or {}).get(task_id)
+    if isinstance(record, list) and len(record) == size:
+        return record if record[0] == state.get("run_id") else None
+    return None
+
+
+def _short_model(model):
+    """Keep the task_result detail within MAX_DETAIL_CHARS."""
+    return model[:80] if isinstance(model, str) else model
+
+
+def _task_result_detail(state: dict, task: dict, first: list) -> str:
+    """The JSON detail of one task_result (role memory step 13)."""
+    task_id = str(task.get("id", ""))
+    delivery = _run_record(state, "task_deliveries", task_id, 4) or [None] * 4
+    _, role, backend, model = delivery
+    _, first_role, first_backend, first_model, first_time = first
+    return json.dumps(
+        {
+            "status": task.get("status"),
+            "planned_level": task.get("rd_level"),
+            "complexity": task.get("complexity"),
+            "first_route": [
+                first_role,
+                first_backend,
+                _short_model(first_model),
+                int(first_time),
+            ],
+            "role": role,
+            "backend": backend,
+            "model": _short_model(model),
+            "escalated": bool(
+                (state.get("task_developer_promotions") or {}).get(task_id)
+            ),
+            "firefighted": bool(
+                (state.get("task_backend_overrides") or {}).get(task_id)
+            ),
+            "revisions": int(task.get("revisions") or 0),
+            "fix_task": task_id.startswith(_FIX_TASK_PREFIXES),
+        },
+        ensure_ascii=False,
+    )
+
+
+def record_task_results(orchestrator, state: dict) -> None:
+    """One task_result per task first routed in this run, finished or not."""
+    for task in state.get("tasks") or ():
+        if not isinstance(task, dict):
+            continue
+        task_id = str(task.get("id", ""))
+        first = _run_record(state, "task_first_routes", task_id, 5)
+        if first is None:
+            continue
+        record_event(
+            orchestrator,
+            "developer",
+            "task_result",
+            key=task_id,
+            files=task.get("target_files") or (),
+            detail=_task_result_detail(state, task, first),
+            state=state,
+        )
+
+
 def record_outcome(orchestrator, state: dict, reason: str) -> None:
     """Record the attempt once; the UNIQUE key ignores a repeated reset or start."""
     run_id = state.get("run_id")
@@ -157,6 +226,8 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
     if not already:
         judge_injections(orchestrator, state, reason)
         memory_retro.enqueue(orchestrator, state)
+        # After judging: a task_result is not evidence that an injected memory helped.
+        record_task_results(orchestrator, state)
     memory_report.write_report(orchestrator)
 
 
