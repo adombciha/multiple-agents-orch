@@ -847,6 +847,7 @@ class AgentOrchestrator:
     def _orchestrator_owned(self, cwd: Path, relative: str) -> bool:
         """Files the orchestrator writes in the workspace (run dir, company memory), not user changes."""
         from orchestrator.core.brain import _db_path
+        from orchestrator.core.training_log import TRAINING_DB_NAME
 
         path = cwd / relative
         internal = self.ai_dir.resolve()
@@ -856,7 +857,9 @@ class AgentOrchestrator:
             return True
         database = _db_path(self)
         return path.parent.resolve() == database.parent.resolve() and path.name in {
-            database.name + suffix for suffix in ("", "-journal", "-wal", "-shm")
+            name + suffix
+            for name in (database.name, TRAINING_DB_NAME)
+            for suffix in ("", "-journal", "-wal", "-shm")
         }
 
     def _run_written_paths(self) -> set[str]:
@@ -2134,11 +2137,49 @@ class AgentOrchestrator:
             f"All installed Ollama chat-capable models failed for {role}: {'; '.join(errors)}"
         )
 
+    def _record_usage(
+        self,
+        role,
+        backend,
+        model,
+        prompt,
+        system_prompt,
+        output,
+        started,
+        image_paths,
+        error=None,
+    ):
+        """One finished model call: usage metadata, then its text for training data."""
+        from orchestrator.core import telemetry, training_log
+
+        if backend in {"codex", "agy"}:
+            model = getattr(self, "_resolved_cloud_model", None) or model
+        telemetry.record_call(
+            self,
+            role=role,
+            backend=backend,
+            model=model,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            output=output,
+            elapsed_seconds=time.monotonic() - started,
+            image_count=len(image_paths or []),
+            error=error,
+        )
+        training_log.record_call(
+            self,
+            role=role,
+            backend=backend,
+            model=model,
+            system_prompt=system_prompt,
+            prompt=prompt,
+            output=output,
+            ok=error is None,
+        )
+
     def _call_with_usage(
         self, role, backend, model, prompt, system_prompt, callback, image_paths=None
     ):
-        from orchestrator.core.telemetry import record_call
-
         if (
             self.config.get("qa_local_only", False)
             and (role == "qa" or role.startswith("qa_"))
@@ -2161,37 +2202,27 @@ class AgentOrchestrator:
                 )
                 if not error.inference_attempts:
                     raise
-            record_call(
-                self,
-                role=role,
-                backend=backend,
-                model=(
-                    getattr(self, "_resolved_cloud_model", None) or model
-                    if backend in {"codex", "agy"}
-                    else model
-                ),
-                prompt=prompt,
-                system_prompt=system_prompt,
-                output=None,
-                elapsed_seconds=time.monotonic() - started,
-                image_count=len(image_paths or []),
-                error=error,
+            self._record_usage(
+                role,
+                backend,
+                model,
+                prompt,
+                system_prompt,
+                None,
+                started,
+                image_paths,
+                error,
             )
             raise
-        record_call(
-            self,
-            role=role,
-            backend=backend,
-            model=(
-                getattr(self, "_resolved_cloud_model", None) or model
-                if backend in {"codex", "agy"}
-                else model
-            ),
-            prompt=prompt,
-            system_prompt=system_prompt,
-            output=response,
-            elapsed_seconds=time.monotonic() - started,
-            image_count=len(image_paths or []),
+        self._record_usage(
+            role,
+            backend,
+            model,
+            prompt,
+            system_prompt,
+            response,
+            started,
+            image_paths,
         )
         return self._record_delivery(role, backend, response)
 
