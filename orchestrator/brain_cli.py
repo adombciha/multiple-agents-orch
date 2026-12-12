@@ -42,6 +42,10 @@ def list_memories(orchestrator, args: argparse.Namespace) -> int | None:
     params = tuple(value for _, value in filters if value)
     if not (args.status or args.all):
         clauses.append("status != 'retired'")
+    if getattr(args, "enforceable", False):
+        clauses.append(
+            "status = 'active' AND kind = 'lesson' AND trigger_key IS NOT NULL"
+        )
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = brain.read(
         orchestrator,
@@ -96,7 +100,7 @@ def _print_injections(orchestrator, memory_id: int, family: str, trigger_key) ->
     if not rows:
         print("Injections: none")
         return
-    print("Injections (helped/not_helped are judged and written in step 11):")
+    print("Injections:")
     column, value = ("key", trigger_key) if trigger_key else ("family", family)
     for ai_dir, run_id, attempt, first_seq in rows:
         print(f"  {run_id}#{attempt} injected after seq {first_seq}")
@@ -241,6 +245,31 @@ def approve(orchestrator, args: argparse.Namespace) -> int | None:
     return None
 
 
+def restore(orchestrator, args: argparse.Namespace) -> int | None:
+    rows = brain.read(
+        orchestrator, "SELECT status FROM role_memories WHERE id = ?", (args.id,)
+    )
+    if not rows:
+        log_error(f"No role memory with id {args.id}.")
+        return 1
+    if rows[0][0] != "retired":
+        log_error(f"Role memory #{args.id} is not retired.")
+        return 1
+    written = brain.write(
+        orchestrator,
+        "UPDATE role_memories SET status = 'trial', injected_attempts = 0,"
+        " helped = 0, not_helped = 0, retired_reason = NULL, updated_at = ?"
+        " WHERE id = ?",
+        (time.time(), args.id),
+    )
+    if written is None:
+        log_error("Could not change the role memory; see the warning above.")
+        return 1
+    memory_inject.sync_fts(orchestrator)
+    log_success(f"Restored role memory #{args.id}; it starts a new trial.")
+    return None
+
+
 HANDLERS = {
     "search": search,
     "prune": prune,
@@ -250,4 +279,5 @@ HANDLERS = {
     "remember": remember,
     "forget": forget,
     "approve": approve,
+    "restore": restore,
 }

@@ -14,6 +14,18 @@ ROUTES_FAILED_PREFIX = "All configured routes failed"
 BASELINE_ATTEMPTS = 20
 MEMORY_REPORT_NAME = "memory_report.md"
 _FIX_TASK_PREFIXES = ("FIX-QA", "FIX-REV", "HUMAN-REVIEW")
+# Judging injected learned memories (docs/designs/role-memory.md).
+PROMOTE_MIN_INJECTIONS = 3
+PROMOTE_MARGIN = 2
+RETIRE_MARGIN = 2
+TRIAL_MAX_INJECTIONS = 6
+EXPERTISE_NEGATIVE_EVENTS = (
+    "plan_rejected",
+    "plan_revised_by_owner",
+    "verdict_overridden",
+    "test_failed",
+    "dev_error",
+)
 
 
 def family_of(role: str) -> str | None:
@@ -121,6 +133,7 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
         "SELECT 1 FROM attempts WHERE ai_dir=? AND run_id=? AND attempt=?",
         (str(orchestrator.ai_dir), run_id, attempt),
     )
+    learned = learned_enabled(orchestrator)
     brain.write(
         orchestrator,
         "INSERT OR IGNORE INTO attempts (ai_dir, run_id, attempt, outcome,"
@@ -133,7 +146,7 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
             derive_outcome(state, reason),
             time.time(),
             _decision_ids(orchestrator),
-            0,
+            int(learned),
             first_pass_tasks,
             counted_tasks,
         ),
@@ -142,8 +155,100 @@ def record_outcome(orchestrator, state: dict, reason: str) -> None:
     from orchestrator.core import memory_report, memory_retro
 
     if not already:
+        judge_injections(orchestrator, state, reason)
         memory_retro.enqueue(orchestrator, state)
     memory_report.write_report(orchestrator)
+
+
+def _injected(orch, state: dict) -> list[tuple]:
+    return brain.read(
+        orch,
+        "SELECT m.id, m.family, m.kind, m.status, m.trigger_kind, m.trigger_key,"
+        " m.trigger_files, m.injected_attempts, m.helped, m.not_helped, i.first_seq"
+        " FROM memory_injections i JOIN role_memories m ON m.id = i.memory_id"
+        " WHERE i.ai_dir = ? AND i.run_id = ? AND i.attempt = ?"
+        " AND m.source = 'retro' AND m.status IN ('trial', 'active')",
+        (str(orch.ai_dir), state.get("run_id"), int(state.get("run_attempt", 1))),
+    )
+
+
+def _completed_overlap(state: dict, trigger_files: str) -> bool:
+    try:
+        files = set(json.loads(trigger_files or "[]"))
+    except (TypeError, ValueError):
+        return False
+    return any(
+        isinstance(task, dict)
+        and task.get("status") == "completed"
+        and files & set(task.get("target_files") or ())
+        for task in state.get("tasks") or ()
+    )
+
+
+def _verdict(memory: tuple, after: list[tuple], state: dict, reason: str) -> str | None:
+    """ "helped", "not_helped" or None from the events after the first injection."""
+    family, kind, trigger_kind, key, files = (*memory[1:3], *memory[4:7])
+    if kind == "lesson" and trigger_kind == "error":
+        if any(e[1] == "dev_error" and e[2] == key for e in after):
+            return "not_helped"
+        return "helped" if _completed_overlap(state, files) else None
+    if kind == "lesson":
+        if any(e[1] == "test_failed" and e[2] == key for e in after):
+            return "not_helped"
+        ok = any(e[1] == "junit_status" and e[3] == "ok" for e in after)
+        return "helped" if ok else None
+    if any(e[0] == family and e[1] in EXPERTISE_NEGATIVE_EVENTS for e in after):
+        return "not_helped"
+    if derive_outcome(state, reason) == "abandoned" and not after:
+        return None
+    return "helped"
+
+
+def _next_status(status: str, injected: int, helped: int, not_helped: int):
+    """(status, retired_reason) after one judged attempt."""
+    if not_helped - helped >= RETIRE_MARGIN:
+        return "retired", "evidence"
+    if injected >= PROMOTE_MIN_INJECTIONS and helped - not_helped >= PROMOTE_MARGIN:
+        return "active", None
+    if status == "trial" and injected >= TRIAL_MAX_INJECTIONS:
+        return "retired", "expired"
+    return status, None
+
+
+def judge_injections(orchestrator, state: dict, reason: str) -> None:
+    """Score each learned memory injected in this attempt once, then promote or retire it."""
+    events = brain.read(
+        orchestrator,
+        "SELECT seq, family, event_type, key, detail FROM memory_events"
+        " WHERE ai_dir = ? AND run_id = ? AND attempt = ? ORDER BY seq",
+        (
+            str(orchestrator.ai_dir),
+            state.get("run_id"),
+            int(state.get("run_attempt", 1)),
+        ),
+    )
+    changed = False
+    for memory in _injected(orchestrator, state):
+        after = [
+            (f, kind, k or "", d or "") for s, f, kind, k, d in events if s > memory[10]
+        ]
+        verdict = _verdict(memory, after, state, reason)
+        injected = memory[7] + 1
+        helped = memory[8] + (verdict == "helped")
+        not_helped = memory[9] + (verdict == "not_helped")
+        status, retired = _next_status(memory[3], injected, helped, not_helped)
+        changed |= status != memory[3]
+        brain.write(
+            orchestrator,
+            "UPDATE role_memories SET injected_attempts = ?, helped = ?, not_helped = ?,"
+            " status = ?, retired_reason = COALESCE(?, retired_reason), updated_at = ?"
+            " WHERE id = ?",
+            (injected, helped, not_helped, status, retired, time.time(), memory[0]),
+        )
+    if changed:
+        from orchestrator.core import memory_inject
+
+        memory_inject.sync_fts(orchestrator)
 
 
 def record_task_error(orchestrator, task: dict, error: str) -> int | None:

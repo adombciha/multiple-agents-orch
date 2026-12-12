@@ -772,6 +772,13 @@ _BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
                 {"choices": ("pending_approval", "trial", "active", "retired")},
             ),
             (("--all",), {"action": "store_true", "help": "Include retired"}),
+            (
+                ("--enforceable",),
+                {
+                    "action": "store_true",
+                    "help": "Only promoted lessons with a trigger key (upgrade candidates)",
+                },
+            ),
         ],
     ),
     "show": (
@@ -798,8 +805,14 @@ _BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
         "Approve a learned QA/Reviewer/Architect memory so it starts its trial",
         [(("id",), {"type": int})],
     ),
+    "restore": (
+        "Put a retired learned memory back on trial with its counts reset",
+        [(("id",), {"type": int})],
+    ),
 }
-_LOCKED_BRAIN_SUBCOMMANDS = frozenset({"prune", "remember", "forget", "approve"})
+_LOCKED_BRAIN_SUBCOMMANDS = frozenset(
+    {"prune", "remember", "forget", "approve", "restore"}
+)
 
 
 def _add_brain_parsers(subparsers) -> None:
@@ -1550,7 +1563,7 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     handler = brain_cli.HANDLERS.get(args.brain_command)
     if handler is None:
         log_error(
-            "Specify a brain subcommand: search, prune, report, list, show, remember, forget or approve."
+            "Specify a brain subcommand: search, prune, report, list, show, remember, forget, approve or restore."
         )
         return 1
     return handler(orchestrator, args)
