@@ -212,6 +212,7 @@ python3 orchestrator.py review reject
 - Owner decision（`brain remember`、`review revise --reason … --remember`）会放进 `[ROLE_MEMORY]` 区块，注入该 role family 每个 backend 的 system prompt（包括 codex、agy、ollama 和 gpt 等 vendor）。写入时会按该家族路由中最严格的 backend 检查字符预算（ollama 2000、codex 和 agy 6000），过长的 decision 会被拒绝，不会被截断。把配置中的 `role_memory_enabled` 设为 `false` 即可停止注入。
 - 旧的 `memories` 表（`brain search`、`brain prune`）不再注入任何 prompt。
 - 每记录一次尝试，就会重写 `.ai-company-*/` 中的 `memory_report.md`（指标与基准进度，从 `brain.db` 计算，不经过模型）。GUI 的报告区会显示它，开始新 run 时也会保留。
+- `brain-training.db` 与 `brain.db` 放在一起，保存一次 run 的模型调用：角色、实际后端、实际回答的模型、成败，以及 system prompt、prompt 和输出文本（相同内容只存一份）。只保留最近 20 个 run。它不会被交付，也不计入批准基线，但可能包含文件内容和密钥：请把 `brain.db*` 和 `brain-training.db*` 加入项目的 `.gitignore`，避免手动 `git add -A` 把它们提交进去。
 - `role_memories` 只由 owner 命令写入；model output 不会写进去，从而防止 prompt injection 污染 long-term memory。事件记录（`memory_events`）只由固定的 code hooks 写入。
 
 ### New CLI commands

@@ -89,7 +89,9 @@ present; this is how unavailable values are represented.
 | `image_count`       | integer                         | Required                 | Number of image paths supplied to the call.                                                                                                           | `1`                                  |
 
 Prompt, system prompt, output text, image bytes, and their contents are not
-fields in this record.
+fields in this record. Prompt, system prompt and output text are kept separately
+in the local `brain-training.db` (next to `brain.db`): it holds the last 20 runs,
+stores each distinct text once, and is never delivered.
 
 ## `token_status` values
 
@@ -110,6 +112,9 @@ The log records metadata and lengths only. It does not record prompt text,
 system-prompt text, model output, image data, or image paths. Character counts
 can still reveal approximate message size, and role, backend, model, timing,
 success, error category, and token counts may be operationally sensitive.
+The prompt, system prompt and output text of each model call in a run are stored
+only in the local `brain-training.db`, which may therefore contain file contents
+and secrets.
 
 The implementation does not redact, hash, encrypt, rotate, expire, or delete
 usage records. It also does not inspect content for secrets or personal data.

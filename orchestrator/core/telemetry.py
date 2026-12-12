@@ -233,7 +233,7 @@ def summary_markdown(orchestrator) -> str:
         "",
         f"- Calls: {len(records)}",
         *([f"- Skipped {skipped} unreadable usage log line(s)."] if skipped else []),
-        "- Prompt/output content is not stored; only metadata and token counts are recorded.",
+        "- Prompt/output content is stored only in the local brain-training.db.",
         "",
         "| Model | Calls | Failed | Input tokens | Output tokens | Total tokens |",
         "|---|---:|---:|---:|---:|---:|",
