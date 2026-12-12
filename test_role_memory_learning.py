@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 import time
 from unittest.mock import Mock
 
@@ -10,6 +11,7 @@ import pytest
 from orchestrator import brain_cli
 from orchestrator import main as orchestrator_main
 from orchestrator.core import brain, memory_inject, memory_report, role_memory
+from orchestrator.core.state import developer_error_key
 
 RUN = "run-1"
 KEY = "tests/test_a.py::test_x"
@@ -386,3 +388,269 @@ def test_report_lists_upgrade_candidates(app):
 
     section = report[report.index("## Upgrade candidates") :]
     assert f"- #{mid} developer: {LESSON_TEXT} ({KEY})" in section
+
+
+# --- error lessons ---
+
+ERROR = "Task T1 produced incomplete file changes."
+
+
+def add_error_lesson(app, **kwargs):
+    return add_memory(
+        app, trigger_kind="error", key=developer_error_key(ERROR), **kwargs
+    )
+
+
+def test_error_lesson_not_helped_when_the_developer_error_repeats(app):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+
+    role_memory.record_task_error(app, app.state["tasks"][0], ERROR)
+    close_attempt(app)
+
+    assert (memory(app, mid)["helped"], memory(app, mid)["not_helped"]) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("status", "files", "helped"),
+    [
+        ("completed", TRIGGER_FILE, 1),
+        ("completed", "src/other.py", 0),
+        ("pending", TRIGGER_FILE, 0),
+    ],
+)
+def test_error_lesson_helped_only_by_a_completed_task_on_its_files(
+    app, status, files, helped
+):
+    mid = add_error_lesson(app)
+    assert LESSON_TEXT in prompt(app)
+    app.state["tasks"][0].update(status=status, target_files=[files])
+
+    close_attempt(app, JUNIT_OK)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (helped, 0, 1)
+
+
+def test_test_lesson_not_judged_when_the_junit_report_is_missing(app):
+    mid = add_memory(app)
+
+    inject_and_close(app, ("developer", "junit_status", "", "missing", ()))
+
+    assert (memory(app, mid)["helped"], memory(app, mid)["not_helped"]) == (0, 0)
+
+
+# --- expertise verdicts ---
+
+EXPERTISE = "Keep parser changes small."
+
+
+def add_expertise(app, family="developer", **kwargs):
+    kwargs.setdefault("status", "trial")
+    return add_memory(app, kind="expertise", family=family, content=EXPERTISE, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("family", "role", "event", "verdict"),
+    [
+        ("developer", "developer_junior", None, (1, 0)),
+        ("developer", "developer_junior", ("developer", "dev_error"), (0, 1)),
+        ("developer", "developer_junior", ("qa", "verdict_overridden"), (1, 0)),
+        ("qa", "qa_senior", ("qa", "verdict_overridden"), (0, 1)),
+        ("manager", "manager", ("manager", "plan_revised_by_owner"), (0, 1)),
+        ("manager", "manager", ("manager", "owner_feedback"), (1, 0)),
+    ],
+)
+def test_expertise_is_judged_by_its_own_family_negative_events(
+    app, family, role, event, verdict
+):
+    mid = add_expertise(app, family)
+    app.request_path.write_text("Refactor the parser module.", encoding="utf-8")
+    assert EXPERTISE in prompt(app, role)
+
+    close_attempt(app, *([(*event, "k", "", ())] if event else []))
+
+    assert (memory(app, mid)["helped"], memory(app, mid)["not_helped"]) == verdict
+
+
+def test_expertise_not_judged_when_the_attempt_is_reset_right_after_injection(app):
+    mid = add_expertise(app)
+    assert EXPERTISE in prompt(app)
+
+    role_memory.record_outcome(app, app.state, "reset")
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (0, 0, 1)
+
+
+# --- judging rules ---
+
+
+def test_a_second_reset_of_the_same_attempt_does_not_judge_again(app):
+    mid = add_memory(app)
+    assert LESSON_TEXT in prompt(app)
+    role_memory.record_event(app, "developer", "junit_status", detail="ok")
+
+    role_memory.record_outcome(app, app.state, "reset")
+    role_memory.record_outcome(app, app.state, "reset")
+
+    assert (memory(app, mid)["helped"], memory(app, mid)["injected"]) == (1, 1)
+
+
+def test_attempt_without_injection_does_not_change_the_counts(app):
+    mid = add_memory(app)
+    inject_and_close(app, JUNIT_OK)
+
+    close_attempt(app, failed(), JUNIT_OK)
+
+    row = memory(app, mid)
+    assert (row["helped"], row["not_helped"], row["injected"]) == (1, 0, 1)
+
+
+def test_archiving_judges_the_previous_run_not_the_current_one(app):
+    mid = add_memory(app)
+    assert LESSON_TEXT in prompt(app)
+    role_memory.record_event(app, "developer", "junit_status", detail="ok")
+    previous = dict(app.state)
+    app.state.update(run_id="run-2", run_attempt=1)
+
+    role_memory.record_outcome(app, previous, "start")
+
+    assert (memory(app, mid)["helped"], memory(app, mid)["injected"]) == (1, 1)
+
+
+def test_memory_forgotten_mid_attempt_is_not_judged(app):
+    mid = add_memory(app)
+    assert LESSON_TEXT in prompt(app)
+    assert brain_cli.forget(app, argparse.Namespace(id=mid)) is None
+
+    close_attempt(app, failed(), JUNIT_OK)
+
+    row = memory(app, mid)
+    assert (row["status"], row["reason"], row["injected"]) == ("retired", "owner", 0)
+
+
+def test_promoted_lesson_is_still_retired_when_it_stops_working(app):
+    mid = add_memory(app)
+    for _ in range(3):
+        inject_and_close(app, JUNIT_OK)
+    assert memory(app, mid)["status"] == "active"
+
+    for _ in range(4):
+        inject_and_close(app, failed())
+    assert memory(app, mid)["status"] == "active"
+
+    inject_and_close(app, failed())
+    row = memory(app, mid)
+    assert (row["status"], row["reason"]) == ("retired", "evidence")
+
+
+def test_owner_expertise_is_injected_after_the_baseline_but_never_scored(app):
+    mid = memory_inject.write_owner_memory(app, "developer", "expertise", EXPERTISE)
+    memory_inject.sync_fts(app)
+    app.config["role_memory_baseline_override"] = False
+    assert EXPERTISE not in prompt(app)
+    app.config["role_memory_baseline_override"] = True
+    assert EXPERTISE in prompt(app)
+    before = memory(app, mid)
+
+    close_attempt(app, failed())
+    close_attempt(app, failed())
+
+    assert memory(app, mid) == before
+
+
+# --- selection ---
+
+
+def test_lessons_put_retry_first_and_take_one_trial_and_three_in_total(app):
+    add_memory(app, status="trial", content="trial old", key="k1", created=1)
+    add_memory(app, status="trial", content="trial new", key="k2", created=2)
+    add_memory(app, status="active", content="active a", key="k3", created=3)
+    add_memory(app, status="active", content="active b", key="k4", created=4)
+    add_memory(app, status="active", content="active c", key="k5", created=5)
+    add_memory(app, status="active", content="retry one", key=KEY, created=9, files=())
+    add_memory(app, status="pending_approval", content="waiting", key="k6")
+    add_memory(app, status="retired", content="retired one", key="k7")
+    role_memory.record_event(app, "developer", "test_failed", key=KEY)
+
+    text = prompt(app)
+
+    bullets = [line[2:] for line in text.splitlines() if line.startswith("- ")]
+    assert bullets == ["retry one", "trial old", "active a"]
+
+
+def test_budget_drops_trial_lessons_then_the_newest_active_lesson(app):
+    _ollama_only(app)
+    memory_inject.write_owner_memory(app, "developer", "decision", "d" * 1700)
+    trial = add_memory(app, content="T" * 200, key="k1", created=1)
+    old = add_memory(app, status="active", content="O" * 200, key="k2", created=2)
+    new = add_memory(app, status="active", content="N" * 200, key="k3", created=3)
+
+    text = prompt(app)
+
+    assert "d" * 1700 in text and "O" * 200 in text
+    assert "T" * 200 not in text and "N" * 200 not in text
+    dropped = brain.read(
+        app,
+        "SELECT key FROM memory_events WHERE event_type = 'memory_dropped'"
+        " ORDER BY seq",
+    )
+    assert dropped == [(str(trial),), (str(new),)]
+    assert [row[3] for row in injections(app)] == [old]
+
+
+def test_without_a_run_only_decisions_are_injected(app):
+    add_memory(app)
+    memory_inject.write_owner_memory(app, "developer", "decision", "Use pytest.")
+    del app.state["run_id"]
+
+    text = prompt(app)
+
+    assert "Use pytest." in text and LESSON_TEXT not in text
+    assert injections(app) == []
+
+
+def test_disabled_role_memory_injects_nothing_but_still_records_the_switch(app):
+    add_memory(app)
+    app.config["role_memory_enabled"] = False
+
+    assert LESSON_TEXT not in prompt(app)
+    assert injections(app) == []
+    close_attempt(app)
+
+    assert brain.read(app, "SELECT learned_enabled FROM attempts") == [(1,)]
+
+
+# --- owner commands ---
+
+
+def test_restore_and_enforceable_list_work_through_the_cli(app, monkeypatch, capsys):
+    mid = add_memory(app, status="retired")
+    other = add_memory(app, status="active", content="Promoted one", key="other")
+
+    def cli(*argv):
+        app.save_state()
+        monkeypatch.chdir(app.workspace)
+        monkeypatch.setattr(sys, "argv", ["orchestrator.py", "brain", *argv])
+        code = orchestrator_main.main() or 0
+        return code, capsys.readouterr().out
+
+    code, out = cli("restore", str(mid))
+    assert code == 0 and f"Restored role memory #{mid}" in out
+    assert memory(app, mid)["status"] == "trial"
+    assert cli("restore", str(mid))[0] == 1
+
+    code, out = cli("list", "--enforceable")
+    assert code == 0 and f"#{other} " in out and f"#{mid} " not in out
+    assert "Promoted one" not in cli("list", "--enforceable", "--role", "qa")[1]
+
+
+def test_restore_reports_a_failed_write(app, monkeypatch, capsys):
+    mid = add_memory(app, status="retired")
+    monkeypatch.setattr(brain, "write", Mock(return_value=None))
+
+    assert brain_cli.restore(app, argparse.Namespace(id=mid)) == 1
+
+    out = capsys.readouterr().out
+    assert "Could not change the role memory" in out and "Restored" not in out
