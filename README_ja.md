@@ -231,6 +231,7 @@ python3 orchestrator.py review reject
 | `brain forget <id>`                                                     | owner decision を削除するか、学習済みの memory を理由 `owner` で retire します                                                                                   |
 | `brain approve <id>`                                                    | 学習済みの QA/Reviewer/Architect memory を承認し、trial を始めます                                                                                               |
 | `brain restore <id>`                                                    | retired の学習済み memory を、カウントをリセットして trial に戻します                                                                                            |
+| `brain enforce <id>`                                                    | trigger key を持つ active な lesson について、テストまたは lint ルールを追加する通常の request を開始します。run が進行中なら request を表示して終了コード 1     |
 
 ### New configuration keys
 

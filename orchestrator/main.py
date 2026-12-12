@@ -166,6 +166,37 @@ def _reset_run_fields(orchestrator: AgentOrchestrator) -> None:
         orchestrator.state.pop(key, None)
 
 
+def _start_blocker(orchestrator: AgentOrchestrator, previous_state: dict) -> str | None:
+    """Why the previous run must be kept, or None when it may be archived."""
+    state = previous_state.get("state")
+    if state == "COMPLETED" and orchestrator._completed_run_needs_preservation(
+        previous_state
+    ):
+        return "The completed workflow has not been delivered; its artifacts were preserved."
+    if state not in {"COMPLETED", "FAILED"}:
+        return (
+            f"Cannot start a new task while workflow is in progress ({state}). "
+            "Use 'pause' to request a safe pause, then 'reject' or 'reset'."
+        )
+    return None
+
+
+def can_start_request(orchestrator: AgentOrchestrator) -> str | None:
+    """Read-only preview of the start checks: unlike load_config_and_state, it never
+    rewrites state.json."""
+    if not orchestrator.state_path.exists():
+        return None
+    try:
+        previous = json.loads(orchestrator.state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "Cannot read workflow state."
+    if not isinstance(previous, dict):
+        return "Workflow state is invalid."
+    if previous.get("state") == "PLANNING" and not orchestrator.request_path.exists():
+        return None
+    return _start_blocker(orchestrator, previous)
+
+
 def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
     if not orchestrator.state_path.exists():
         return True
@@ -180,21 +211,14 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
         log_error("Workflow state is invalid; existing artifacts were preserved.")
         return False
 
-    state = previous_state.get("state")
-    if state == "COMPLETED" and orchestrator._completed_run_needs_preservation(
-        previous_state
+    if (
+        previous_state.get("state") == "PLANNING"
+        and not orchestrator.request_path.exists()
     ):
-        log_error(
-            "The completed workflow has not been delivered; its artifacts were preserved."
-        )
-        return False
-    if state == "PLANNING" and not orchestrator.request_path.exists():
         return True
-    if state not in {"COMPLETED", "FAILED"}:
-        log_error(
-            f"Cannot start a new task while workflow is in progress ({state}). "
-            "Use 'pause' to request a safe pause, then 'reject' or 'reset'."
-        )
+    blocker = _start_blocker(orchestrator, previous_state)
+    if blocker:
+        log_error(blocker)
         return False
 
     worktree = orchestrator.ai_dir / "worktree"
@@ -809,9 +833,13 @@ _BRAIN_SUBCOMMANDS: dict[str, tuple[str, list[tuple[tuple, dict]]]] = {
         "Put a retired learned memory back on trial with its counts reset",
         [(("id",), {"type": int})],
     ),
+    "enforce": (
+        "Start a request to add a test or lint rule for an active lesson",
+        [(("id",), {"type": int})],
+    ),
 }
 _LOCKED_BRAIN_SUBCOMMANDS = frozenset(
-    {"prune", "remember", "forget", "approve", "restore"}
+    {"prune", "remember", "forget", "approve", "restore", "enforce"}
 )
 
 
@@ -1086,42 +1114,38 @@ def new_run_state(*, image_paths=(), research=False, ollama_reachable=True) -> d
     }
 
 
-def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
-    if orchestrator.state_path.exists():
-        try:
-            orchestrator.load_config_and_state()
-        except (FileNotFoundError, json.JSONDecodeError) as error:
-            log_error(f"Cannot safely start a new run: {error}")
-            return 1
-        state = orchestrator.state.get("state")
-        delivery = orchestrator.state.get("delivery", {})
-        if state not in {"COMPLETED", "FAILED"} and orchestrator.request_path.exists():
-            log_error(
-                f"A workflow is already active in state {state}; continue or review it before starting another task."
-            )
-            return 1
-        if state == "COMPLETED" and not delivery.get("delivered", False):
-            log_error(
-                "The completed workflow still has undelivered work; deliver or reject it before starting another task."
-            )
-            return 1
+def _active_run_blocks_start(orchestrator: AgentOrchestrator) -> bool:
+    if not orchestrator.state_path.exists():
+        return False
     try:
-        if not archive_previous_run(orchestrator):
-            return 1
-        orchestrator.clear_run_artifacts()
-        orchestrator.init_project()
-    except (RuntimeError, OSError) as error:
-        log_error(str(error))
-        return 1
-    orchestrator.load_config_and_state()
-    configure_ollama(orchestrator)
-    ollama_reachable = orchestrator.state.get("ollama_reachable", True)
+        orchestrator.load_config_and_state()
+    except (FileNotFoundError, json.JSONDecodeError) as error:
+        log_error(f"Cannot safely start a new run: {error}")
+        return True
+    state = orchestrator.state.get("state")
+    delivery = orchestrator.state.get("delivery", {})
+    if state not in {"COMPLETED", "FAILED"} and orchestrator.request_path.exists():
+        log_error(
+            f"A workflow is already active in state {state}; continue or review it before starting another task."
+        )
+        return True
+    if state == "COMPLETED" and not delivery.get("delivered", False):
+        log_error(
+            "The completed workflow still has undelivered work; deliver or reject it before starting another task."
+        )
+        return True
+    return False
+
+
+def _validated_image_paths(
+    orchestrator: AgentOrchestrator, image_args
+) -> list[str] | None:
     allowed_image_suffixes = {".png", ".jpg", ".jpeg", ".webp"}
     max_image_bytes = orchestrator.config.get(
         "max_visual_image_bytes", 10 * 1024 * 1024
     )
     image_paths = []
-    for path in map(Path, args.image):
+    for path in map(Path, image_args):
         if (
             not path.is_file()
             or path.suffix.lower() not in allowed_image_suffixes
@@ -1130,11 +1154,38 @@ def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
             log_error(
                 f"Each --image must be a PNG, JPEG, or WebP file no larger than {max_image_bytes // 1024 // 1024}MB."
             )
-            return 1
+            return None
         image_paths.append(str(path.resolve()))
+    return image_paths
+
+
+def start_request(
+    orchestrator: AgentOrchestrator,
+    text: str,
+    *,
+    image_args=(),
+    research: bool = False,
+) -> bool:
+    """The one entry point for a new request (`start` and `brain enforce`)."""
+    if _active_run_blocks_start(orchestrator):
+        return False
+    try:
+        if not archive_previous_run(orchestrator):
+            return False
+        orchestrator.clear_run_artifacts()
+        orchestrator.init_project()
+    except (RuntimeError, OSError) as error:
+        log_error(str(error))
+        return False
+    orchestrator.load_config_and_state()
+    configure_ollama(orchestrator)
+    ollama_reachable = orchestrator.state.get("ollama_reachable", True)
+    image_paths = _validated_image_paths(orchestrator, image_args)
+    if image_paths is None:
+        return False
 
     # Save request prompt, auto-inlining any referenced .md files
-    full_prompt = inline_referenced_markdown(args.prompt, orchestrator.workspace)
+    full_prompt = inline_referenced_markdown(text, orchestrator.workspace)
     with open(orchestrator.request_path, "w", encoding="utf-8") as f:
         f.write(full_prompt)
     log_success(f"Saved request to {orchestrator.request_path}")
@@ -1142,13 +1193,21 @@ def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     # Reset state to PLANNING
     orchestrator.state = new_run_state(
         image_paths=image_paths,
-        research=args.research,
+        research=research,
         ollama_reachable=ollama_reachable,
     )
     orchestrator.save_state()
     log_success(
         "Orchestrator initialized and ready to run. Run 'python3 orchestrator.py run' to execute."
     )
+    return True
+
+
+def _cmd_start(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    started = start_request(
+        orchestrator, args.prompt, image_args=args.image, research=args.research
+    )
+    return None if started else 1
 
 
 def _cmd_step(orchestrator: AgentOrchestrator, args: argparse.Namespace):
@@ -1553,6 +1612,9 @@ def _cmd_vendors(orchestrator: AgentOrchestrator, args: argparse.Namespace):
 
 
 def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    # Before the load below, which can rewrite state.json: a refusal changes nothing.
+    if args.brain_command == "enforce":
+        return brain_cli.enforce(orchestrator, args)
     try:
         orchestrator.load_config_and_state()
     except FileNotFoundError:
@@ -1563,7 +1625,7 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     handler = brain_cli.HANDLERS.get(args.brain_command)
     if handler is None:
         log_error(
-            "Specify a brain subcommand: search, prune, report, list, show, remember, forget, approve or restore."
+            "Specify a brain subcommand: search, prune, report, list, show, remember, forget, approve, restore or enforce."
         )
         return 1
     return handler(orchestrator, args)

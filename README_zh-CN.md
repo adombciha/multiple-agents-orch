@@ -233,6 +233,7 @@ python3 orchestrator.py review reject
 | `brain forget <id>`                                                     | 删除 owner decision，或把学到的记忆以原因 `owner` 退役                                                                      |
 | `brain approve <id>`                                                    | 核准学到的 QA/Reviewer/Architect 记忆，让它开始试用                                                                         |
 | `brain restore <id>`                                                    | 让退休的学到记忆重新试用，计数归零                                                                                          |
+| `brain enforce <id>`                                                    | 为有 trigger key 的 active 提醒发起普通需求，要求新增测试或 lint 规则；已有运行中的工作时打印需求内容，退出码 1             |
 
 ### New configuration keys
 

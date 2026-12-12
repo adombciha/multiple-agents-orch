@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from types import SimpleNamespace
 
 from orchestrator.core import brain, memory_inject, memory_report
 from orchestrator.core.state import log_error, log_success
@@ -268,6 +269,60 @@ def restore(orchestrator, args: argparse.Namespace) -> int | None:
     memory_inject.sync_fts(orchestrator)
     log_success(f"Restored role memory #{args.id}; it starts a new trial.")
     return None
+
+
+def enforce_request_text(content: str) -> str:
+    return f"Add a test or lint rule that prevents this: {content}"
+
+
+def _brain_db_reader(orchestrator):
+    """What brain.read needs, taken from config.json alone: load_config_and_state
+    can rewrite state.json, and a refused enforce must change nothing."""
+    config_path = orchestrator.config_path
+    if not config_path.exists() and not orchestrator.state_path.exists():
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return None
+    loaded = {}
+    if config_path.exists():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            log_error(f"Cannot read config.json: {error}")
+            return None
+    return SimpleNamespace(
+        workspace=orchestrator.workspace,
+        config={"brain_db": loaded.get("brain_db", "brain.db")},
+    )
+
+
+def enforce(orchestrator, args: argparse.Namespace) -> int | None:
+    """Not in HANDLERS: `_cmd_brain` dispatches it before loading the state."""
+    reader = _brain_db_reader(orchestrator)
+    if reader is None:
+        return 1
+    rows = brain.read(
+        reader,
+        "SELECT kind, status, trigger_key, content FROM role_memories WHERE id = ?",
+        (args.id,),
+    )
+    if not rows:
+        log_error(f"No role memory with id {args.id}.")
+        return 1
+    kind, status, trigger_key, content = rows[0]
+    if kind != "lesson" or status != "active" or not trigger_key:
+        log_error(f"Role memory #{args.id} is not an active lesson with a trigger key.")
+        return 1
+    text = enforce_request_text(content)
+    # Imported here because orchestrator.main imports this module at module level.
+    from orchestrator.main import can_start_request, start_request
+
+    if reason := can_start_request(orchestrator):
+        print(f"Request not started: {reason}")
+        print(text)
+        return 1
+    return None if start_request(orchestrator, text) else 1
 
 
 HANDLERS = {

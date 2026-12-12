@@ -242,6 +242,7 @@ The system manages internal staff (Ollama) and paid vendors (Codex, Agy) like a 
 | `brain forget <id>`                                                     | Delete an owner decision, or retire a learned memory with reason `owner`                                                                                 |
 | `brain approve <id>`                                                    | Approve a learned QA/Reviewer/Architect memory so it starts its trial                                                                                    |
 | `brain restore <id>`                                                    | Put a retired learned memory back on trial with its counts reset                                                                                         |
+| `brain enforce <id>`                                                    | Start a normal request to add a test or lint rule for an active lesson with a trigger key; prints the request and exits 1 when a run is in progress      |
 
 ### New configuration keys
 
