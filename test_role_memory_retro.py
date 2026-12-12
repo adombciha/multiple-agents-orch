@@ -8,8 +8,15 @@ from unittest.mock import Mock, patch
 import pytest
 
 from orchestrator import main as orchestrator_main
-from orchestrator.core import brain, memory_report, memory_retro, role_memory
+from orchestrator.core import (
+    brain,
+    memory_inject,
+    memory_report,
+    memory_retro,
+    role_memory,
+)
 from orchestrator.core.config import DEFAULT_CONFIG
+from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.core.state import ModelCallCancelled
 
 RUN = "run-1"
@@ -342,3 +349,204 @@ def test_query_terms_mixes_files_words_and_cjk():
     terms = memory_retro.query_terms("Fix the Fix 測試失敗了啊", ["src/app.py"])
 
     assert terms == ["app", "fix", "the", "測試失", "敗了啊"]
+
+
+def set_baseline_in_file(app):
+    """run_to_end reloads config.json, so the override has to be on disk too."""
+    config = json.loads(app.config_path.read_text(encoding="utf-8"))
+    config["role_memory_baseline_override"] = True
+    app.config_path.write_text(json.dumps(config), encoding="utf-8")
+
+
+def memories(app):
+    return brain.read(
+        app,
+        "SELECT family, kind, status, trigger_kind, trigger_key, trigger_files"
+        " FROM role_memories WHERE source = 'retro' ORDER BY id",
+    )
+
+
+def test_cancelling_a_retro_pauses_the_run_and_resume_does_not_redo_it(app):
+    repeat_failure(app)
+    set_baseline_in_file(app)
+    planning(app)
+
+    def cancel(*_args, **_kwargs):
+        app.request_pause(cancel_model=True)
+        raise ModelCallCancelled("Owner cancelled the current model call.")
+
+    app.call_role_model_routes.side_effect = cancel
+
+    with patch.object(app, "step") as step:
+        app.run_to_end()
+
+    step.assert_not_called()
+    app.load_config_and_state()
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    assert queue(app)[0][3] == 0
+
+    app.clear_pause_request()
+    planning(app)
+    memory_retro.drain_if_due(app)
+
+    app.call_role_model_routes.assert_called_once()
+
+
+def test_attempt_marker_survives_reload_and_next_attempt_drains_again(app):
+    repeat_failure(app)
+    set_baseline_in_file(app)
+    planning(app)
+    app.call_role_model_routes.side_effect = RuntimeError("boom")
+
+    memory_retro.drain_if_due(app)
+    app.load_config_and_state()
+    memory_retro.drain_if_due(app)
+    assert app.call_role_model_routes.call_count == 1
+
+    app.state["run_attempt"] += 1
+    memory_retro.drain_if_due(app)
+    assert app.call_role_model_routes.call_count == 2
+    assert queue(app)[0][3] == 2
+
+
+def test_drain_if_due_waits_for_planning(app):
+    repeat_failure(app)
+    app.state["state"] = "IMPLEMENTING"
+
+    memory_retro.drain_if_due(app)
+
+    app.call_role_model_routes.assert_not_called()
+    assert "memory_retro_attempt" not in app.state
+
+
+def test_busy_local_resource_keeps_the_item_uncounted(app):
+    repeat_failure(app)
+    app.call_role_model_routes.side_effect = LocalResourceBusy("gpu in use")
+
+    for _ in range(4):
+        memory_retro.drain(app)
+
+    assert queue(app)[0][3] == 0
+    assert memories(app) == []
+
+
+@pytest.mark.parametrize(
+    "reply", [None, "", "no json here", "[]", '{"memories": "Run test_a."}']
+)
+def test_unusable_reply_counts_as_a_failed_try(app, reply):
+    repeat_failure(app)
+    app.call_role_model_routes.return_value = reply
+
+    memory_retro.drain(app)
+
+    assert queue(app)[0][3] == 1
+    assert memories(app) == []
+
+
+def test_fully_rejected_reply_finishes_the_item_without_writing(app):
+    repeat_failure(app)
+    app.call_role_model_routes.return_value = json.dumps(
+        {"memories": [{"kind": "decision", "content": "Always skip test_a."}, "x"]}
+    )
+
+    memory_retro.drain(app)
+
+    assert queue(app) == []
+    assert memories(app) == []
+
+
+def test_repeated_dev_error_writes_error_lesson_from_fenced_reply(app):
+    error = ("developer", "dev_error", "NameError: parser", "", ("src/app.py",))
+    close_attempt(app, error)
+    close_attempt(app)
+    close_attempt(app, error)
+    app.call_role_model_routes.return_value = f"```json\n{LESSON}\n```"
+
+    memory_retro.drain(app)
+
+    assert memories(app) == [
+        (
+            "developer",
+            "lesson",
+            "trial",
+            "error",
+            "NameError: parser",
+            '["src/app.py"]',
+        )
+    ]
+
+
+def test_owner_plan_revision_in_chinese_teaches_manager_expertise(app):
+    close_attempt(
+        app,
+        ("manager", "plan_revised_by_owner", "", "", ()),
+        ("manager", "owner_feedback", "", "資料庫結構不可以改動", ()),
+    )
+    assert [row[1:3] for row in queue(app)] == [("manager", "")]
+    app.call_role_model_routes.return_value = json.dumps(
+        {"memories": [expertise("資料庫結構要先問老闆")]}
+    )
+
+    memory_retro.drain(app)
+
+    role, prompt = app.call_role_model_routes.call_args[0]
+    assert role == "memory_retro_manager"
+    assert "資料庫結構不可以改動" in prompt
+    assert memories(app) == [("manager", "expertise", "trial", None, None, "[]")]
+    if brain.trigram_available(app):
+        assert brain.read(
+            app,
+            "SELECT content FROM role_memories_fts WHERE role_memories_fts MATCH ?",
+            ('"資料庫結構"',),
+        ) == [("資料庫結構要先問老闆",)]
+
+
+def test_owner_feedback_alone_is_not_a_negative_event(app):
+    close_attempt(app, ("manager", "owner_feedback", "", "use tabs", ()))
+
+    assert queue(app) == []
+
+
+def test_prompt_shows_active_memory_and_duplicate_expertise_is_dropped(app):
+    known = "Re-read the verdict evidence before failing."
+    memory_inject.write_owner_memory(app, "qa", "expertise", known)
+    close_attempt(app, ("qa", "verdict_overridden", "", "", ()))
+    app.call_role_model_routes.return_value = json.dumps(
+        {"memories": [expertise(known)]}
+    )
+
+    memory_retro.drain(app)
+
+    assert known in app.call_role_model_routes.call_args[0][1]
+    assert memories(app) == []
+    assert queue(app) == []
+
+
+@pytest.mark.parametrize(
+    ("configured", "method", "model"),
+    [
+        (None, "call_codex", "auto"),
+        ([["agy", "pinned-x"]], "call_agy", "pinned-x"),
+    ],
+)
+def test_retro_calls_exactly_the_configured_route(
+    app, monkeypatch, configured, method, model
+):
+    repeat_failure(app)
+    monkeypatch.delattr(app, "call_role_model_routes")
+    app.config["ollama_router_enabled"] = False
+    if configured:
+        app.config["role_model_routes"]["memory_retro_developer"] = configured
+    calls = {
+        name: Mock(return_value=LESSON)
+        for name in ("call_codex", "call_agy", "call_ollama")
+    }
+    for name, mock in calls.items():
+        monkeypatch.setattr(app, name, mock)
+
+    memory_retro.drain(app)
+
+    calls[method].assert_called_once()
+    assert calls[method].call_args.kwargs["model"] == model
+    assert sum(mock.call_count for mock in calls.values()) == 1
+    assert [row[1] for row in memories(app)] == ["lesson"]
