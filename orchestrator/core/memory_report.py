@@ -251,6 +251,27 @@ def _retro_lines(orch) -> list[str]:
     lines += [f"- {f} {k or '-'}: {d}" for f, k, d in dropped] or ["None"]
     lines += ["", "## Pending approval", ""]
     lines += [f"- #{i} {f} {k}: {c[:80]}" for i, f, k, c in pending] or ["None"]
+    return lines + [""] + _learning_lines(orch)
+
+
+def _learning_lines(orch) -> list[str]:
+    """Promoted lessons that could become enforced checks, and memories left out of prompts."""
+    candidates = brain.read(
+        orch,
+        "SELECT id, family, content, trigger_key FROM role_memories"
+        " WHERE status = 'active' AND kind = 'lesson' AND trigger_key IS NOT NULL"
+        " ORDER BY id",
+    )
+    dropped = brain.read(
+        orch,
+        "SELECT DISTINCT family, key, detail FROM memory_events WHERE ai_dir = ?"
+        " AND event_type = 'memory_dropped' ORDER BY family, key",
+        (str(orch.ai_dir),),
+    )
+    lines = ["## Upgrade candidates", ""]
+    lines += [f"- #{i} {f}: {c[:80]} ({k})" for i, f, c, k in candidates] or ["None"]
+    lines += ["", "## Dropped from prompt", ""]
+    lines += [f"- {f} #{k}: {d}" for f, k, d in dropped] or ["None"]
     return lines + [""]
 
 

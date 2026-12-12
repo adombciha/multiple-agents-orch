@@ -214,23 +214,25 @@ python3 orchestrator.py review reject
 - 每记录一次尝试，就会重写 `.ai-company-*/` 中的 `memory_report.md`（指标与基准进度，从 `brain.db` 计算，不经过模型）。GUI 的报告区会显示它，开始新 run 时也会保留。
 - `brain-training.db` 与 `brain.db` 放在一起，保存一次 run 的模型调用：角色、实际后端、实际回答的模型、成败，以及 system prompt、prompt 和输出文本（相同内容只存一份）。只保留最近 20 个 run。它不会被交付，也不计入批准基线，但可能包含文件内容和密钥：请把 `brain.db*` 和 `brain-training.db*` 加入项目的 `.gitignore`，避免手动 `git add -A` 把它们提交进去。
 - `role_memories` 里学到的记忆只来自有关卡的检讨：Developer 重复失败或负面事件会排入队列，下一次尝试向唯一的 `memory_retro_<family>` 路由要最多 3 条。每条都由代码把关（提醒只限 Developer、每个 trigger key 最多一条、最多 300 字符、不能含 prompt 标记、要和触发事件有共同的词、不能和既有记忆近似）后才以试用（trial）写入；QA、Reviewer、Architect 的记忆要等 `brain approve`。事件记录（`memory_events`）只由固定的 code hooks 写入。
+- 达到基准（记录 20 次尝试，或设 `role_memory_baseline_override`）后，`[ROLE_MEMORY]` 区块也会带学到的记忆：最多 3 条 active 或 trial 的 Developer 提醒（trial 最多一条），条件是 trigger 文件和任务重叠，或 trigger key 在这次尝试已失败过；另加一条和任务或需求相符的 active 或 trial 经验。预算不够时先拿掉学到的记忆（经验、再 trial 提醒、再 active 提醒），报告会列出来。每条注入的学到记忆在每次尝试依第一次注入后的事件评一次：注入至少 3 次且有帮助比没帮助多 2 次就转为 active；没帮助领先 2 次，或试用注入 6 次仍未转正，就退休。`brain restore <id>` 让退休的记忆重新试用。
 
 ### New CLI commands
 
-| Command                                                      | Description                                                                                                              |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `weights`                                                    | 显示当前 internal staff trust weights                                                                                    |
-| `weights set <role> <level> <value>`                         | 手动覆盖一个 weight                                                                                                      |
-| `roster`                                                     | 显示今天可用的 RD/QA roles（staff 和 vendors）                                                                           |
-| `vendors`                                                    | 显示 paid-vendor scorecard                                                                                               |
-| `brain search <query>`                                       | 搜索 internal company memory                                                                                             |
-| `brain prune [--keep N]`                                     | 清理旧 memory，仅保留最近的 N 条                                                                                         |
-| `brain report [--runs N]`                                    | 显示最近 N 次尝试的角色记忆指标与基准进度                                                                                |
-| `brain list [--role R] [--kind K] [--status S] [--all]`      | 每行列出一条角色记忆；已退役的默认隐藏，加 `--all` 或 `--status` 才显示                                                  |
-| `brain show <id>`                                            | 显示单条角色记忆的来源事件、注入记录与退役原因                                                                           |
-| `brain remember [--role R] [--kind K] [--replace ID] <text>` | 保存一条 owner decision（`--role` 为家族或 `all`；`--kind` 为 `decision` 或 `expertise`）；`--replace ID` 改写已有的一条 |
-| `brain forget <id>`                                          | 删除 owner decision，或把学到的记忆以原因 `owner` 退役                                                                   |
-| `brain approve <id>`                                         | 核准学到的 QA/Reviewer/Architect 记忆，让它开始试用                                                                      |
+| Command                                                                 | Description                                                                                                                 |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `weights`                                                               | 显示当前 internal staff trust weights                                                                                       |
+| `weights set <role> <level> <value>`                                    | 手动覆盖一个 weight                                                                                                         |
+| `roster`                                                                | 显示今天可用的 RD/QA roles（staff 和 vendors）                                                                              |
+| `vendors`                                                               | 显示 paid-vendor scorecard                                                                                                  |
+| `brain search <query>`                                                  | 搜索 internal company memory                                                                                                |
+| `brain prune [--keep N]`                                                | 清理旧 memory，仅保留最近的 N 条                                                                                            |
+| `brain report [--runs N]`                                               | 显示最近 N 次尝试的角色记忆指标与基准进度                                                                                   |
+| `brain list [--role R] [--kind K] [--status S] [--all] [--enforceable]` | 每行列出一条角色记忆；已退役的默认隐藏，加 `--all` 或 `--status` 才显示; `--enforceable`: 只列有 trigger key 的 active 提醒 |
+| `brain show <id>`                                                       | 显示单条角色记忆的来源事件、注入记录与退役原因                                                                              |
+| `brain remember [--role R] [--kind K] [--replace ID] <text>`            | 保存一条 owner decision（`--role` 为家族或 `all`；`--kind` 为 `decision` 或 `expertise`）；`--replace ID` 改写已有的一条    |
+| `brain forget <id>`                                                     | 删除 owner decision，或把学到的记忆以原因 `owner` 退役                                                                      |
+| `brain approve <id>`                                                    | 核准学到的 QA/Reviewer/Architect 记忆，让它开始试用                                                                         |
+| `brain restore <id>`                                                    | 让退休的学到记忆重新试用，计数归零                                                                                          |
 
 ### New configuration keys
 
