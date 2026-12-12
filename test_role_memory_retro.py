@@ -550,3 +550,34 @@ def test_retro_calls_exactly_the_configured_route(
     assert calls[method].call_args.kwargs["model"] == model
     assert sum(mock.call_count for mock in calls.values()) == 1
     assert [row[1] for row in memories(app)] == ["lesson"]
+
+
+def test_key_already_queued_is_not_queued_again(app):
+    repeat_failure(app)
+    app.state["quota_exhausted_backends"] = {"codex": time.time() + 3600}
+    memory_retro.drain(app)
+    app.call_role_model_routes.assert_not_called()
+    assert len(queue(app)) == 1
+
+    close_attempt(app, failed(), JUNIT_OK)
+
+    assert len(queue(app)) == 1
+    app.state.pop("quota_exhausted_backends")
+    memory_retro.drain(app)
+    rows = brain.read(app, "SELECT kind, trigger_key FROM role_memories")
+    assert rows == [("lesson", KEY)]
+    assert queue(app) == []
+
+
+def test_duplicate_queued_items_write_one_lesson(app):
+    seq = role_memory.record_event(
+        app, "developer", "test_failed", key=KEY, files=FILES
+    )
+    insert_item(app, "developer", KEY, seqs=[seq])
+    insert_item(app, "developer", KEY, seqs=[seq])
+
+    memory_retro.drain(app)
+
+    rows = brain.read(app, "SELECT kind, trigger_key FROM role_memories")
+    assert rows == [("lesson", KEY)]
+    assert queue(app) == []
