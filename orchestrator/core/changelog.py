@@ -23,7 +23,12 @@ _LINK_TAIL = re.compile(
     r"\s*<https?://.*$"
 )  # a model-added link and whatever follows it
 _LEVEL_PREFIX = re.compile(r"^(INFO|DEBUG|WARNING|WARN|ERROR)\s*[-:]\s*", re.IGNORECASE)
-_TIMESTAMP = re.compile(rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?")
+_TIMESTAMP_CORE = rf"{_DATE}(?:[ T]\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?"
+# A date with its own [..] / (..) / **..** wrapper, so no empty wrapper is left.
+_TIMESTAMP = re.compile(
+    rf"(\*\*)?(?:\[{_TIMESTAMP_CORE}\]|\({_TIMESTAMP_CORE}\)|{_TIMESTAMP_CORE})(?(1)\*\*)"
+)
+_LEADING_SEPARATOR = re.compile(r"^[:\-–—]+\s*")
 _BULLET = re.compile(r"^([-*+]|\d+[.)])(?:\s+|$)")
 _UNRELEASED = re.compile(r"^##\s+\[?unreleased\]?", re.IGNORECASE)
 _RUN_MARKER_TAIL = re.compile(r"\s*<!-- ai-company-run: [^>]*-->\s*$")
@@ -41,9 +46,11 @@ def entry_line(reply: str) -> str:
             if prefix.group(0).startswith("`") and line.endswith("`"):
                 line = line[:-1]  # the code span closed at the end of the line
         line = _LEVEL_PREFIX.sub("", line)
-        line = _TIMESTAMP.sub("", line)
+        line, dated = _TIMESTAMP.subn("", line)
         line = _LINK_TAIL.sub("", line)
         line = _BULLET.sub("", line.strip())
+        if dated:
+            line = _LEADING_SEPARATOR.sub("", line)
         line = _META_LABEL.sub("", line)
         text = re.sub(r"\s+", " ", line).strip()
         if text:
