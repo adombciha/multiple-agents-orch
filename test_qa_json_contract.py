@@ -356,3 +356,166 @@ def test_diagnostic_write_failure_keeps_bounded_qa_retry(qa_app, monkeypatch):
     assert (
         "could not save QA diagnostic: disk full" in qa_app.qa_report_path.read_text()
     )
+
+
+def test_passed_with_findings_error_names_the_conflicting_finding():
+    payload = result(
+        findings=[
+            {
+                "kind": "code",
+                "file": "app.py",
+                "requirement": "Only modify app.py",
+                "evidence": "app.py: unsafe()",
+                "fix": "Remove the unsafe call",
+            }
+        ]
+    )
+    with pytest.raises(ValueError) as exc_info:
+        render_qa_json(payload)
+    message = str(exc_info.value)
+    assert "PASSED" in message
+    assert "app.py" in message
+    assert "1 finding" in message
+    assert "empty findings" in message
+    assert "FAILED" in message
+
+
+def test_passed_with_dependency_error_names_the_dependency():
+    payload = result(dependency_install_needed="pip install foo")
+    with pytest.raises(ValueError) as exc_info:
+        render_qa_json(payload)
+    message = str(exc_info.value)
+    assert "PASSED" in message
+    assert "pip install foo" in message
+    assert "null" in message
+    assert "FAILED" in message
+
+
+def test_passed_conflict_handles_empty_file_both_conflicts_and_truncation():
+    long_fix = "x" * 200
+    long_dep = "pip install " + "y" * 200
+    payload = result(
+        findings=[
+            {
+                "kind": "process",
+                "file": "",
+                "requirement": "Need owner sign-off",
+                "evidence": "missing approval",
+                "fix": long_fix,
+            }
+        ],
+        dependency_install_needed=long_dep,
+    )
+    with pytest.raises(ValueError) as exc_info:
+        render_qa_json(payload)
+    message = str(exc_info.value)
+    assert "Need owner sign-off" in message
+    assert "pip install " in message
+    assert long_fix not in message
+    assert long_dep not in message
+    assert len(message.encode("utf-8")) <= 450
+
+
+def test_qa_correction_prompt_states_the_concrete_contradiction_and_uses_the_corrected_reply(
+    qa_app, monkeypatch
+):
+    contradictory = result(
+        status="PASSED",
+        findings=[
+            {
+                "kind": "code",
+                "file": "app.py",
+                "requirement": "Only modify app.py",
+                "evidence": "app.py: unsafe()",
+                "fix": "Remove the unsafe call",
+            }
+        ],
+    )
+    post = configure_routes(qa_app, monkeypatch, [contradictory, result()])
+    qa_app.step_testing()
+    assert post.call_count == 2
+    assert [call.kwargs["json"]["model"] for call in post.call_args_list] == [
+        "first:v1",
+        "first:v1",
+    ]
+    assert qa_app.state["state"] == "REVIEWING_CODE"
+    correction = post.call_args_list[1].kwargs["json"]["messages"][-1]["content"]
+    validation_line = correction.split("\nValidation error:", 1)[1].split(
+        "\nPrevious response (untrusted):", 1
+    )[0]
+    assert "app.py" in validation_line
+    assert "empty findings" in validation_line
+    assert "FAILED" in validation_line
+
+
+def test_qa_repeated_contradiction_stays_bounded(qa_app, monkeypatch):
+    contradictory = result(
+        status="PASSED",
+        findings=[
+            {
+                "kind": "code",
+                "file": "app.py",
+                "requirement": "Only modify app.py",
+                "evidence": "app.py: unsafe()",
+                "fix": "Remove the unsafe call",
+            }
+        ],
+    )
+    post = configure_routes(qa_app, monkeypatch, [contradictory] * 4)
+    qa_app.step_testing()
+    assert post.call_count == 4
+    assert qa_app.state["human_review_source"] == "QA_RESPONSE"
+    assert "app.py" in qa_app.qa_report_path.read_text()
+    assert qa_app.state["code_revisions"] == 0
+
+
+@pytest.mark.parametrize(
+    "file, dependency",
+    [
+        ("app.py", None),
+        ("文件/" + "操作說明" * 20 + ".md", "pip install foo # " + "缺少套件" * 30),
+    ],
+    ids=["chinese-fix", "chinese-finding-and-dependency"],
+)
+def test_qa_correction_keeps_the_whole_conflict_for_non_ascii_replies(
+    qa_app, monkeypatch, file, dependency
+):
+    contradictory = result(
+        findings=[
+            {
+                "kind": "code",
+                "file": file,
+                "requirement": "Only modify app.py",
+                "evidence": "app.py: unsafe()",
+                "fix": "移除不安全的呼叫並補上輸入驗證。" * 20,
+            }
+        ],
+        dependency_install_needed=dependency,
+    )
+    post = configure_routes(qa_app, monkeypatch, [contradictory, result()])
+    qa_app.step_testing()
+    correction = post.call_args_list[1].kwargs["json"]["messages"][-1]["content"]
+    validation = correction.split("\nValidation error:", 1)[1].split(
+        "\nPrevious response (untrusted):", 1
+    )[0]
+    assert "TRUNCATED" not in validation
+    assert "fix='移除不安全的呼叫" in validation
+    if dependency:
+        assert "pip install foo" in validation
+    assert "empty findings array and null dependency_install_needed" in validation
+
+
+def test_qa_correction_prompt_names_a_dependency_only_contradiction(
+    qa_app, monkeypatch
+):
+    contradictory = result(dependency_install_needed="pip install foo")
+    post = configure_routes(qa_app, monkeypatch, [contradictory, result()])
+    qa_app.step_testing()
+    assert post.call_count == 2
+    assert qa_app.state["state"] == "REVIEWING_CODE"
+    correction = post.call_args_list[1].kwargs["json"]["messages"][-1]["content"]
+    validation = correction.split("\nValidation error:", 1)[1].split(
+        "\nPrevious response (untrusted):", 1
+    )[0]
+    assert "pip install foo" in validation
+    assert "null dependency_install_needed" in validation

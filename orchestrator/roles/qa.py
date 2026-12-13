@@ -112,6 +112,53 @@ QA_RESPONSE_SCHEMA = {
 }
 
 
+def _clip_utf8_repr(text: str, max_bytes: int) -> str:
+    """Return repr(text) clipped to a prefix whose UTF-8 repr fits in max_bytes."""
+    text = text[:max_bytes]
+    if len(repr(text).encode("utf-8")) <= max_bytes:
+        return repr(text)
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(repr(text[:mid]).encode("utf-8")) <= max_bytes:
+            lo = mid
+        else:
+            hi = mid - 1
+    return repr(text[:lo])
+
+
+def _passed_conflict(data: dict) -> str | None:
+    """Describe why a PASSED verdict contradicts findings or a missing dependency."""
+    if data["status"] != "PASSED":
+        return None
+    findings = data["findings"]
+    dep = data["dependency_install_needed"]
+    if not findings and not dep:
+        return None
+    target_limit = 55 if (findings and dep) else 80
+    detail_limit = 55 if (findings and dep) else 120
+    parts = []
+    if findings:
+        first = findings[0]
+        target = _clip_utf8_repr(first["file"] or first["requirement"], target_limit)
+        fix = _clip_utf8_repr(first["fix"], detail_limit)
+        parts.append(
+            f"findings lists {len(findings)} finding(s), first: "
+            f"kind={first['kind']!r}, file={target}, fix={fix}"
+        )
+    if dep:
+        parts.append(
+            f"dependency_install_needed is {_clip_utf8_repr(dep, detail_limit)}"
+        )
+    return (
+        "status is PASSED but "
+        + "; ".join(parts)
+        + " — these cannot both hold: return FAILED keeping the grounded "
+        "findings/dependency, or PASSED with an empty findings array and null "
+        "dependency_install_needed"
+    )
+
+
 def render_qa_json(response: str) -> str:
     """Validate structured output before rendering the existing report format."""
     data = json.loads(response)
@@ -137,12 +184,9 @@ def render_qa_json(response: str) -> str:
             not isinstance(data[key], str) or not data[key].strip() or "\n" in data[key]
         ):
             raise ValueError("Invalid QA diagnostic field")
-    if data["status"] == "PASSED" and (
-        data["findings"] or data["dependency_install_needed"]
-    ):
-        raise ValueError(
-            "PASSED conflicts with blocking findings or missing dependencies"
-        )
+    conflict = _passed_conflict(data)
+    if conflict:
+        raise ValueError(conflict)
     report = f"QA_STATUS: {data['status']}\n" + " ".join(data["summary"].splitlines())
     report += "\nQA_FINDINGS: " + json.dumps(data["findings"], ensure_ascii=False)
     for key, marker in (
