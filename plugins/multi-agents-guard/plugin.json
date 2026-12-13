@@ -1,0 +1,4 @@
+{
+  "name": "multi-agents-guard",
+  "description": "Enforces the multi-agents per-call task policy for agy runs; no effect without MULTI_AGENTS_POLICY."
+}

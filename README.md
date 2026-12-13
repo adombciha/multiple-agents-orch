@@ -20,6 +20,8 @@ The final command verifies that the CLI loads. It does not contact an AI backend
 
 To run an AI workflow, install and authenticate each selected CLI backend (`codex` or `agy`), or run an Ollama service for an `ollama` role. Set `use_worktree` to `false` only if Git worktree isolation is unavailable or unwanted.
 
+Optionally, install the bundled agy plugin with `agy plugin install <repo>/plugins/multi-agents-guard` (needs `python3` on `PATH`). During orchestrator calls it denies agy's command and file-write tools and tells the model why; see `plugins/multi-agents-guard/README.md`.
+
 ## Workflow and files
 
 `start` stores the request and resets the state to `PLANNING`. It refuses to replace an active or undelivered run. The normal state flow is:

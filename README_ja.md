@@ -16,6 +16,8 @@ python3 -m venv .venv
 .venv/bin/python orchestrator.py --help
 ```
 
+任意で、同梱の agy plugin を `agy plugin install <repo>/plugins/multi-agents-guard` でインストールできます（`python3` が `PATH` 上にある必要があります）。orchestrator の呼び出し中、agy のコマンドおよびファイル書き込みツールを拒否し、その理由をモデルに伝えます。詳細は `plugins/multi-agents-guard/README.md` を参照してください。
+
 ## ワークフローとファイル
 
 `start` は request を保存し、state を `PLANNING` に reset します。通常の state flow は次のとおりです。

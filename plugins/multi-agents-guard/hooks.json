@@ -1,0 +1,12 @@
+{
+  "multi-agents-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          { "type": "command", "command": "python3 ./guard.py", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

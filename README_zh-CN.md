@@ -20,6 +20,8 @@ python3 -m venv .venv
 
 要运行 AI workflow，请安装并登录选定的 CLI backend（`codex` 或 `agy`），或为 `ollama` role 运行 Ollama 服务。仅在 Git worktree 隔离不可用或不需要时将 `use_worktree` 设为 `false`。
 
+可选地，使用 `agy plugin install <repo>/plugins/multi-agents-guard` 安装随附的 agy plugin（需要 `python3` 位于 `PATH` 上）。在 orchestrator 调用期间，它会拒绝 agy 的命令和文件写入工具，并告知模型原因。参见 `plugins/multi-agents-guard/README.md`。
+
 ## Workflow 与文件
 
 `start` 保存请求并进入 `PLANNING`，拒绝覆盖正在进行或尚未交付的流程。默认交付流程如下：

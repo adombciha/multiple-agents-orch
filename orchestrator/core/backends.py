@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import nullcontext, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1084,6 +1084,24 @@ def run_agy_stream(cmd, **kwargs):
     return run_model_cli(cmd, stream_result=True, **kwargs)
 
 
+def _stream_result_complete(output: str) -> bool:
+    """Whether the partial stream already holds a complete final result record."""
+    # Only newline-terminated protocol records are complete.
+    for line in output.split("\n")[:-1]:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(event, dict)
+            and event.get("event") == "result"
+            and isinstance(event.get("result"), dict)
+            and isinstance(event["result"].get("status"), str)
+        ):
+            return True
+    return False
+
+
 def _feed_stdin(process, text, stop):
     """Write the whole prompt and close stdin from a thread.
 
@@ -1127,6 +1145,7 @@ def run_model_cli(
     exit_grace=5,
     stream_result=False,
     orchestrator=None,
+    env: dict | None = None,
 ):
     """Bound CLI shutdown after a complete result, without accepting partial output."""
     from orchestrator.core.state import log_warning
@@ -1136,6 +1155,7 @@ def run_model_cli(
     process = subprocess.Popen(
         cmd,
         cwd=cwd,
+        env={**os.environ, **env} if env else None,
         stdin=stdin if stdin is not None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1177,21 +1197,12 @@ def run_model_cli(
                 output = error.output or b""
                 if isinstance(output, bytes):
                     output = output.decode("utf-8", errors="replace")
-                if stream_result and finished_at is None:
-                    # Only newline-terminated protocol records are complete.
-                    for line in output.split("\n")[:-1]:
-                        try:
-                            event = json.loads(line)
-                        except ValueError:
-                            continue
-                        if (
-                            isinstance(event, dict)
-                            and event.get("event") == "result"
-                            and isinstance(event.get("result"), dict)
-                            and isinstance(event["result"].get("status"), str)
-                        ):
-                            finished_at = time.monotonic()
-                            break
+                if (
+                    stream_result
+                    and finished_at is None
+                    and _stream_result_complete(output)
+                ):
+                    finished_at = time.monotonic()
                 if (
                     finished_at is not None
                     and time.monotonic() - finished_at >= exit_grace
@@ -1226,6 +1237,83 @@ AGY_SCHEMA_INSTRUCTION = (
 )
 
 
+@contextmanager
+def agy_task_policy(orchestrator, role: str, mode: str, structured: bool):
+    """Write this call's task policy for the multi-agents-guard agy plugin."""
+    policy = {
+        "version": 1,
+        "role": role,
+        "stage": orchestrator.state.get("state"),
+        "mode": mode,
+        "structured_response": structured,
+        "allow_commands": False,
+        "workspace": str(orchestrator.agent_workspace().resolve()),
+        # Empty because every agy stage today must return FILE_START blocks or
+        # JSON rather than edit files.
+        "writable_paths": [],
+    }
+    directory = orchestrator.ai_dir / "agy-policy"
+    # No OSError handling: a call that cannot state its policy must not run.
+    directory.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        prefix="policy-",
+        suffix=".json",
+        dir=directory,
+        delete=False,
+    )
+    path = Path(handle.name)
+    try:
+        with handle:
+            json.dump(policy, handle)
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _agy_final_response(orchestrator, result, response_schema) -> str:
+    from orchestrator.core.state import ResponseContractError
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"agy CLI failed with code {result.returncode}:\n{result.stderr}"
+        )
+    for line in reversed(result.stdout.splitlines()):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result":
+            final = event.get("result", {})
+            if isinstance(final, dict) and final.get("status") == "SUCCESS":
+                if response_schema is not None:
+                    try:
+                        if "structured_output" in final:
+                            structured = final["structured_output"]
+                            if isinstance(structured, str):
+                                structured = json.loads(structured)
+                            return json.dumps(
+                                structured, ensure_ascii=False, allow_nan=False
+                            )
+                        return agy_json_response(final.get("response", ""))
+                    except (TypeError, ValueError, AttributeError) as error:
+                        raise agy_contract_error(
+                            orchestrator,
+                            f"agy CLI output contract failed: {error}",
+                            result.stdout,
+                        ) from error
+                if isinstance(final.get("response"), str):
+                    if not final["response"].strip():
+                        raise ResponseContractError(
+                            "agy CLI output contract failed: SUCCESS with an empty final response. "
+                            "Inspect the AGY CLI log for denied tool confirmations or an interrupted turn."
+                        )
+                    return final["response"]
+            raise RuntimeError(f"agy CLI returned unsuccessful result: {final}")
+    raise RuntimeError("agy CLI returned no result event")
+
+
 def call_agy(
     orchestrator,
     prompt: str,
@@ -1235,7 +1323,7 @@ def call_agy(
     response_schema: dict | None = None,
 ) -> str:
     from orchestrator.core.cloud_routing import cloud_model_allowed
-    from orchestrator.core.state import ResponseContractError, log_info
+    from orchestrator.core.state import log_info
 
     full_prompt = ""
     if system_prompt:
@@ -1280,54 +1368,21 @@ def call_agy(
     if response_schema is not None:
         display_cmd[display_cmd.index("--json-schema") + 1] = "<schema>"
     log_info(f"Running agy: {' '.join(display_cmd)} ...")
-    result = run_agy_stream(
-        cmd,
-        orchestrator=orchestrator,
-        cwd=orchestrator.agent_workspace(),
-        input=json.dumps(
-            {"event": "user", "message": {"content": full_prompt}},
-            ensure_ascii=False,
+    structured = response_schema is not None
+    with agy_task_policy(orchestrator, role, mode, structured) as policy:
+        result = run_agy_stream(
+            cmd,
+            orchestrator=orchestrator,
+            cwd=orchestrator.agent_workspace(),
+            env={"MULTI_AGENTS_POLICY": str(policy)},
+            input=json.dumps(
+                {"event": "user", "message": {"content": full_prompt}},
+                ensure_ascii=False,
+            )
+            + "\n",
+            timeout=1800,
         )
-        + "\n",
-        timeout=1800,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"agy CLI failed with code {result.returncode}:\n{result.stderr}"
-        )
-    for line in reversed(result.stdout.splitlines()):
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict) and event.get("event") == "result":
-            final = event.get("result", {})
-            if isinstance(final, dict) and final.get("status") == "SUCCESS":
-                if response_schema is not None:
-                    try:
-                        if "structured_output" in final:
-                            structured = final["structured_output"]
-                            if isinstance(structured, str):
-                                structured = json.loads(structured)
-                            return json.dumps(
-                                structured, ensure_ascii=False, allow_nan=False
-                            )
-                        return agy_json_response(final.get("response", ""))
-                    except (TypeError, ValueError, AttributeError) as error:
-                        raise agy_contract_error(
-                            orchestrator,
-                            f"agy CLI output contract failed: {error}",
-                            result.stdout,
-                        ) from error
-                if isinstance(final.get("response"), str):
-                    if not final["response"].strip():
-                        raise ResponseContractError(
-                            "agy CLI output contract failed: SUCCESS with an empty final response. "
-                            "Inspect the AGY CLI log for denied tool confirmations or an interrupted turn."
-                        )
-                    return final["response"]
-            raise RuntimeError(f"agy CLI returned unsuccessful result: {final}")
-    raise RuntimeError("agy CLI returned no result event")
+    return _agy_final_response(orchestrator, result, response_schema)
 
 
 def token_fallback_model(orchestrator, role: str, error: Exception) -> str | None:
