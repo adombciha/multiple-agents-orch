@@ -7,7 +7,7 @@
   "orchestrator/core/backends.py::discover_ollama_chat_models": 80,
   "orchestrator/core/backends.py::maybe_hire_vendor": 62,
   "orchestrator/core/backends.py::ollama_request_options": 53,
-  "orchestrator/core/backends.py::route_ollama_model_with_router": 208,
+  "orchestrator/core/backends.py::route_ollama_model_with_router": 197,
   "orchestrator/core/backends.py::run_model_cli": 96,
   "orchestrator/core/cloud_routing.py::select_codex_model": 64,
   "orchestrator/core/config.py::migrate_legacy_config": 58,

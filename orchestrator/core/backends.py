@@ -14,6 +14,7 @@ import time
 import uuid
 from contextlib import nullcontext, suppress
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 
@@ -33,6 +34,8 @@ _router_cooldowns = {}
 ROUTER_COOLDOWN = 30
 ROUTER_MAX_CONSECUTIVE_TIMEOUTS = 3
 _router_off_reported: set = set()
+GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
+_router_config_warned: set = set()
 
 
 def _set_local_model_activity(orchestrator, activity):
@@ -535,12 +538,94 @@ def _record_router_timeout(orchestrator, key: list) -> None:
     orchestrator.state["ollama_router_timeouts"] = {"key": key, "count": count}
     if count == ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
         url, router_model, timeout = key
+        label, settings = "Ollama", "ollama_router_model or ollama_url"
+        if url == GEMINI_DECISIONS_URL:
+            label, settings = "Gemini", "gemini_router_model or router_backend"
         log_warning(
-            f"Ollama router reached {count} consecutive timeouts at {url} "
+            f"{label} router reached {count} consecutive timeouts at {url} "
             f"({router_model}, timeout {timeout}s); skipping it for the rest of this "
             "request and using static candidate order. Change ollama_router_timeout, "
-            "ollama_router_model or ollama_url, or start a new request, to try it again."
+            f"{settings}, or start a new request, to try it again."
         )
+
+
+class RouterTarget(NamedTuple):
+    backend: str
+    url: str
+    model: str
+    headers: dict
+    input_field: str
+
+
+def _warn_router_config_once(message: str) -> None:
+    from orchestrator.core.state import log_warning
+
+    if message not in _router_config_warned:
+        _router_config_warned.add(message)
+        log_warning(message)
+
+
+def _router_target(orchestrator) -> RouterTarget | None:
+    """Where the configured router_backend sends decisions; None means static order."""
+    backend = orchestrator.config.get("router_backend", "ollama")
+    if backend == "ollama":
+        url = f"{ollama_endpoint.resolve(orchestrator)}/v1/systemone"
+        model = orchestrator.config.get("ollama_router_model", "d3:4b")
+        return RouterTarget(backend, url, model, {}, "state")
+    if backend != "gemini":
+        _warn_router_config_once(
+            f"Unknown router_backend {backend!r}; use 'ollama' or 'gemini'. "
+            "Using static candidate order."
+        )
+        return None
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    # requests quotes a rejected header value in its error, which would log the key.
+    if not re.fullmatch(r"[!-~]+", key):
+        problem = "is not a valid header value" if key else "is not set"
+        _warn_router_config_once(
+            f"router_backend is 'gemini' but GEMINI_API_KEY {problem}; "
+            "using static candidate order."
+        )
+        return None
+    model = orchestrator.config.get("gemini_router_model", "gemini-decision-1")
+    headers = {"x-goog-api-key": key}
+    return RouterTarget(backend, GEMINI_DECISIONS_URL, model, headers, "input")
+
+
+def _router_post(orchestrator, target: RouterTarget, payload: dict, timeout, role):
+    if target.backend == "gemini":
+        # Never ollama_post/ollama_endpoint.request: they can redirect to the local
+        # Ollama URL. No HTTP redirects either: requests would forward the key header.
+        return requests.post(
+            target.url,
+            json=payload,
+            headers=target.headers,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+    return ollama_post(
+        orchestrator, target.url, json=payload, timeout=timeout, role=role
+    )
+
+
+def _valid_router_answer(choice, probabilities, confidence, candidates) -> bool:
+    def valid_probability(value):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and 0 <= value <= 1
+        )
+
+    return (
+        choice in candidates
+        and isinstance(probabilities, dict)
+        and set(probabilities) == set(candidates)
+        and all(valid_probability(value) for value in probabilities.values())
+        and valid_probability(confidence)
+        and math.isclose(sum(probabilities.values()), 1.0, abs_tol=0.01)
+        and probabilities[choice] >= max(probabilities.values()) - 0.001
+    )
 
 
 def route_ollama_model_with_router(
@@ -558,12 +643,15 @@ def route_ollama_model_with_router(
     if not orchestrator.config.get("ollama_router_enabled", True):
         return None
 
-    router_model = orchestrator.config.get("ollama_router_model", "d3:4b")
+    local_router = orchestrator.config.get("ollama_router_model", "d3:4b")
     try:
-        url = f"{ollama_endpoint.resolve(orchestrator)}/v1/systemone"
+        target = _router_target(orchestrator)
     except requests.ConnectionError as exc:
         log_info(str(exc))
         return None
+    if target is None:
+        return None
+    url, router_model = target.url, target.model
     if time.monotonic() < _router_cooldowns.get(url, 0):
         return None
 
@@ -576,7 +664,9 @@ def route_ollama_model_with_router(
     if not installed_models:
         return None
 
-    if not _ollama_model_matches(router_model, installed_models):
+    if target.backend == "ollama" and not _ollama_model_matches(
+        router_model, installed_models
+    ):
         log_info(
             f"Ollama router '{router_model}' is not installed at Ollama endpoint; falling back."
         )
@@ -590,7 +680,7 @@ def route_ollama_model_with_router(
                 not require_installed
                 or _ollama_model_matches(candidate, installed_models)
             )
-            and not _ollama_model_matches(candidate, {router_model})
+            and not _ollama_model_matches(candidate, {local_router})
         )
     )
     if not available_candidates:
@@ -642,7 +732,7 @@ def route_ollama_model_with_router(
         }
         return {
             "model": router_model,
-            "state": state_input,
+            target.input_field: state_input,
             "questions": {"selected_model": question},
         }
 
@@ -679,22 +769,20 @@ def route_ollama_model_with_router(
     def cool_down(reason: str) -> None:
         _router_cooldowns[url] = time.monotonic() + ROUTER_COOLDOWN
         log_warning(
-            f"Ollama router failed ({reason}); cooling down for {ROUTER_COOLDOWN}s; "
+            f"{target.backend.title()} router failed ({reason}); cooling down for {ROUTER_COOLDOWN}s; "
             "using static candidate order."
         )
 
     try:
-        response = ollama_post(
-            orchestrator, url, json=payload, timeout=timeout, role=role
-        )
+        response = _router_post(orchestrator, target, payload, timeout, role)
         if response.status_code != 200:
             if is_context_error(response):
                 retry_payload = make_payload(0, include_descriptions=False)
                 if too_long(retry_payload):
                     cache[cache_key] = None
                     return None
-                response = ollama_post(
-                    orchestrator, url, json=retry_payload, timeout=timeout, role=role
+                response = _router_post(
+                    orchestrator, target, retry_payload, timeout, role
                 )
                 if response.status_code != 200:
                     cool_down(f"HTTP {response.status_code}")
@@ -709,22 +797,8 @@ def route_ollama_model_with_router(
         confidence = ans.get("confidence")
         min_conf = float(orchestrator.config.get("ollama_router_min_confidence", 0.5))
 
-        def valid_probability(value):
-            return (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and math.isfinite(value)
-                and 0 <= value <= 1
-            )
-
-        if (
-            choice not in available_candidates
-            or not isinstance(probabilities, dict)
-            or set(probabilities) != set(available_candidates)
-            or not all(valid_probability(value) for value in probabilities.values())
-            or not valid_probability(confidence)
-            or not math.isclose(sum(probabilities.values()), 1.0, abs_tol=0.01)
-            or probabilities[choice] < max(probabilities.values()) - 0.001
+        if not _valid_router_answer(
+            choice, probabilities, confidence, available_candidates
         ):
             cool_down("invalid model probability distribution")
             return None

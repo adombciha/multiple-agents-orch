@@ -19,6 +19,8 @@ DEFAULT_CONFIG = {
     "ollama_think": "high",
     "ollama_router_model": "d3:4b",
     "ollama_router_enabled": True,
+    "router_backend": "ollama",  # "ollama" (local /v1/systemone) or "gemini" (Decisions API, key from GEMINI_API_KEY)
+    "gemini_router_model": "gemini-decision-1",
     "fixed_route_order": [],  # Roles whose backend order is never reordered by the router
     "ollama_router_min_confidence": 0.5,
     "ollama_router_timeout": 10,

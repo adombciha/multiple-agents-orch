@@ -110,7 +110,8 @@ agy models
 - **端點模型探索**：透過已設定的 Ollama 端點（`/api/tags`）動態探索本機已安裝模型，絕不自動 pull 或刪除模型。
 - **隱私與精簡摘要**：在候選模型間選型時，僅傳送角色名稱、精簡任務摘要與候選模型特點描述，絕不將完整任務 prompt 傳送給路由器。
 - **結果驗證與安全回退**：驗證選型結果、信心分數與每個已安裝候選模型的機率，依機率由高至低嘗試本機模型。低信心會記錄，但有效排序仍可使用；端點或路由器不可用、回覆無效時，則使用本機模型的固定順序。連續 3 次路由器逾時且其間沒有成功排序時（跨指令累計），本次請求剩餘部分會略過路由器。開始新請求，或變更 Ollama 位址、`ollama_router_model` 或 `ollama_router_timeout`，會再次嘗試。
-- **執行時雲端選型**：D3 也會為每項任務排序已設定的後端，但 `fixed_route_order` 列出的角色除外。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。本機路由器只接收精簡任務摘要；明確指定的模型不變。探索或評分失敗時，保留既有路由順序與 auto 行為。
+- **選用的 Gemini 路由器**：在 `config.json` 設定 `"router_backend": "gemini"`，會把同一份精簡請求（角色、任務摘要與候選模型描述）改送到 Google 的 Decisions API，而不是本機路由器（`gemini_router_model`，預設 `gemini-decision-1`）。API key 只從環境變數 `GEMINI_API_KEY` 讀取。請使用付費方案的 key，因為免費方案的資料會被用來改進 Google 的產品；並在 AI Studio 設定預算上限或警示。沒有 key 時，路由器只記錄一次警告並使用固定順序。worker 子行程會繼承環境變數，因此看得到這把 key。已安裝模型仍透過 Ollama 端點探索，找不到任何模型時會略過路由。
+- **執行時雲端選型**：D3 也會為每項任務排序已設定的後端，但 `fixed_route_order` 列出的角色除外。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。路由器只接收精簡任務摘要；明確指定的模型不變。探索或評分失敗時，保留既有路由順序與 auto 行為。
 
 載入舊設定時，已移除的 Grok／Claude Code backend 會遷移至該角色的新預設；Ollama 仍只使用本機已安裝的模型，不會自動下載。
 
