@@ -559,27 +559,44 @@ def _snapshot_on_disk(path: Path) -> dict | None:
     return {k: v for k, v in existing.items() if k != "updated_at"}
 
 
+_SNAPSHOT_STATE_KEYS = (
+    "resume_state",
+    "pass_state",
+    "human_review_kind",
+    "plan_requires_owner_approval",
+    "acceptance_criteria",
+    "owner_acceptance_pending",
+    "owner_acceptance_preview",
+    "delivery_artifacts_prepared",
+    "delivery_preview_presented",
+    "delivery_preview",
+    "presented_delivery_snapshot",
+    "workflow_mode",
+    "ollama_router_timeouts",
+)
+
+
+def router_status_line(snapshot: dict) -> str | None:
+    """Tell the owner that the router is skipped for this request."""
+    from orchestrator.core.backends import (
+        ROUTER_MAX_CONSECUTIVE_TIMEOUTS,
+        router_timeout_streak,
+    )
+
+    count = router_timeout_streak(snapshot)
+    if count < ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
+        return None
+    return (
+        f"Ollama router: off for this request after {count} consecutive timeouts; "
+        "static candidate order in use"
+    )
+
+
 def write_snapshot(orchestrator, *, skip_if_unchanged: bool = False) -> None:
     state = orchestrator.state
     delivery = state.get("delivery", {})
     snapshot = {
-        **{
-            key: state.get(key)
-            for key in (
-                "resume_state",
-                "pass_state",
-                "human_review_kind",
-                "plan_requires_owner_approval",
-                "acceptance_criteria",
-                "owner_acceptance_pending",
-                "owner_acceptance_preview",
-                "delivery_artifacts_prepared",
-                "delivery_preview_presented",
-                "delivery_preview",
-                "presented_delivery_snapshot",
-                "workflow_mode",
-            )
-        },
+        **{key: state.get(key) for key in _SNAPSHOT_STATE_KEYS},
         "state": state.get("state", "PLANNING"),
         "active_task_id": state.get("active_task_id"),
         "tasks": [

@@ -68,7 +68,7 @@ agy models
 
 - **Обнаружение моделей**: установленные модели динамически определяются через `/api/tags` настроенного endpoint Ollama. Модели не загружаются и не удаляются автоматически.
 - **Конфиденциальность**: маршрутизатор получает только роль, краткое описание задачи и сведения о кандидатах; полный task prompt ему не передаётся.
-- **Проверка и fallback**: проверяются выбор, confidence и вероятности для всех установленных кандидатов; локальные модели вызываются в порядке убывания вероятности. Низкая confidence записывается в журнал, но не отменяет допустимое ранжирование. Если endpoint или маршрутизатор недоступен либо ответ недопустим, используется фиксированный порядок локальных моделей.
+- **Проверка и fallback**: проверяются выбор, confidence и вероятности для всех установленных кандидатов; локальные модели вызываются в порядке убывания вероятности. Низкая confidence записывается в журнал, но не отменяет допустимое ранжирование. Если endpoint или маршрутизатор недоступен либо ответ недопустим, используется фиксированный порядок локальных моделей. После 3 таймаутов маршрутизатора подряд без успешного ранжирования между ними (считается по всем командам) маршрутизатор пропускается до конца запроса. Новый запрос, а также смена адреса Ollama, `ollama_router_model` или `ollama_router_timeout` снова включают его.
 - **Выбор облачной модели во время выполнения**: D3 также ранжирует настроенные backend для каждой задачи, кроме ролей, перечисленных в `fixed_route_order`. Модели Codex `auto` и поддерживаемые уровни рассуждения берутся из `codex debug models`, кандидаты AGY `auto:*` — из `agy models`. Локальному маршрутизатору передаётся только краткое описание задачи. Явно заданные модели остаются неизменными; при сбое обнаружения или оценки сохраняются прежний порядок маршрутов и поведение auto.
 
 ## Автоматическая и человеческая проверка
@@ -99,7 +99,7 @@ In `WAITING_FOR_OWNER`, use `approve` or `review`:
 Human review '<decision>' recorded; workflow moved to <STATE>.
 ```
 
-Use `python3 orchestrator.py status` to see the current state and revision counts. `--run` continues the loop only when the selected decision leaves a runnable workflow; it does not run after `reject`.
+Use `python3 orchestrator.py status` to see the current state and revision counts. It also prints a line starting `Ollama router: off` while the router is being skipped after repeated timeouts. `--run` continues the loop only when the selected decision leaves a runnable workflow; it does not run after `reject`.
 
 ## Надёжная работа и восстановление
 

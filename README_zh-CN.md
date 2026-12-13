@@ -66,7 +66,7 @@ agy models
 
 - **模型发现**：通过已配置的 Ollama endpoint 的 `/api/tags` 动态发现已安装模型；不会自动拉取或删除模型。
 - **隐私**：路由器只接收角色、精简任务摘要和候选模型说明，不会收到完整 task prompt。
-- **验证与回退**：验证所选模型、confidence 和每个已安装候选模型的概率，并按概率从高到低尝试本地模型。低 confidence 会被记录，但有效排序仍可使用；endpoint 或路由器不可用、结果无效时，使用本地模型的固定顺序。
+- **验证与回退**：验证所选模型、confidence 和每个已安装候选模型的概率，并按概率从高到低尝试本地模型。低 confidence 会被记录，但有效排序仍可使用；endpoint 或路由器不可用、结果无效时，使用本地模型的固定顺序。连续 3 次路由器超时且其间没有成功排序时（跨命令累计），本次请求剩余部分将跳过路由器。开始新请求，或更改 Ollama 地址、`ollama_router_model` 或 `ollama_router_timeout`，会再次尝试。
 - **运行时云端选型**：D3 也会按任务排序已配置的后端，但 `fixed_route_order` 中列出的角色除外。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。本地路由器只接收精简任务摘要；明确指定的模型保持不变。发现或评分失败时，保留原路由顺序及 auto 行为。
 
 ## Automatic 与 human review
@@ -97,7 +97,7 @@ Automatic review 与 owner review 使用不同的 result 名称和 transition。
 Human review '<decision>' recorded; workflow moved to <STATE>.
 ```
 
-使用 `python3 orchestrator.py status` 查看当前 state 和 revision counters。`--run` 只有在所选 decision 留下可运行 workflow 时才继续；`reject` 后不会运行。
+使用 `python3 orchestrator.py status` 查看当前 state 和 revision counters。它还会在路由器因反复超时而被跳过期间，输出以 `Ollama router: off` 开头的一行。`--run` 只有在所选 decision 留下可运行 workflow 时才继续；`reject` 后不会运行。
 
 ## 可靠操作与失败恢复
 

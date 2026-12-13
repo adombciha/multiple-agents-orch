@@ -109,7 +109,7 @@ agy models
 
 - **端點模型探索**：透過已設定的 Ollama 端點（`/api/tags`）動態探索本機已安裝模型，絕不自動 pull 或刪除模型。
 - **隱私與精簡摘要**：在候選模型間選型時，僅傳送角色名稱、精簡任務摘要與候選模型特點描述，絕不將完整任務 prompt 傳送給路由器。
-- **結果驗證與安全回退**：驗證選型結果、信心分數與每個已安裝候選模型的機率，依機率由高至低嘗試本機模型。低信心會記錄，但有效排序仍可使用；端點或路由器不可用、回覆無效時，則使用本機模型的固定順序。
+- **結果驗證與安全回退**：驗證選型結果、信心分數與每個已安裝候選模型的機率，依機率由高至低嘗試本機模型。低信心會記錄，但有效排序仍可使用；端點或路由器不可用、回覆無效時，則使用本機模型的固定順序。連續 3 次路由器逾時且其間沒有成功排序時（跨指令累計），本次請求剩餘部分會略過路由器。開始新請求，或變更 Ollama 位址、`ollama_router_model` 或 `ollama_router_timeout`，會再次嘗試。
 - **執行時雲端選型**：D3 也會為每項任務排序已設定的後端，但 `fixed_route_order` 列出的角色除外。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。本機路由器只接收精簡任務摘要；明確指定的模型不變。探索或評分失敗時，保留既有路由順序與 auto 行為。
 
 載入舊設定時，已移除的 Grok／Claude Code backend 會遷移至該角色的新預設；Ollama 仍只使用本機已安裝的模型，不會自動下載。
@@ -144,7 +144,7 @@ Automatic review 與 owner review 使用不同的 result 名稱和 transition。
 Human review '<decision>' recorded; workflow moved to <STATE>.
 ```
 
-使用 `python3 orchestrator.py status` 查看目前 state 和 revision counters。`--run` 只有在所選 decision 留下可執行 workflow 時才繼續；`reject` 後不會執行。
+使用 `python3 orchestrator.py status` 查看目前 state 和 revision counters。它還會在路由器因反覆逾時而被略過期間，輸出以 `Ollama router: off` 開頭的一行。`--run` 只有在所選 decision 留下可執行 workflow 時才繼續；`reject` 後不會執行。
 
 ## 可靠操作與失敗恢復
 

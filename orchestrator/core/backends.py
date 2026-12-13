@@ -31,6 +31,8 @@ AGY_MODEL_ALIASES = {
 _agy_models_cache = None
 _router_cooldowns = {}
 ROUTER_COOLDOWN = 30
+ROUTER_MAX_CONSECUTIVE_TIMEOUTS = 3
+_router_off_reported: set = set()
 
 
 def _set_local_model_activity(orchestrator, activity):
@@ -497,6 +499,50 @@ def discover_ollama_chat_models(
     return chat_models
 
 
+def _router_streak_key(url: str, router_model: str, timeout) -> list:
+    return [url, router_model, timeout]
+
+
+def router_timeout_streak(state: dict, key: list | None = None) -> int:
+    """Stored consecutive router timeouts; 0 for another key or a corrupt value."""
+    record = state.get("ollama_router_timeouts")
+    if not isinstance(record, dict) or (key is not None and record.get("key") != key):
+        return 0
+    count = record.get("count")
+    return count if type(count) is int and count >= 0 else 0
+
+
+def _router_is_off(state: dict, key: list) -> bool:
+    """Whether the streak reached the limit; say so once per process."""
+    from orchestrator.core.state import log_info
+
+    streak = router_timeout_streak(state, key)
+    if streak < ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
+        return False
+    if tuple(key) not in _router_off_reported:
+        _router_off_reported.add(tuple(key))
+        log_info(
+            f"Ollama router is off for this request after {streak} consecutive "
+            "timeouts; using static candidate order."
+        )
+    return True
+
+
+def _record_router_timeout(orchestrator, key: list) -> None:
+    from orchestrator.core.state import log_warning
+
+    count = router_timeout_streak(orchestrator.state, key) + 1
+    orchestrator.state["ollama_router_timeouts"] = {"key": key, "count": count}
+    if count == ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
+        url, router_model, timeout = key
+        log_warning(
+            f"Ollama router reached {count} consecutive timeouts at {url} "
+            f"({router_model}, timeout {timeout}s); skipping it for the rest of this "
+            "request and using static candidate order. Change ollama_router_timeout, "
+            "ollama_router_model or ollama_url, or start a new request, to try it again."
+        )
+
+
 def route_ollama_model_with_router(
     orchestrator,
     role: str,
@@ -600,25 +646,25 @@ def route_ollama_model_with_router(
             "questions": {"selected_model": question},
         }
 
+    def too_long(body: dict) -> bool:
+        encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+        return len(encoded) > max_payload_chars
+
     payload = make_payload(criterion_chars)
-    if (
-        len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-        > max_payload_chars
-    ):
+    if too_long(payload):
         payload = make_payload(60)
-    if (
-        len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-        > max_payload_chars
-    ):
+    if too_long(payload):
         payload = make_payload(0, include_descriptions=False)
-    if (
-        len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-        > max_payload_chars
-    ):
+    if too_long(payload):
         log_warning(
             "Ollama router request exceeds the configured payload character limit; using static candidate order."
         )
         cache[cache_key] = None
+        return None
+
+    timeout = orchestrator.config.get("ollama_router_timeout", 10)
+    streak_key = _router_streak_key(url, router_model, timeout)
+    if _router_is_off(orchestrator.state, streak_key):
         return None
 
     def response_detail(result) -> str:
@@ -638,21 +684,13 @@ def route_ollama_model_with_router(
         )
 
     try:
-        timeout = orchestrator.config.get("ollama_router_timeout", 10)
         response = ollama_post(
             orchestrator, url, json=payload, timeout=timeout, role=role
         )
         if response.status_code != 200:
             if is_context_error(response):
                 retry_payload = make_payload(0, include_descriptions=False)
-                if (
-                    len(
-                        json.dumps(
-                            retry_payload, ensure_ascii=False, separators=(",", ":")
-                        )
-                    )
-                    > max_payload_chars
-                ):
+                if too_long(retry_payload):
                     cache[cache_key] = None
                     return None
                 response = ollama_post(
@@ -703,11 +741,14 @@ def route_ollama_model_with_router(
         log_info(
             f"Ollama router ranked {role} options ({qualifier}confidence {confidence:.2f}): {scores}"
         )
+        orchestrator.state.pop("ollama_router_timeouts", None)
         cache[cache_key] = ranked
         return ranked
     except LocalResourceBusy:
         raise
     except Exception as exc:  # noqa: BLE001 - router failure falls back to static order; logged
+        if isinstance(exc, requests.Timeout):
+            _record_router_timeout(orchestrator, streak_key)
         cool_down(f"{type(exc).__name__}: {exc}")
         return None
 

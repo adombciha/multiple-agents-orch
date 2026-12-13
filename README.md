@@ -71,7 +71,7 @@ For local Ollama execution, the orchestrator uses `d3:4b` exclusively as a fast 
 
 - **Endpoint model discovery**: Installed models are discovered dynamically from the configured Ollama endpoint (`/api/tags`) without pulling or deleting models.
 - **Privacy and compact state**: Candidate models are selected based on a compact role and task summary along with candidate descriptions—the full task prompt is never transmitted to the router.
-- **Validation and safe fallback**: The orchestrator validates the choice, confidence, and probability for every installed candidate, then tries local models in descending probability order. Low confidence is logged but does not discard a valid ranking. If the endpoint or router is unavailable, or the response is invalid, it uses the static local model order.
+- **Validation and safe fallback**: The orchestrator validates the choice, confidence, and probability for every installed candidate, then tries local models in descending probability order. Low confidence is logged but does not discard a valid ranking. If the endpoint or router is unavailable, or the response is invalid, it uses the static local model order. After 3 router timeouts with no successful ranking in between, counted across commands, the router is skipped for the rest of the request. Starting a new request, or changing the Ollama address, `ollama_router_model` or `ollama_router_timeout`, tries it again.
 - **Runtime cloud selection**: D3 also ranks the configured backends for each task, except for roles listed in `fixed_route_order`. Codex `auto` candidates and supported reasoning levels come from `codex debug models`; AGY `auto:*` candidates come from `agy models`. Only a compact task summary goes to the local router. Explicit model IDs remain pinned; discovery or scoring failures keep the existing route order and auto behavior.
 
 On load, legacy config entries using Grok or Claude Code are migrated to the current role defaults. Unsupported models are not downloaded automatically; Ollama still uses locally installed model tags.
@@ -106,7 +106,7 @@ In `WAITING_FOR_OWNER`, use `approve` or `review`:
 Human review '<decision>' recorded; workflow moved to <STATE>.
 ```
 
-Use `python3 orchestrator.py status` to see the persisted state snapshot, lock owner, pause request, and next actions. `--run` continues the loop only when the selected decision leaves a runnable workflow; it does not deliver or merge changes.
+Use `python3 orchestrator.py status` to see the persisted state snapshot, lock owner, pause request, and next actions. It also prints a line starting `Ollama router: off` while the router is being skipped after repeated timeouts. `--run` continues the loop only when the selected decision leaves a runnable workflow; it does not deliver or merge changes.
 
 ## Reliable operation and recovery
 

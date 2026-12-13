@@ -37,6 +37,7 @@ from orchestrator.core.status import (
     next_actions,
     owner_action_target,
     read_snapshot,
+    router_status_line,
 )
 
 REFERENCE_BLOCK_START = (
@@ -1335,6 +1336,20 @@ def _cmd_gui(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         return 1
 
 
+def _print_status_tasks(tasks: list) -> None:
+    if not tasks:
+        print(f"\n{'No tasks parsed yet.'}")
+        return
+    print(f"\n{'Action Items'} ({len(tasks)} total):")
+    for t in tasks:
+        status_color = (
+            Colors.GREEN if t.get("status") == "completed" else Colors.WARNING
+        )
+        print(
+            f" - [{status_color}{t.get('status')}{Colors.ENDC}] {t.get('id')}: {t.get('description', '')}"
+        )
+
+
 def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         from orchestrator.core.runlock import RunLock
@@ -1353,18 +1368,7 @@ def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         print(
             f"{'Code Revisions:':<20}{snapshot.get('code_revisions', 0)}/{snapshot.get('max_revisions', 0)}"
         )
-        tasks = snapshot.get("tasks", [])
-        if tasks:
-            print(f"\n{'Action Items'} ({len(tasks)} total):")
-            for t in tasks:
-                status_color = (
-                    Colors.GREEN if t.get("status") == "completed" else Colors.WARNING
-                )
-                print(
-                    f" - [{status_color}{t.get('status')}{Colors.ENDC}] {t.get('id')}: {t.get('description', '')}"
-                )
-        else:
-            print(f"\n{'No tasks parsed yet.'}")
+        _print_status_tasks(snapshot.get("tasks", []))
         holder = RunLock.read_holder(orchestrator.ai_dir)
         print(
             f"\nRunning command: {holder.get('command')} (PID {holder.get('pid')})"
@@ -1373,6 +1377,9 @@ def _cmd_status(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         )
         pause_pending = orchestrator.pause_request_path.exists()
         print(f"Pause request: {'pending' if pause_pending else 'none'}")
+        router_off = router_status_line(snapshot)
+        if router_off:
+            print(router_off)
         print("Next actions:")
         for action in next_actions(
             snapshot, busy=bool(holder), pause_requested=pause_pending
