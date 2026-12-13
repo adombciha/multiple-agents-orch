@@ -56,7 +56,9 @@ def inline_referenced_markdown(prompt: str, workspace: Path) -> str:
     References are masked outside those markers so DEVELOPING_PLAN does not
     mistake background documents for edit targets. Paths on an explicit
     "Target files:" line remain visible to the planner."""
-    pattern = re.compile(r"[A-Za-z0-9_.\-/]+\.md(?![A-Za-z0-9_])")
+    # Mirrors REQUEST_FILE_PATTERN (limited to .md): non-ASCII segments are
+    # allowed only after a "/"; a top-level 說明.md stays undetected.
+    pattern = re.compile(r"[A-Za-z0-9_.\-/]+(?:/[\w.\-]+?)*\.md(?![A-Za-z0-9_])")
     referenced = []
     for name in pattern.findall(prompt):
         path = Path(name)
