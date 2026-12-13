@@ -14,6 +14,7 @@ from orchestrator.core.project_files import (
     write_text_keeping_crlf,
 )
 from orchestrator.roles.base_agent import (
+    REQUEST_FILE_PATTERN,
     BaseAgent,
     declared_request_files,
     missing_request_files,
@@ -409,7 +410,7 @@ class DeveloperAgent(BaseAgent):
         )
         requested_files = []
         for name in re.findall(
-            r"[A-Za-z0-9_.\-/]+\.(?:md|py)(?![A-Za-z0-9_])",
+            REQUEST_FILE_PATTERN,
             f"{request_text_for_file_detection}\n{target_file_requirements}",
             re.IGNORECASE,
         ):

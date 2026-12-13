@@ -3,6 +3,11 @@ from __future__ import annotations
 import json
 import re
 
+# Segments after a "/" may be non-ASCII (docs/zh-TW/操作說明.md); the lazy segment stops at the
+# first extension so CJK prose glued after a path is not swallowed.
+# ponytail: a top-level non-ASCII name like 說明.md is indistinguishable from glued prose and is not detected.
+REQUEST_FILE_PATTERN = r"[A-Za-z0-9_.\-/]+(?:/[\w.\-]+?)*\.(?:md|py)(?![A-Za-z0-9_])"
+
 
 def declared_request_files(request: str) -> list[str]:
     """Extract explicit Python/Markdown deliverables, excluding reference-only context."""
@@ -46,7 +51,7 @@ def declared_request_files(request: str) -> list[str]:
             r"不得|不要|禁止|do not|must not|never|excluded", line, re.IGNORECASE
         ):
             continue
-        for path in re.findall(r"[A-Za-z0-9_.\-/]+\.(?:md|py)(?![A-Za-z0-9_])", line):
+        for path in re.findall(REQUEST_FILE_PATTERN, line):
             if not path.startswith("/") and ".." not in path.split("/"):
                 files.append(path.removeprefix("./"))
     return list(dict.fromkeys(files))
@@ -55,9 +60,7 @@ def declared_request_files(request: str) -> list[str]:
 def missing_request_files(request: str, requirements: str) -> list[str]:
     mentioned = {
         path.removeprefix("./")
-        for path in re.findall(
-            r"[A-Za-z0-9_.\-/]+\.(?:md|py)(?![A-Za-z0-9_])", requirements
-        )
+        for path in re.findall(REQUEST_FILE_PATTERN, requirements)
     }
     return [path for path in declared_request_files(request) if path not in mentioned]
 
