@@ -69,6 +69,15 @@ class ReviewerAgent(BaseAgent):
             path = unquote_git_path(line[3:])
             if self.orchestrator._orchestrator_owned(workspace, path):
                 continue  # run directory and company memory are not task changes
+            candidate = workspace / path
+            if candidate.is_symlink() and candidate.is_dir():
+                raise RuntimeError(
+                    f"Cannot read untracked diff for {path}: it is a symlink to a "
+                    "directory, which Git cannot diff. A .gitignore pattern with a "
+                    f"trailing slash (/{path}/) does not match a symlink; ignore it "
+                    f"as /{path} without the slash, or remove the link, then resume "
+                    "the run."
+                )
             code, diff = self.orchestrator.run_command(
                 ["git", "diff", "--no-index", "--", "/dev/null", path], capture=True
             )
