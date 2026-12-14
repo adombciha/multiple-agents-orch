@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tempfile
 from pathlib import Path
 
@@ -363,6 +364,27 @@ def _record_junit_events(orchestrator, output: str, xml: Path) -> None:
     role_memory.record_event(orchestrator, "developer", "junit_status", detail=status)
 
 
+def _uses_default_test_command(test_cmd: str) -> bool:
+    """True for the default test_command, optionally preceded by VAR=value prefixes."""
+    default_cmd = DEFAULT_CONFIG["test_command"]
+    if test_cmd == default_cmd:
+        return True
+    if not isinstance(test_cmd, str) or not test_cmd.endswith(default_cmd):
+        return False
+    prefix = test_cmd[: -len(default_cmd)]
+    if not prefix or prefix[-1] not in (" ", "\t") or "\n" in prefix or "\r" in prefix:
+        return False
+    try:
+        lexer = shlex.shlex(prefix, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    return bool(tokens) and all(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token) for token in tokens
+    )
+
+
 def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
     """Run the configured test command; returns (command, exit code, output)."""
     from orchestrator.core.state import log_info
@@ -370,7 +392,7 @@ def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
     test_cmd = orchestrator.config.get("test_command", "git diff --stat")
     if (
         before is not None
-        and test_cmd == DEFAULT_CONFIG["test_command"]
+        and _uses_default_test_command(test_cmd)
         and any(
             item["kind"] == "pytest"
             for item in orchestrator.state["acceptance_criteria"]

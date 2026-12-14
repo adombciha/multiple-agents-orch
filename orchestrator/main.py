@@ -1682,7 +1682,9 @@ def _cmd_doctor(orchestrator: AgentOrchestrator, args: argparse.Namespace):
         log_error(f"Cannot read config.json: {error}")
         return 1
     findings = doctor.check(
-        config, orchestrator.config_path.relative_to(orchestrator.workspace)
+        config,
+        orchestrator.config_path.relative_to(orchestrator.workspace),
+        workspace=orchestrator.workspace if orchestrator.has_git else None,
     )
     if not findings:
         log_success("No problems found.")

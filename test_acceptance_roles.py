@@ -76,7 +76,19 @@ def test_planner_rejects_overlapping_whole_file_tasks(app, monkeypatch):
             f"{TEST_NODE} PASSED [100%]",
             "passed",
         ),
+        (
+            f"PYTHONPATH=$PWD/src {DEFAULT_CONFIG['test_command']}",
+            "PYTHONPATH=$PWD/src python3 -m pytest -v",
+            f"{TEST_NODE} PASSED [100%]",
+            "passed",
+        ),
         ("pytest -q", "pytest -q", "1 passed", "pending"),
+        (
+            f"echo prep && {DEFAULT_CONFIG['test_command']}",
+            f"echo prep && {DEFAULT_CONFIG['test_command']}",
+            "1 passed",
+            "pending",
+        ),
     ],
 )
 def test_approved_plan_through_qa_and_review(

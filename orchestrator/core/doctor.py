@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,8 +126,92 @@ def installed_ollama_models(config: dict) -> tuple[set[str] | None, str]:
     return {item["name"] for item in models}, ""
 
 
+def _venv_roots(workspace: Path) -> list[Path]:
+    candidates = [workspace / ".venv", workspace / "venv"]
+    virtual_env = os.environ.get("VIRTUAL_ENV")
+    if virtual_env:
+        candidates.append(Path(virtual_env))
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_dir():
+                continue
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(resolved)
+    return roots
+
+
+def _pth_paths(venv: Path) -> list[tuple[Path, Path]]:
+    paths: list[tuple[Path, Path]] = []
+    site_dirs = sorted(venv.glob("lib/python*/site-packages")) + sorted(
+        venv.glob("Lib/site-packages")
+    )
+    for site_dir in site_dirs:
+        for pth_file in sorted(site_dir.glob("*.pth")):
+            try:
+                content = pth_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for line in content.splitlines():
+                if (
+                    not line.strip()
+                    or line.startswith("#")
+                    or line.startswith(("import ", "import\t"))
+                ):
+                    continue
+                try:
+                    target = (site_dir / line.rstrip()).resolve()
+                    if target.is_dir():
+                        paths.append((pth_file, target))
+                except (OSError, ValueError):
+                    continue
+    return paths
+
+
+def editable_install_findings(
+    config: dict,
+    workspace: Path | str,
+    config_path: Path | str = ".ai-company/config.json",
+) -> list[str]:
+    """Warn when a venv .pth points into this checkout while worktrees are enabled."""
+    if not config.get("use_worktree", True):
+        return []
+    if "PYTHONPATH" in str(config.get("test_command", "")):
+        return []
+    ws_path = Path(workspace)
+    root = ws_path.resolve()
+    findings: dict[tuple[str, Path], str] = {}
+    for venv in _venv_roots(ws_path):
+        venv_shown = (
+            venv.relative_to(root).as_posix()
+            if venv.is_relative_to(root)
+            else str(venv)
+        )
+        for pth, target in _pth_paths(venv):
+            if target.is_relative_to(venv) or not target.is_relative_to(root):
+                continue
+            rel = target.relative_to(root).as_posix()
+            hint = "$PWD" if rel == "." else f"$PWD/{rel}"
+            rel_or_root = "root" if rel == "." else rel
+            findings.setdefault(
+                (pth.name, target),
+                f"Editable install `{pth.name}` in {venv_shown} puts this checkout's "
+                f"{rel_or_root} on sys.path, so tests in the run worktree import this "
+                f"checkout's code instead of the worktree's. "
+                f"Add `PYTHONPATH={hint}` to test_command in {config_path}.",
+            )
+    return list(findings.values())
+
+
 def check(
-    config: dict, config_path: Path | str = ".ai-company/config.json"
+    config: dict,
+    config_path: Path | str = ".ai-company/config.json",
+    workspace: Path | None = None,
 ) -> list[str]:
     """Return environment findings in a stable order without changing files."""
     findings = [
@@ -135,6 +220,8 @@ def check(
         for backend, roles in backend_roles(config).items()
         if shutil.which(backend) is None
     ]
+    if workspace is not None:
+        findings.extend(editable_install_findings(config, workspace, config_path))
     models = configured_ollama_models(config)
     if not models:
         return findings
