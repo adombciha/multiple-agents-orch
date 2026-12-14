@@ -125,11 +125,13 @@ def installed_ollama_models(config: dict) -> tuple[set[str] | None, str]:
     return {item["name"] for item in models}, ""
 
 
-def check(config: dict) -> list[str]:
+def check(
+    config: dict, config_path: Path | str = ".ai-company/config.json"
+) -> list[str]:
     """Return environment findings in a stable order without changing files."""
     findings = [
         f"`{backend}` CLI not found on PATH; used by: {', '.join(roles)}. "
-        "Install it, or change those roles' routes in .ai-company/config.json."
+        f"Install it, or change those roles' routes in {config_path}."
         for backend, roles in backend_roles(config).items()
         if shutil.which(backend) is None
     ]
@@ -145,7 +147,7 @@ def check(config: dict) -> list[str]:
         return findings
     findings.extend(
         f"Ollama model `{model}` is configured but not installed. "
-        f"Run `ollama pull {model}` or remove it from .ai-company/config.json."
+        f"Run `ollama pull {model}` or remove it from {config_path}."
         for model in sorted(models)
         if not backends._ollama_model_matches(model, installed)
     )

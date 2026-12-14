@@ -1681,7 +1681,9 @@ def _cmd_doctor(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     except (OSError, json.JSONDecodeError, ValueError) as error:
         log_error(f"Cannot read config.json: {error}")
         return 1
-    findings = doctor.check(config)
+    findings = doctor.check(
+        config, orchestrator.config_path.relative_to(orchestrator.workspace)
+    )
     if not findings:
         log_success("No problems found.")
         return 0
