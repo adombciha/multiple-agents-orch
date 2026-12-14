@@ -127,6 +127,20 @@ def _skip_quota_route(
     return True
 
 
+_DEVELOPER_BLOCK_MARKERS = (
+    "[FILE_START:",
+    "[FILE_EDIT_START:",
+    "[SECTION_EDIT_START:",
+)
+
+
+def _needs_file_block_hint(role: str, prompt: str) -> bool:
+    """A prompt that already names a block format keeps its own contract."""
+    return role.startswith("developer") and not any(
+        marker in prompt for marker in _DEVELOPER_BLOCK_MARKERS
+    )
+
+
 def describe_error(error: BaseException) -> str:
     """Keep the exception type when its message is empty or ambiguous (KeyError('x'))."""
     message = str(error)
@@ -2083,7 +2097,7 @@ class AgentOrchestrator:
         image_paths: list[str] | None = None,
         response_schema: dict | None = None,
     ) -> str:
-        if role.startswith("developer") and "[FILE_START:" not in prompt:
+        if _needs_file_block_hint(role, prompt):
             prompt += (
                 "\n\nCRITICAL: You do not have access to terminal tools. "
                 "To modify files, you must output your changes using this exact block format:\n"
