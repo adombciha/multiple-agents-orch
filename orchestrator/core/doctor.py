@@ -1,0 +1,152 @@
+"""Read-only environment check for backend CLIs and configured Ollama models."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import requests
+
+from orchestrator.core import backends, ollama_endpoint
+from orchestrator.core.config import (
+    DEFAULT_CONFIG,
+    merge_defaults,
+    migrate_legacy_config,
+)
+
+
+def load_config(config_path: Path | str) -> dict:
+    """Read and migrate config.json in memory without writing anything."""
+    loaded = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError("config.json must contain a JSON object")
+    return merge_defaults(DEFAULT_CONFIG, migrate_legacy_config(loaded))
+
+
+def _iter_routes(config: dict):
+    role_routes = config.get("role_model_routes")
+    if not isinstance(role_routes, dict):
+        return
+    for role, routes in role_routes.items():
+        if not isinstance(role, str) or not isinstance(routes, (list, tuple)):
+            continue
+        for entry in routes:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                yield role, entry[0], entry[1]
+
+
+def configured_ollama_models(config: dict) -> set[str]:
+    """Pinned Ollama model names referenced anywhere in config."""
+    raw: list[object] = []
+    tiers_map = config.get("model_tiers")
+    if isinstance(tiers_map, dict) and isinstance(
+        tiers_map.get("ollama"), (list, tuple)
+    ):
+        raw.extend(tiers_map["ollama"])
+    role_backends = config.get("role_model_backends")
+    role_tiers = config.get("role_model_tiers")
+    role_models = config.get("role_models")
+    if isinstance(role_backends, dict):
+        for role, backend in role_backends.items():
+            if backend != "ollama":
+                continue
+            if isinstance(role_tiers, dict) and isinstance(
+                role_tiers.get(role), (list, tuple)
+            ):
+                raw.extend(role_tiers[role])
+            if isinstance(role_models, dict):
+                raw.append(role_models.get(role))
+    raw.extend(
+        model for _, backend, model in _iter_routes(config) if backend == "ollama"
+    )
+    if (
+        config.get("ollama_router_enabled", True)
+        and config.get("router_backend", "ollama") == "ollama"
+    ):
+        raw.append(config.get("ollama_router_model", "d3:4b"))
+    return set(backends._pinned_model_names(raw))
+
+
+def backend_roles(config: dict) -> dict[str, list[str]]:
+    """Non-Ollama backends mapped to the sorted roles that reference them."""
+    roles_by_backend: dict[str, set[str]] = {}
+    for role, backend, _ in _iter_routes(config):
+        if isinstance(backend, str) and backend and backend != "ollama":
+            roles_by_backend.setdefault(backend, set()).add(role)
+    backends_map = config.get("backends")
+    if isinstance(backends_map, dict):
+        for role, backend in backends_map.items():
+            if (
+                isinstance(role, str)
+                and isinstance(backend, str)
+                and backend
+                and backend != "ollama"
+            ):
+                roles_by_backend.setdefault(backend, set()).add(role)
+    return {
+        backend: sorted(roles) for backend, roles in sorted(roles_by_backend.items())
+    }
+
+
+def installed_ollama_models(config: dict) -> tuple[set[str] | None, str]:
+    """Query Ollama /api/tags without calling a model; return (models, reason)."""
+    probe = SimpleNamespace(config=config)
+    response = None
+    try:
+        base = ollama_endpoint.resolve(probe)
+        response = ollama_endpoint.request(
+            probe,
+            requests.get,
+            f"{base}/api/tags",
+            timeout=config.get("ollama_router_timeout", 10),
+        )
+        if response.status_code != 200:
+            return None, f"cannot read /api/tags (HTTP {response.status_code})"
+        try:
+            data = response.json()
+        except ValueError:
+            return None, "cannot read /api/tags (invalid JSON)"
+    except requests.RequestException as exc:
+        return None, str(exc) or type(exc).__name__
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("name"), str)
+        or not item["name"]
+        for item in models
+    ):
+        return None, "cannot read /api/tags (unexpected payload)"
+    return {item["name"] for item in models}, ""
+
+
+def check(config: dict) -> list[str]:
+    """Return environment findings in a stable order without changing files."""
+    findings = [
+        f"`{backend}` CLI not found on PATH; used by: {', '.join(roles)}. "
+        "Install it, or change those roles' routes in .ai-company/config.json."
+        for backend, roles in backend_roles(config).items()
+        if shutil.which(backend) is None
+    ]
+    models = configured_ollama_models(config)
+    if not models:
+        return findings
+    installed, reason = installed_ollama_models(config)
+    if installed is None:
+        url = config.get("ollama_url", "auto")
+        findings.append(
+            f"Cannot reach Ollama at {url}: {reason}; configured models were not checked."
+        )
+        return findings
+    findings.extend(
+        f"Ollama model `{model}` is configured but not installed. "
+        f"Run `ollama pull {model}` or remove it from .ai-company/config.json."
+        for model in sorted(models)
+        if not backends._ollama_model_matches(model, installed)
+    )
+    return findings

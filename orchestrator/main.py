@@ -15,6 +15,7 @@ import requests
 from orchestrator import brain_cli, staff_cli
 from orchestrator.core import (
     acceptance,
+    doctor,
     memory_inject,
     memory_report,
     ollama_endpoint,
@@ -864,6 +865,10 @@ _LOCKED_STAFF_SUBCOMMANDS = frozenset({"promote", "revert"})
 
 def _add_staffing_parsers(subparsers) -> None:
     subparsers.add_parser(
+        "doctor",
+        help="Check backend CLIs and configured Ollama models without calling a model",
+    )
+    subparsers.add_parser(
         "roster", help="Show today's available RD/QA roles (staff and vendors)"
     )
     subparsers.add_parser("vendors", help="Show the paid-vendor scorecard")
@@ -1665,6 +1670,27 @@ def _cmd_brain(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     return handler(orchestrator, args)
 
 
+def _cmd_doctor(orchestrator: AgentOrchestrator, args: argparse.Namespace):
+    if not orchestrator.config_path.exists():
+        log_error(
+            "Project not initialized. Please run 'python3 orchestrator.py init' first."
+        )
+        return 1
+    try:
+        config = doctor.load_config(orchestrator.config_path)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        log_error(f"Cannot read config.json: {error}")
+        return 1
+    findings = doctor.check(config)
+    if not findings:
+        log_success("No problems found.")
+        return 0
+    log_header("DOCTOR FINDINGS")
+    for finding in findings:
+        print(f" - {finding}")
+    return 1
+
+
 def _cmd_staff(orchestrator: AgentOrchestrator, args: argparse.Namespace):
     try:
         orchestrator.load_config_and_state()
@@ -1701,6 +1727,7 @@ COMMAND_HANDLERS = {
     "vendors": _cmd_vendors,
     "brain": _cmd_brain,
     "staff": _cmd_staff,
+    "doctor": _cmd_doctor,
 }
 
 
