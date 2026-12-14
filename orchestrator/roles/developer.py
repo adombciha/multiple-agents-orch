@@ -46,6 +46,41 @@ _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+\S")
 _MD_FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 
 
+def _trim_blank_edges(text: str) -> str:
+    """Drop leading blank lines and trailing whitespace, keeping the first
+    line's indentation."""
+    return re.sub(r"\A(?:[ \t]*\r?\n)+", "", text).rstrip()
+
+
+def _markdown_fence_wraps_whole(lines: list[str]) -> bool:
+    """Whether the fence opening on the first line wraps the whole Markdown
+    file, rather than being the file's own first code block."""
+    ticks = len(lines[0]) - len(lines[0].lstrip("`"))
+    closing = re.compile(rf"^ {{0,3}}`{{{ticks},}}[ \t]*$")
+    if not closing.match(lines[-1]):
+        return False
+    # Models wrap whole Markdown files this way, inner code blocks included.
+    if lines[0][ticks:].strip().lower() in {"markdown", "md"}:
+        return True
+    first_close = next(i for i in range(1, len(lines)) if closing.match(lines[i]))
+    return first_close == len(lines) - 1
+
+
+def _unwrap_file_block(filepath: str, content: str) -> str:
+    """Return a FILE_START body without the code fence a model put around it."""
+    content = _trim_blank_edges(content)
+    lines = content.splitlines()
+    if not lines or not lines[0].startswith("```"):
+        return content
+    is_markdown = Path(filepath).suffix.lower() == ".md"
+    if is_markdown and len(lines) > 1 and not _markdown_fence_wraps_whole(lines):
+        return content
+    inner = lines[1:]
+    if inner and inner[-1].startswith("```"):
+        inner = inner[:-1]
+    return _trim_blank_edges("\n".join(inner))
+
+
 def _markdown_heading_indices(lines: list[str]) -> list[int]:
     """Indices of heading lines, skipping fenced code blocks: a `# comment`
     in a shell example is not a section boundary."""
@@ -950,13 +985,7 @@ class DeveloperAgent(BaseAgent):
         written_files = []
         for filepath_str, content in matches:
             filepath_str = filepath_str.strip()
-            content = content.strip()
-            # Strip potential leading/trailing markdown code block wrappers
-            if content.startswith("```"):
-                lines = content.splitlines()[1:]
-                if lines and lines[-1].startswith("```"):
-                    lines = lines[:-1]
-                content = "\n".join(lines).strip()
+            content = _unwrap_file_block(filepath_str, content)
             if not content:
                 reject(f"Skipping empty file content: {filepath_str}")
                 continue
@@ -978,7 +1007,7 @@ class DeveloperAgent(BaseAgent):
                 continue
             if target_path.suffix.lower() == ".md" and target_path.exists():
                 original = target_path.read_text(encoding="utf-8")
-                if content.replace("\r\n", "\n") == original.strip():
+                if content.replace("\r\n", "\n") == _trim_blank_edges(original):
                     reject(f"Skipping unchanged file response: {filepath_str}")
                     continue
                 lines = original.splitlines()
