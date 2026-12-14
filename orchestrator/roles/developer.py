@@ -81,6 +81,21 @@ def _unwrap_file_block(filepath: str, content: str) -> str:
     return _trim_blank_edges("\n".join(inner))
 
 
+def _bare_markdown_match(
+    text: str, allowed_files: list[str] | None
+) -> list[tuple[str, str]]:
+    """A marker-less Markdown reply is the whole file when the task has one target."""
+    if not allowed_files or len(allowed_files) != 1:
+        return []
+    filepath = str(Path(allowed_files[0]))
+    candidate = text.strip()
+    if Path(filepath).suffix.lower() != ".md" or not candidate.startswith("#"):
+        return []
+    if candidate.startswith("```") and candidate.endswith("```"):
+        candidate = "\n".join(candidate.splitlines()[1:-1]).strip()
+    return [(filepath, candidate)]
+
+
 def _markdown_heading_indices(lines: list[str]) -> list[int]:
     """Indices of heading lines, skipping fenced code blocks: a `# comment`
     in a shell example is not a section boundary."""
@@ -957,19 +972,8 @@ class DeveloperAgent(BaseAgent):
             re.DOTALL | re.MULTILINE,
         )
         section_edits = section_pattern.findall(text)
-        if (
-            not matches
-            and not edits
-            and not section_edits
-            and allowed_files
-            and len(allowed_files) == 1
-        ):
-            filepath = str(Path(allowed_files[0]))
-            candidate = text.strip()
-            if Path(filepath).suffix.lower() == ".md" and candidate.startswith("#"):
-                if candidate.startswith("```") and candidate.endswith("```"):
-                    candidate = "\n".join(candidate.splitlines()[1:-1]).strip()
-                matches = [(filepath, candidate)]
+        if not matches and not edits and not section_edits:
+            matches = _bare_markdown_match(text, allowed_files)
         allowed = (
             {str(Path(path)) for path in allowed_files}
             if allowed_files is not None
@@ -985,6 +989,12 @@ class DeveloperAgent(BaseAgent):
         written_files = []
         for filepath_str, content in matches:
             filepath_str = filepath_str.strip()
+            if allowed_heading is not None:
+                reject(
+                    f"Skipping full-file block for a section-scoped task: {filepath_str}; "
+                    "return [SECTION_EDIT_START:] blocks"
+                )
+                continue
             content = _unwrap_file_block(filepath_str, content)
             if not content:
                 reject(f"Skipping empty file content: {filepath_str}")
