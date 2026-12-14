@@ -5069,14 +5069,13 @@ def test_step_reviewing_plan_approved_moves_to_implementing(
 
     assert initialized_orchestrator.state["state"] == "IMPLEMENTING"
     assert (
-        json.loads(initialized_orchestrator.reviewer_output_json_path.read_text())[
-            "status"
-        ]
+        json.loads(initialized_orchestrator.plan_review_json_path.read_text())["status"]
         == "APPROVED"
     )
-    assert initialized_orchestrator.reviewer_output_path.read_text().startswith(
+    assert initialized_orchestrator.plan_review_path.read_text().startswith(
         "PLAN_STATUS: APPROVED"
     )
+    assert not initialized_orchestrator.reviewer_output_path.exists()
 
 
 def test_step_reviewing_plan_rejected_revises_until_max(

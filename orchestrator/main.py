@@ -105,6 +105,17 @@ RESET_DROPPED_STATE_KEYS = (
 )
 
 
+def _remove_previous_reviews(orchestrator: AgentOrchestrator) -> None:
+    """Drop the previous attempt's verdicts so the next one cannot read them."""
+    for path in (
+        orchestrator.reviewer_output_path,
+        orchestrator.reviewer_output_json_path,
+        orchestrator.plan_review_path,
+        orchestrator.plan_review_json_path,
+    ):
+        path.unlink(missing_ok=True)
+
+
 def clear_run_state(
     orchestrator: AgentOrchestrator,
     target_state: str,
@@ -124,6 +135,7 @@ def clear_run_state(
         is False
     ):
         raise RuntimeError("Git worktree cleanup failed; run state was preserved.")
+    _remove_previous_reviews(orchestrator)
     role_memory.record_outcome(orchestrator, orchestrator.state, reason)
     if reason == "reject":
         orchestrator.state["run_attempt"] = (
@@ -263,7 +275,15 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
             return False
 
     role_memory.record_outcome(orchestrator, previous_state, "start")
-    sources = [
+    existing = [path for path in _run_artifacts(orchestrator) if path.exists()]
+    if not existing:
+        return True
+    return _archive_run_files(orchestrator, existing)
+
+
+def _run_artifacts(orchestrator: AgentOrchestrator) -> list[Path]:
+    """The files `start` archives from the previous run."""
+    return [
         orchestrator.state_path,
         orchestrator.request_path,
         orchestrator.requirements_json_path,
@@ -275,15 +295,12 @@ def archive_previous_run(orchestrator: AgentOrchestrator) -> bool:
         orchestrator.human_report_path,
         orchestrator.qa_report_path,
         orchestrator.reviewer_output_path,
+        orchestrator.plan_review_path,
         orchestrator.developer_output_path,
         orchestrator.specialist_review_path,
         orchestrator.meeting_memory_path,
         orchestrator.test_results_path,
     ]
-    existing = [path for path in sources if path.exists()]
-    if not existing:
-        return True
-    return _archive_run_files(orchestrator, existing)
 
 
 def _archive_run_files(orchestrator: AgentOrchestrator, existing: list[Path]) -> bool:
