@@ -425,11 +425,9 @@ class DeveloperAgent(BaseAgent):
             planning_input += f"\n\nPrevious plan review feedback:\n{pending_feedback}"
         elif (
             self.orchestrator.state["plan_revisions"] > 0
-            and self.orchestrator.reviewer_output_path.exists()
+            and self.orchestrator.plan_review_path.exists()
         ):
-            with open(
-                self.orchestrator.reviewer_output_path, "r", encoding="utf-8"
-            ) as f:
+            with open(self.orchestrator.plan_review_path, "r", encoding="utf-8") as f:
                 feedback = f.read()
             planning_input += f"\n\nPrevious plan review feedback:\n{feedback}"
 

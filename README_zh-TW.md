@@ -33,7 +33,7 @@ PLANNING → DEVELOPING_PLAN → REVIEWING_PLAN → IMPLEMENTING
 
 PM 分析需求並安排可選 specialists。其結果會提供給 Architect 進行 plan review。RD 實作任務，QA 執行設定的 test command 並報告結果，Reviewer 評估需求、計畫、測試、specialist 結果和 Git diff，Assistant 在完成後建立 `CHANGELOG.md`。
 
-`init` 建立執行目錄：在 Git repository 中為 `.ai-company-<folder>-<branch>/`（例如 folder `myapp`、branch `main` 為 `.ai-company-myapp-main/`；`A-Za-z0-9._-` 以外的字元會變成 `-`），Git 之外則為 `.ai-company/`。切換 branch 會選到不同目錄。`init` 會印出確切路徑（`Created config: …`），`ls -d .ai-company*` 可列出。其中包括 `config.json`、`state.json`、`request.md`、`requirements.json`、由程式產生的人類可讀 `requirements.md`、`implementation_plan.md`、`action_items.json`、agent 輸出、`test_results.txt`、`qa_report.md`、`reviewer_output.json`、`reviewer_output.md`、`specialist_reviews.md`、`human_report.md` 和 `final_report.md`。機器交換資料優先使用 JSON，人類閱讀使用 Markdown。
+`init` 建立執行目錄：在 Git repository 中為 `.ai-company-<folder>-<branch>/`（例如 folder `myapp`、branch `main` 為 `.ai-company-myapp-main/`；`A-Za-z0-9._-` 以外的字元會變成 `-`），Git 之外則為 `.ai-company/`。切換 branch 會選到不同目錄。`init` 會印出確切路徑（`Created config: …`），`ls -d .ai-company*` 可列出。其中包括 `config.json`、`state.json`、`request.md`、`requirements.json`、由程式產生的人類可讀 `requirements.md`、`implementation_plan.md`、`action_items.json`、agent 輸出、`test_results.txt`、`qa_report.md`、`plan_review.json`、`plan_review.md`、`reviewer_output.json`、`reviewer_output.md`、`specialist_reviews.md`、`human_report.md` 和 `final_report.md`。機器交換資料優先使用 JSON，人類閱讀使用 Markdown。
 
 ## 設定
 

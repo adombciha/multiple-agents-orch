@@ -307,6 +307,15 @@ class AgentOrchestrator:
         self.fae = FAEAgent(self)
         self.integration = IntegrationAgent(self)
 
+    # The Architect's verdict; reviewer_output.* belongs to the code Reviewer.
+    @property
+    def plan_review_path(self) -> Path:
+        return self.ai_dir / "plan_review.md"
+
+    @property
+    def plan_review_json_path(self) -> Path:
+        return self.ai_dir / "plan_review.json"
+
     def init_project(self):
         """Initializes the .ai-company folder and configuration files."""
         if self.state_path.exists():
