@@ -342,3 +342,23 @@ def test_step_implementing_multi_file_edit_ollama_prompt_has_no_file_start_hint(
     assert app.state["tasks"][0]["status"] == "completed"
     assert (app.workspace / "a.py").read_text(encoding="utf-8") == "x = 2\n"
     assert (app.workspace / "b.py").read_text(encoding="utf-8") == "y = 2\n"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_code_task_with_empty_section_heading_accepts_file_start(
+    initialized_orchestrator, dry_run
+):
+    # A planner may emit "section_heading": "" for a code task; that is no section.
+    app = initialized_orchestrator
+    app.config["use_worktree"] = False
+    errors = []
+
+    written = app.parse_and_write_files(
+        "[FILE_START: tool.py]\nprint('hi')\n[FILE_END: tool.py]",
+        ["tool.py"],
+        dry_run=dry_run,
+        allowed_heading="",
+        validation_errors=errors,
+    )
+
+    assert written == ["tool.py"], errors

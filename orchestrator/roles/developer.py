@@ -989,7 +989,7 @@ class DeveloperAgent(BaseAgent):
         written_files = []
         for filepath_str, content in matches:
             filepath_str = filepath_str.strip()
-            if allowed_heading is not None:
+            if allowed_heading:  # "" from a planner means no section
                 reject(
                     f"Skipping full-file block for a section-scoped task: {filepath_str}; "
                     "return [SECTION_EDIT_START:] blocks"
