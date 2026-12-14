@@ -1111,11 +1111,10 @@ def _feed_stdin(process, text, stop):
     if process.stdin is None:
         return
     # Encode in the caller's thread: an encoding error must reach the caller, not
-    # leave the CLI running on an empty prompt.
+    # leave the CLI running on an empty prompt. Strict on purpose: only CLI output is
+    # decoded leniently; a lossy prompt must never reach the CLI.
     try:
-        data = (
-            text.encode(process.stdin.encoding, process.stdin.errors) if text else b""
-        )
+        data = text.encode(process.stdin.encoding) if text else b""
     except UnicodeError:
         stop()  # never let the CLI run on a missing or partial prompt
         raise
@@ -1159,7 +1158,7 @@ def run_model_cli(
         stdin=stdin if stdin is not None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        errors="replace",  # text mode; bad bytes become U+FFFD
         start_new_session=os.name == "posix",
     )
 
