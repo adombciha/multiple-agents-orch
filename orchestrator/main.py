@@ -103,6 +103,8 @@ RESET_DROPPED_STATE_KEYS = (
     "task_deliveries",
     "task_first_routes",
     "review_verdicts",
+    "delivery_artifacts_prepared",
+    "changelog_written",
 )
 
 
@@ -611,7 +613,10 @@ def apply_continue(
         return True
     if current in {"COMPLETED", "FAILED"}:
         raise RuntimeError("Workflow cannot be continued from its terminal state.")
-    if current == "WAITING_FOR_DELIVERY":
+    if (
+        current == "WAITING_FOR_DELIVERY"
+        and not orchestrator.manager.delivers_unconfirmed()
+    ):
         raise RuntimeError(
             "Delivery confirmation is required; use deliver to show the Git impact."
         )
@@ -668,9 +673,7 @@ def _deliver_waiting_workflow(
 
     try:
         operation = orchestrator.delivery_operation()
-        if not orchestrator.state.get("delivery_artifacts_prepared", False):
-            orchestrator.step_waiting_for_delivery()
-        if orchestrator.state.get("workflow_mode") == "research":
+        if orchestrator.manager.prepare_delivery():
             return 0
 
         preview = orchestrator.get_delivery_preview()

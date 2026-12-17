@@ -739,14 +739,8 @@ class GuiService:
                     if self.orchestrator.state.get("state") != "WAITING_FOR_DELIVERY":
                         raise RuntimeError("Workflow is not waiting for delivery.")
                     operation = self.orchestrator.delivery_operation()
-                    if not self.orchestrator.state.get(
-                        "delivery_artifacts_prepared", False
-                    ):
-                        step = getattr(
-                            self.orchestrator, "step_waiting_for_delivery", None
-                        )
-                        if callable(step):
-                            step()
+                    if self.orchestrator.manager.prepare_delivery():
+                        return self.status()
                     if isinstance(
                         self.orchestrator.state.get("delivery_preview"), dict
                     ):
