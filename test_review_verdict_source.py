@@ -17,8 +17,8 @@ from test_delivery_preview_baseline import _project
 
 APPROVED = {"status": "APPROVED", "feedback": [], "process_feedback": []}
 FALLBACK = {
-    "backend": "ollama",
-    "model": "gemma4:e2b",
+    "backend": "agy",
+    "model": "agy-x",
     "configured_route": "codex/auto",
 }
 
@@ -37,7 +37,7 @@ def _review_app(tmp_path, monkeypatch, state="REVIEWING_CODE", role="reviewer"):
         tasks=[{"id": "T1", "target_files": ["a.py"], "status": "completed"}],
     )
     app.config["ollama_router_enabled"] = False
-    app.config["role_model_routes"][role] = [["codex", "auto"], ["ollama", "auto"]]
+    app.config["role_model_routes"][role] = [["codex", "auto"], ["agy", "agy-x"]]
     monkeypatch.setattr(app, "consult_specialists", Mock(return_value=""))
     backends = "orchestrator.core.backends."
     monkeypatch.setattr(backends + "backend_available", Mock(return_value=True))
@@ -51,16 +51,20 @@ def _review_app(tmp_path, monkeypatch, state="REVIEWING_CODE", role="reviewer"):
 
 
 def _backends(monkeypatch, verdict=None, codex=None):
-    """Codex fails unless given; Ollama answers `verdict`, or fails without one."""
+    """Codex fails unless given; agy answers `verdict`, or fails without one."""
     codex = codex or Mock(side_effect=RuntimeError("codex crashed"))
-    ollama = (
+    agy = (
         Mock(return_value=json.dumps(verdict))
         if verdict
-        else Mock(side_effect=RuntimeError("ollama crashed"))
+        else Mock(side_effect=RuntimeError("agy crashed"))
     )
     monkeypatch.setattr("orchestrator.core.backends.call_codex", codex)
-    monkeypatch.setattr("orchestrator.core.backends.call_ollama", ollama)
-    return codex, ollama
+    monkeypatch.setattr("orchestrator.core.backends.call_agy", agy)
+    monkeypatch.setattr(
+        "orchestrator.core.backends.call_ollama",
+        Mock(side_effect=AssertionError("Unexpected ollama call")),
+    )
+    return codex, agy
 
 
 def _saved(path):
@@ -80,7 +84,7 @@ def test_reviewer_fallback_is_named_in_review_json_and_preview(tmp_path, monkeyp
     preview = app._build_delivery_preview("merge")
     assert preview["review_verdicts"]["reviewer"] == {"status": "APPROVED", **FALLBACK}
     assert any(
-        "ollama/gemma4:e2b" in call.args[0] and "codex/auto" in call.args[0]
+        "agy/agy-x" in call.args[0] and "codex/auto" in call.args[0]
         for call in warning.call_args_list
     )
 
@@ -167,12 +171,12 @@ def test_accepted_mixed_review_is_still_read_back_with_reviewed_by(
     app.step_reviewing_code()
     preview = app.present_existing_changes()
     apply_review_decision(app, "accept-existing", snapshot_id=preview["id"])
-    codex, ollama = _backends(monkeypatch)
+    codex, agy = _backends(monkeypatch)
 
     app.step_reviewing_code()
 
     codex.assert_not_called()
-    ollama.assert_not_called()
+    agy.assert_not_called()
     assert app.state["state"] == "IMPLEMENTING"
     assert "a.py: fix the value." in app.state["tasks"][-1]["description"]
 

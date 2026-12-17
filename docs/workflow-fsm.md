@@ -41,6 +41,7 @@ stateDiagram-v2
 Rules:
 
 - The shared model router only calls models and selects fallbacks.
+- A local model never replaces a cloud Architect or Reviewer: when the role's first configured backend is not `ollama` and no cloud route can answer, the run pauses in `WAITING_FOR_OWNER` at the same review stage.
 - AGY structured stages pass the response schema to native `--json-schema`; an empty final response is a contract failure even if the CLI reports SUCCESS. Strict JSON contract failures stop without an automatic paid fallback. File-block stages do not receive a JSON schema.
 - All roles exclude the Argon and Carbon (including `gemini-pro-orchestrator`) (AGY), Fable (Claude), and Astra (Codex) model families, plus any `xhigh` effort variant before cloud scoring and at CLI launch. Cached choices, explicit models, aliases, and capacity fallbacks obey the same rule. Developer senior/middle Codex routes allow live-catalog Luna and Sol models with runtime model/effort scoring; junior remains local by default, and other Developer Codex roles remain Luna-only. An unavailable router uses an allowed live-catalog candidate; an empty allowed catalog stops that route rather than using an implicit CLI default.
 - Only IMPLEMENTING requires file-marker blocks.

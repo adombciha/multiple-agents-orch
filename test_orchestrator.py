@@ -29,7 +29,7 @@ from orchestrator.core.backends import quota_exhausted
 from orchestrator.core.config import migrate_legacy_config
 from orchestrator.core.delivery import deliver, delivery_preview
 from orchestrator.core.runlock import RunLock, RunLockBusy
-from orchestrator.core.state import DeliveryRepairQueued
+from orchestrator.core.state import DeliveryRepairQueued, LocalReviewRefused
 from orchestrator.core.status import next_actions, read_snapshot
 from orchestrator.core.telemetry import record_call, summary_markdown
 from orchestrator.roles.base_agent import is_json_response
@@ -2335,7 +2335,7 @@ def test_invalid_architect_status_falls_back_to_next_route(
     initialized_orchestrator.state["state"] = "REVIEWING_PLAN"
     initialized_orchestrator.config["role_model_routes"]["architect"] = [
         ["agy", "gemini-3.8-flash-medium"],
-        ["ollama", "qwen3:8b"],
+        ["codex", "auto"],
     ]
     monkeypatch.setattr(
         backends, "discover_ollama_chat_models", Mock(return_value={"new-model": {}})
@@ -2347,7 +2347,7 @@ def test_invalid_architect_status_falls_back_to_next_route(
     monkeypatch.setattr(initialized_orchestrator, "call_agy", Mock(return_value="..."))
     monkeypatch.setattr(
         initialized_orchestrator,
-        "call_agent_ollama_fallback",
+        "call_codex",
         Mock(return_value="PLAN_STATUS: APPROVED\nok"),
     )
 
@@ -4078,7 +4078,7 @@ def test_manager_retries_agy_then_ollama_after_token_failure(
     ollama.assert_called_once_with("manager", "prompt", None, model="new-manager")
 
 
-def test_reviewer_retries_agy_then_ollama_after_token_failure(
+def test_reviewer_retries_agy_and_refuses_ollama_after_token_failure(
     initialized_orchestrator, monkeypatch
 ):
     initialized_orchestrator.config["model_tiers"]["ollama"] = []
@@ -4098,12 +4098,13 @@ def test_reviewer_retries_agy_then_ollama_after_token_failure(
     monkeypatch.setattr(initialized_orchestrator, "call_codex", codex)
     monkeypatch.setattr(initialized_orchestrator, "call_agent_ollama_fallback", ollama)
 
-    assert initialized_orchestrator.call_agent("reviewer", "prompt") == "fallback"
+    with pytest.raises(LocalReviewRefused):
+        initialized_orchestrator.call_agent("reviewer", "prompt")
     codex.assert_called_once_with("prompt", None, role="reviewer", model="auto")
     agy.assert_called_once_with(
         "prompt", None, role="reviewer", model="auto:gemini-neon-medium"
     )
-    ollama.assert_called_once_with("reviewer", "prompt", None, model="new-reviewer")
+    ollama.assert_not_called()
 
 
 def test_allocate_workers_persists_round_robin_assignments(initialized_orchestrator):
