@@ -1240,6 +1240,7 @@ class AgentOrchestrator:
             "state_fingerprint": self._delivery_state_fingerprint(),
             "review_verdicts": deepcopy(self.state.get("review_verdicts", {})),
             "test_run": verification.test_run_summary(self),
+            "changed_since_review": verification.changed_since_review(self),
         }
 
     def _build_delivery_preview(self, operation: str = "merge") -> dict:

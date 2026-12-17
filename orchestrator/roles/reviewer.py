@@ -3,7 +3,7 @@ from __future__ import annotations
 import codecs
 import json
 
-from orchestrator.core import scoring
+from orchestrator.core import scoring, verification
 from orchestrator.core.acceptance import rows as acceptance_rows
 from orchestrator.roles.base_agent import BaseAgent
 
@@ -103,7 +103,6 @@ class ReviewerAgent(BaseAgent):
         from orchestrator.core.state import (
             log_header,
             log_info,
-            log_success,
         )
 
         log_header("6. REVIEWING CODE (Architect / Reviewer)")
@@ -129,6 +128,7 @@ class ReviewerAgent(BaseAgent):
         )
         self.orchestrator.state.pop("owner_acceptance_preview", None)
         self.orchestrator.state.pop("owner_acceptance_pending", None)
+        self.orchestrator.state.pop("reviewed_files", None)
         try:
             acceptance = self.orchestrator.existing_changes_acceptance_evidence()
             criteria = acceptance_rows(self.orchestrator)
@@ -203,6 +203,10 @@ If authorization remains unresolved, identify the specific evidence or owner dec
                 ).strip()
                 if not baseline:
                     raise RuntimeError("Git returned an empty shared baseline")
+                # Hashed before the diff, so an edit in between is listed, not hidden.
+                reviewed_files = verification.reviewed_files(
+                    self.orchestrator, baseline
+                )
                 git_diff = self.orchestrator._checked_git_output(
                     ["diff", baseline], workspace
                 )
@@ -214,7 +218,7 @@ If authorization remains unresolved, identify the specific evidence or owner dec
                     ["status", "--short", "--untracked-files=all"], workspace
                 )
                 untracked_diffs = self._untracked_diffs(git_status)
-            except RuntimeError as error:
+            except (OSError, RuntimeError) as error:
                 self.orchestrator.pause_for_human_review(
                     "Orchestrator",
                     f"Git review evidence failed: {error}",
@@ -233,6 +237,7 @@ If authorization remains unresolved, identify the specific evidence or owner dec
                 "Git delivery preview and merge checks remain required before delivery."
             )
         else:
+            reviewed_files = None
             git_evidence = "No git repository, changes are directly in workspace."
 
         specialist_notes = self.orchestrator.consult_specialists(
@@ -321,23 +326,29 @@ Return the verdict and concise feedback using the supplied JSON schema."""
         is_approved = review_data["status"] == "APPROVED"
 
         if is_approved:
-            log_success("Code changes APPROVED by Reviewer!")
-            requires_delivery = bool(criteria) or (
-                self.orchestrator.state.get("workflow_mode") != "research"
-            )
-            self.orchestrator.state["state"] = (
-                "WAITING_FOR_DELIVERY" if requires_delivery else "COMPLETED"
-            )
-            if requires_delivery:
-                self.orchestrator.state["delivery"] = {
-                    "delivered": False,
-                    "report_done": False,
-                }
-            self.orchestrator.save_state()
+            self._approve_code(bool(criteria), reviewed_files)
         else:
             self._revise_code(
                 render_code_review({**review_data, "process_feedback": []})
             )
+
+    def _approve_code(self, has_criteria: bool, reviewed_files: dict | None) -> None:
+        from orchestrator.core.state import log_success
+
+        log_success("Code changes APPROVED by Reviewer!")
+        requires_delivery = has_criteria or (
+            self.orchestrator.state.get("workflow_mode") != "research"
+        )
+        self.orchestrator.state["state"] = (
+            "WAITING_FOR_DELIVERY" if requires_delivery else "COMPLETED"
+        )
+        if requires_delivery:
+            self.orchestrator.state["delivery"] = {
+                "delivered": False,
+                "report_done": False,
+            }
+        self.orchestrator.state["reviewed_files"] = reviewed_files
+        self.orchestrator.save_state()
 
     def _revise_code(self, review: str):
         from orchestrator.core.state import log_info, log_warning

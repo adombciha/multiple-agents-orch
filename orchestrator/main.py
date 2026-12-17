@@ -106,6 +106,7 @@ RESET_DROPPED_STATE_KEYS = (
     "delivery_artifacts_prepared",
     "changelog_written",
     "test_run",
+    "reviewed_files",
 )
 
 

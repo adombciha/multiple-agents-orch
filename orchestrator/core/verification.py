@@ -1,9 +1,11 @@
-"""The test run the orchestrator itself recorded: the facts behind a delivery."""
+"""The facts behind a delivery: the recorded test run and the reviewed files."""
 
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Iterable
+from pathlib import Path
 
 from orchestrator.core import junit_report
 
@@ -95,3 +97,55 @@ def render_test_run(app) -> str:
         changed = ", ".join(run["changed_since_test"])
         lines.append(f"- Target files changed since the tests: {changed}")
     return heading + "\n".join(lines)
+
+
+def _git_entry(path: Path) -> str | None:
+    """Git's view of a file: mode and content hash, or None when there is no file."""
+    if path.is_symlink():
+        return "120000:" + hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+    if not path.is_file():
+        return None
+    mode = "100755:" if path.stat().st_mode & 0o100 else "100644:"
+    return mode + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _changed_paths(app, baseline: str) -> set[str]:
+    """Task files that differ from the baseline, including untracked ones."""
+    workspace = app.agent_workspace()
+    listings = (
+        ["diff", "--name-only", "--no-renames", "-z", baseline],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    return {
+        path
+        for args in listings
+        for path in app._checked_git_output(args, workspace).split("\0")
+        if path and not app._orchestrator_owned(workspace, path)
+    }
+
+
+def reviewed_files(app, baseline: str) -> dict:
+    """What the Reviewer is given: the baseline and every changed file's entry."""
+    workspace = app.agent_workspace()
+    return {
+        "baseline": baseline,
+        "files": {
+            path: _git_entry(workspace / path) for path in _changed_paths(app, baseline)
+        },
+    }
+
+
+def changed_since_review(app) -> list[str] | None:
+    """Files that differ from what the Reviewer was given, or None without a record."""
+    record = app.state.get("reviewed_files")
+    if record is None:
+        return None
+    workspace = app.agent_workspace()
+    files = record["files"]
+    paths = set(files) | _changed_paths(app, record["baseline"])
+    return sorted(
+        path
+        for path in paths
+        # "not in" matters: a deleted, unreviewed file has the entry None.
+        if path not in files or _git_entry(workspace / path) != files[path]
+    )
