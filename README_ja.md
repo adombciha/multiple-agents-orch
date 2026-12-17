@@ -68,6 +68,7 @@ agy models
 - **プライバシー**：候補選択には role、短いタスク要約、候補モデルの説明のみを送信し、完全な task prompt はルーターに送信しません。
 - **検証と fallback**：選択結果、confidence、インストール済み候補それぞれの確率を検証し、確率の高い順にローカルモデルを試します。低 confidence は記録しますが、有効な順位付けは使用します。endpoint／ルーターが利用できない場合や応答が無効な場合は、ローカルモデルの固定順序を使用します。タイムアウトが 3 回連続し、その間に成功した順位付けがない場合は、コマンドをまたいで数えたうえで、そのリクエストの残りでは router をスキップします。新しいリクエストを開始するか、Ollama アドレス、`ollama_router_model`、`ollama_router_timeout` を変更すると、再び試します。
 - **任意の Gemini ルーター**：`config.json` で `"router_backend": "gemini"` を設定すると、同じ簡潔なリクエスト（role、タスク要約、候補モデルの説明）をローカルルーターではなく Google の Decisions API に送信します（`gemini_router_model`、既定値 `gemini-decision-1`）。API key は環境変数 `GEMINI_API_KEY` からのみ読み取ります。無料枠のデータは Google の製品改善に使われるため、有料枠の key を使用し、AI Studio で予算の上限またはアラートを設定してください。key がない場合、ルーターは警告を 1 回だけ記録し、固定順序を使用します。worker のサブプロセスは環境変数を引き継ぐため、key を参照できます。インストール済みモデルの検出には引き続き Ollama endpoint を使用し、モデルが見つからない場合はルーティングを行いません。
+- **クラウドのレビューはクラウドに残す**：`architect` または `reviewer` の最初に設定された backend が `ollama` 以外の場合、ルーターがローカルモデルを先頭に順位付けしても、判定はローカルモデルが行いません。どのクラウドルートも応答できない場合、実行は `WAITING_FOR_OWNER` で一時停止します。`continue` はクラウドルートを再試行し、`set-backend <role> ollama` の後に `continue` を実行すると、ローカルのレビューを受け入れます（このロールのクラウドルートは削除されます）。
 - **実行時のクラウド選択**：D3 はタスクごとに設定済み backend も順位付けします（`fixed_route_order` に列挙されたロールを除く）。Codex `auto` の候補モデルと推論強度は `codex debug models`、AGY `auto:*` の候補は `agy models` から取得します。ルーターに送るのは短いタスク要約のみです。明示指定モデルは固定し、検出や評価に失敗した場合は従来の route 順序と auto 動作を維持します。
 
 ## 自動 review と human review
