@@ -373,6 +373,51 @@ class ManagerAgent(BaseAgent):
         )
         return qa_report, review
 
+    def delivers_unconfirmed(self) -> bool:
+        """Whether delivery needs no owner confirmation: nothing to merge and the
+        owner switched confirmation off. Worktree runs still need confirmation
+        until #217 part 2."""
+        from orchestrator.core import acceptance
+
+        orch = self.orchestrator
+        worktree = orch.ai_dir / "worktree"
+        return not (
+            orch.config.get("require_delivery_confirmation", True)
+            or acceptance.plan_rows(orch.state)
+            or (orch.has_git and orch.config.get("use_worktree", True))
+            or worktree.exists()
+            or worktree.is_symlink()
+        )
+
+    def prepare_delivery(self) -> bool:
+        """Write missing delivery artifacts; True when nothing is left to confirm."""
+        if (
+            not self.orchestrator.state.get("delivery_artifacts_prepared", False)
+            or self.delivers_unconfirmed()
+        ):
+            self.orchestrator.step_waiting_for_delivery()
+        state = self.orchestrator.state
+        return (
+            state.get("workflow_mode") == "research"
+            or state.get("state") == "COMPLETED"
+        )
+
+    def _mark_delivered(self, preview: dict):
+        delivery = self.orchestrator.state.setdefault("delivery", {})
+        delivery["delivered"] = True
+        delivery["delivered_at"] = datetime.now(timezone.utc).isoformat()
+        if preview.get("acceptance"):
+            delivery["acceptance"] = preview["acceptance"]
+        self.orchestrator.state["state"] = "COMPLETED"
+        for key in (
+            "presented_delivery_snapshot",
+            "delivery_preview",
+            "delivery_preview_presented",
+            "delivery_confirmed",
+        ):
+            self.orchestrator.state.pop(key, None)
+        self.orchestrator.save_state()
+
     def step_waiting_for_delivery(self):
         from orchestrator.core.state import (
             DeliveryRepairQueued,
@@ -455,6 +500,8 @@ class ManagerAgent(BaseAgent):
                 changelog_path = delivery_workspace / "CHANGELOG.md"
                 changelog_md.write_entry(changelog_path, changelog)
                 self.orchestrator.state["changelog_written"] = True
+                # The weight review below calls a model and can be interrupted.
+                self.orchestrator.save_state()
 
             self._review_worker_weights(usage)
             self.orchestrator.state["delivery_artifacts_prepared"] = True
@@ -472,6 +519,11 @@ class ManagerAgent(BaseAgent):
             ):
                 self.orchestrator.state.pop(key, None)
             self.orchestrator.save_state()
+
+        if self.delivers_unconfirmed():
+            self._mark_delivered({})
+            log_success("Final artifacts delivered; no Git merge was needed.")
+            return
 
         create_preview = self.orchestrator.create_delivery_preview
 
@@ -516,20 +568,7 @@ class ManagerAgent(BaseAgent):
             self._handle_delivery_failure()
             return
 
-        delivery = self.orchestrator.state.setdefault("delivery", {})
-        delivery["delivered"] = True
-        delivery["delivered_at"] = datetime.now(timezone.utc).isoformat()
-        if preview.get("acceptance"):
-            delivery["acceptance"] = preview["acceptance"]
-        self.orchestrator.state["state"] = "COMPLETED"
-        for key in (
-            "presented_delivery_snapshot",
-            "delivery_preview",
-            "delivery_preview_presented",
-            "delivery_confirmed",
-        ):
-            self.orchestrator.state.pop(key, None)
-        self.orchestrator.save_state()
+        self._mark_delivered(preview)
         log_success("Final artifacts delivered and merged successfully.")
 
     def _handle_delivery_failure(self):

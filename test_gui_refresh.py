@@ -825,6 +825,17 @@ process.exitCode = 1;
         [['/api/deliver', {}]]);
       break;
     }
+    case 'display-finishes-delivery': {
+      request = async (url, options) => options.method === 'POST' ?
+        response('new', payload.expected.reply) : response('new');
+      await click(displayButton());
+      assert.match(feedback('action-feedback'), /流程已完成/);
+      assert.doesNotMatch(feedback('action-feedback') + feedback('delivery-feedback'), /重新展示|未完成/);
+      assert.ok(!displayButton());
+      assert.deepEqual(posts().map(({url, options}) => [url, JSON.parse(options.body)]),
+        [['/api/deliver', {}]]);
+      break;
+    }
     case 'explicit-preview-superseded': {
       const {reread, background} = payload.expected;
       const preview = document.nodes.git.querySelector('[data-preview]');
@@ -1631,6 +1642,29 @@ def test_gui_post_owner_decision_refreshes_before_enabling_actions(endpoint):
         delivery_preview_presented=False,
     )
     run_harness("post-decision", fields=fields, endpoint=endpoint)
+
+
+@pytest.mark.parametrize("delivery", [{"delivered": True}, {}])
+def test_gui_display_that_finishes_the_run_does_not_ask_for_another(delivery):
+    """Nothing needed confirmation, so the reply is COMPLETED without a snapshot."""
+    done = {
+        "state": "COMPLETED",
+        "delivery": delivery,
+        "delivery_preview_presented": False,
+        "delivery_snapshot_id": "",
+    }
+    run_harness(
+        "display-finishes-delivery",
+        snapshots={
+            "old": {
+                "delivery_preview_presented": False,
+                "delivery_snapshot_id": "",
+                "git": {},
+            },
+            "new": {**done, "git": {}},
+        },
+        expected={"reply": done},
+    )
 
 
 @pytest.mark.parametrize("endpoint", ["display", "confirm"])

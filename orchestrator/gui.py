@@ -739,14 +739,8 @@ class GuiService:
                     if self.orchestrator.state.get("state") != "WAITING_FOR_DELIVERY":
                         raise RuntimeError("Workflow is not waiting for delivery.")
                     operation = self.orchestrator.delivery_operation()
-                    if not self.orchestrator.state.get(
-                        "delivery_artifacts_prepared", False
-                    ):
-                        step = getattr(
-                            self.orchestrator, "step_waiting_for_delivery", None
-                        )
-                        if callable(step):
-                            step()
+                    if self.orchestrator.manager.prepare_delivery():
+                        return self.status()
                     if isinstance(
                         self.orchestrator.state.get("delivery_preview"), dict
                     ):
@@ -1251,6 +1245,8 @@ async function post(url, body={}) {
       if (data.delivery_preview_presented === true && typeof id === 'string' && id) {
         requestedPreview = {id, error:data.worker_status?.phase === 'failed' ? data.worker_status.error : ''};
         message('action-feedback', `已取得本次快照 ${id}，正在更新交付預覽。`);
+      } else if (data.state === 'COMPLETED') {
+        message('action-feedback', '流程已完成，沒有需要確認的 Git 影響；詳細結果請查看最終報告。');
       } else {
         invalidateDelivery();
         message('action-feedback', '展示未完成：伺服器未回傳有效快照。請重新展示 Git 影響。');
