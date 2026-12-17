@@ -11,6 +11,7 @@ import pytest
 from conftest import write_ai_company
 from orchestrator import AgentOrchestrator, main
 from orchestrator.core import role_memory, verification
+from test_untracked_symlink_dir_evidence import require_symlinks
 from test_workflow_e2e import git
 
 APPROVED = {"status": "APPROVED", "feedback": [], "process_feedback": []}
@@ -236,3 +237,240 @@ def test_preview_goes_stale_after_a_later_edit(git_app, monkeypatch):
 
     with pytest.raises(RuntimeError, match="changed since delivery preview"):
         git_app.validate_delivery_preview()
+
+
+def test_reviewed_deletion_stays_clean_and_restoring_to_baseline_is_listed(
+    git_app, monkeypatch
+):
+    workspace = git_app.agent_workspace()
+    (workspace / "other.py").unlink()
+    _model(git_app, monkeypatch)
+
+    git_app.step_reviewing_code()
+    assert git_app._preview_state_fields()["changed_since_review"] == []
+
+    # Restoring the exact baseline bytes removes the file from `git diff baseline`,
+    # so it must still be caught via the recorded reviewed_files keys.
+    (workspace / "other.py").write_text("OTHER = 1\n")
+    assert git_app._preview_state_fields()["changed_since_review"] == ["other.py"]
+
+
+def test_symlink_changes_are_tracked_by_target_and_mode_without_following(
+    git_app, monkeypatch
+):
+    require_symlinks()
+    workspace = git_app.agent_workspace()
+    link = workspace / "lnk"
+    os.symlink("other.py", link)
+    _approve_and_prepare(git_app, monkeypatch)
+
+    # Editing the target file must not flag the symlink itself.
+    (workspace / "other.py").write_text("OTHER = 2\n")
+    assert git_app.get_delivery_preview()["changed_since_review"] == [
+        "CHANGELOG.md",
+        "other.py",
+    ]
+
+    # Retargeting the symlink flags the symlink.
+    (workspace / "other.py").write_text("OTHER = 1\n")
+    link.unlink()
+    os.symlink("answer.py", link)
+    assert git_app.get_delivery_preview()["changed_since_review"] == [
+        "CHANGELOG.md",
+        "lnk",
+    ]
+
+    # Replacing the symlink with a regular file containing the old target text
+    # changes its Git mode (120000 -> 100644) and must be listed.
+    link.unlink()
+    link.write_text("other.py")
+    assert git_app.get_delivery_preview()["changed_since_review"] == [
+        "CHANGELOG.md",
+        "lnk",
+    ]
+
+
+def test_broken_and_non_utf8_symlink_targets_hash_safely(git_app, monkeypatch):
+    require_symlinks()
+    workspace = git_app.agent_workspace()
+    broken = workspace / "broken_lnk"
+    os.symlink("missing-target", broken)
+    raw_link = workspace / "raw_lnk"
+    created_raw = False
+    if os.name != "nt":
+        try:
+            os.symlink(os.fsdecode(b"bad-\xff-target"), raw_link)
+            created_raw = True
+        except OSError:
+            created_raw = False
+
+    _model(git_app, monkeypatch)
+    git_app.step_reviewing_code()
+
+    # Fingerprint and state persistence require UTF-8-safe values in reviewed_files.
+    assert git_app._preview_state_fields()["changed_since_review"] == []
+    assert git_app.state["reviewed_files"]["files"]["broken_lnk"].startswith("120000:")
+    if created_raw:
+        assert git_app.state["reviewed_files"]["files"]["raw_lnk"].startswith("120000:")
+
+    broken.unlink()
+    os.symlink("other-missing-target", broken)
+    assert git_app._preview_state_fields()["changed_since_review"] == ["broken_lnk"]
+
+
+def test_non_ascii_paths_with_spaces_are_tracked_under_quotepath(git_app, monkeypatch):
+    workspace = git_app.agent_workspace()
+    git(workspace, "config", "core.quotePath", "true")
+    nested = workspace / "sub dir" / "café.py"
+    nested.parent.mkdir()
+    nested.write_text("V = 1\n")
+
+    _model(git_app, monkeypatch)
+    git_app.step_reviewing_code()
+    assert git_app._preview_state_fields()["changed_since_review"] == []
+
+    nested.write_text("V = 2\n")
+    assert git_app._preview_state_fields()["changed_since_review"] == [
+        "sub dir/café.py"
+    ]
+
+
+def test_orchestrator_owned_files_are_excluded_from_changed_since_review(
+    tmp_path, monkeypatch
+):
+    app = _git_app(tmp_path, monkeypatch, use_worktree=False)
+    # Remove .ai-company* from .gitignore so Git reports it as untracked.
+    (tmp_path / ".gitignore").write_text("brain*.db*\n")
+    git(tmp_path, "add", ".gitignore")
+    git(tmp_path, "commit", "-m", "unignore internal dir")
+
+    _model(app, monkeypatch)
+    app.step_reviewing_code()
+    (app.ai_dir / "internal-extra.txt").write_text("orchestrator internal\n")
+
+    assert app._preview_state_fields()["changed_since_review"] == []
+
+
+def test_merging_base_branch_after_approval_uses_stored_baseline(tmp_path, monkeypatch):
+    app = _git_app(tmp_path, monkeypatch, use_worktree=True)
+    _approve_and_prepare(app, monkeypatch)
+
+    # Advance master and merge it into the feature worktree so a fresh merge-base
+    # would move forward and hide the merged edit.
+    (tmp_path / "other.py").write_text("OTHER = from master\n")
+    git(tmp_path, "add", "other.py")
+    git(tmp_path, "commit", "-m", "master update")
+    git(app.agent_workspace(), "merge", "master", "-m", "merge master")
+
+    preview = app.get_delivery_preview()
+    assert preview["changed_since_review"] == ["CHANGELOG.md", "other.py"]
+
+
+def test_pre_upgrade_preview_without_changed_since_review_is_stale(
+    git_app, monkeypatch
+):
+    _approve_and_prepare(git_app, monkeypatch)
+    git_app.present_delivery_preview()
+
+    # Simulate a preview persisted before this feature existed.
+    git_app.state.pop("reviewed_files", None)
+    git_app.state["delivery_preview"].pop("changed_since_review", None)
+    git_app.state["delivery_preview"][
+        "state_fingerprint"
+    ] = git_app._delivery_state_fingerprint()
+    git_app.save_state()
+
+    with pytest.raises(RuntimeError, match="changed since delivery preview"):
+        git_app.validate_delivery_preview()
+
+
+def test_non_git_delivery_preview_with_acceptance_criteria_shows_null(
+    tmp_path, no_git, monkeypatch
+):
+    app = _plain_app(
+        tmp_path,
+        acceptance_criteria=[
+            {
+                "id": "AC-01",
+                "requirement": "Verify output",
+                "kind": "manual",
+                "check": "Check output",
+                "task_ids": ["T-1"],
+            }
+        ],
+    )
+    app.record_implementation_approval("approve")
+    _model(app, monkeypatch)
+
+    app.step_reviewing_code()
+    preview = app.get_delivery_preview()
+
+    assert preview["scheduled_operation"] == "confirm_without_merge"
+    assert "changed_since_review" in preview
+    assert preview["changed_since_review"] is None
+
+
+@pytest.mark.parametrize("mode", ["process_feedback", "invalid_json", "git_error"])
+def test_interrupted_review_drops_older_record(git_app, monkeypatch, mode):
+    git_app.state["reviewed_files"] = OLD_RECORD
+    git_app.save_state()
+
+    if mode == "process_feedback":
+        verdict = {
+            "status": "REJECTED",
+            "feedback": [],
+            "process_feedback": ["owner must decide"],
+        }
+        _model(git_app, monkeypatch, verdict=verdict)
+    elif mode == "invalid_json":
+        _model(git_app, monkeypatch)
+        monkeypatch.setattr(git_app.reviewer, "call_agent", Mock(return_value="bad"))
+    else:
+        _model(git_app, monkeypatch)
+        monkeypatch.setattr(
+            verification, "reviewed_files", Mock(side_effect=RuntimeError("git failed"))
+        )
+
+    git_app.step_reviewing_code()
+
+    assert git_app.state["state"] == "WAITING_FOR_OWNER"
+    assert "reviewed_files" not in git_app.state
+    assert "reviewed_files" not in git_app.read_state_snapshot()
+
+
+def test_changed_since_review_propagates_git_errors(git_app, monkeypatch):
+    _model(git_app, monkeypatch)
+    git_app.step_reviewing_code()
+    git_app.state["reviewed_files"]["baseline"] = "0" * 40
+
+    with pytest.raises(RuntimeError, match="Git delivery check failed"):
+        verification.changed_since_review(git_app)
+
+
+def test_research_run_approval_still_completes_without_delivery(git_app, monkeypatch):
+    git_app.state["workflow_mode"] = "research"
+    git_app.save_state()
+    _model(git_app, monkeypatch)
+
+    git_app.step_reviewing_code()
+
+    assert git_app.state["state"] == "COMPLETED"
+    assert "delivery" not in git_app.state
+    assert "answer.py" in git_app.state["reviewed_files"]["files"]
+
+
+def test_real_unreadable_file_pauses_review_without_calling_model(git_app, monkeypatch):
+    if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        pytest.skip("platform or root user ignores chmod 0o000")
+    routes = _model(git_app, monkeypatch)
+    target = git_app.agent_workspace() / "answer.py"
+    target.chmod(0o000)
+    try:
+        git_app.step_reviewing_code()
+    finally:
+        target.chmod(0o644)
+
+    assert git_app.state["state"] == "WAITING_FOR_OWNER"
+    assert git_app.state["resume_state"] == "REVIEWING_CODE"
+    assert "Git review evidence failed" in git_app.state["human_review_details"]
+    routes.assert_not_called()
