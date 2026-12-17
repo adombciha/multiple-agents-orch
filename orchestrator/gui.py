@@ -1245,6 +1245,8 @@ async function post(url, body={}) {
       if (data.delivery_preview_presented === true && typeof id === 'string' && id) {
         requestedPreview = {id, error:data.worker_status?.phase === 'failed' ? data.worker_status.error : ''};
         message('action-feedback', `已取得本次快照 ${id}，正在更新交付預覽。`);
+      } else if (data.state === 'COMPLETED') {
+        message('action-feedback', '流程已完成，沒有需要確認的 Git 影響；詳細結果請查看最終報告。');
       } else {
         invalidateDelivery();
         message('action-feedback', '展示未完成：伺服器未回傳有效快照。請重新展示 Git 影響。');
