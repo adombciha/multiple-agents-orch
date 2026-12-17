@@ -5762,6 +5762,8 @@ def test_reviewer_receives_untracked_file_status(initialized_orchestrator, monke
         Mock(
             side_effect=[
                 (0, "shared-base"),
+                (0, ""),
+                (0, ""),
                 (0, "diff"),
                 (0, "target branch changes"),
                 (0, "stdout:\n?? docs/new.md\nstderr:\n"),
