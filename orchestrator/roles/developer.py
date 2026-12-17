@@ -306,6 +306,30 @@ def is_task_plan_response(response: str, *, require_acceptance: bool = False) ->
         return False
 
 
+def _revision_feedback(orchestrator, task_description: str) -> str:
+    """Prior QA, test and review evidence for a revision prompt."""
+    feedback = ""
+    if orchestrator.qa_report_path.exists():
+        with open(orchestrator.qa_report_path, "r", encoding="utf-8") as f:
+            feedback += f"\n--- QA Feedback (full record: {orchestrator.qa_report_path}) ---\n{qa_excerpt(f.read(), 2400)}\n"
+    path = orchestrator.test_results_path
+    if path.exists():
+        # newline="" keeps "\r\n" so the output still matches the task description.
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            text = f.read()
+        output = text.partition("\nOutput:\n")[2]
+        if output and qa_test_excerpt(output) in task_description:
+            command_line = text.split("\n", 1)[0]
+            body = f"{command_line}\nThe test output is already included in the task description above."
+        else:
+            body = qa_test_excerpt(text.replace("\r\n", "\n").replace("\r", "\n"))
+        feedback += f"\n--- Test Results (full record: {path}) ---\n{body}\n"
+    if orchestrator.reviewer_output_path.exists():
+        with open(orchestrator.reviewer_output_path, "r", encoding="utf-8") as f:
+            feedback += f"\n--- Code Review Feedback (full record: {orchestrator.reviewer_output_path}) ---\n{qa_excerpt(f.read(), 2400)}\n"
+    return feedback
+
+
 class DeveloperAgent(BaseAgent):
 
     def _markdown_headings(self, base_dir: Path, filepath: str) -> list[str]:
@@ -1650,22 +1674,7 @@ class DeveloperAgent(BaseAgent):
                 )
 
             if self.orchestrator.state["code_revisions"] > 0:
-                feedback = ""
-                if self.orchestrator.qa_report_path.exists():
-                    with open(
-                        self.orchestrator.qa_report_path, "r", encoding="utf-8"
-                    ) as f:
-                        feedback += f"\n--- QA Feedback (full record: {self.orchestrator.qa_report_path}) ---\n{qa_excerpt(f.read(), 2400)}\n"
-                if self.orchestrator.test_results_path.exists():
-                    with open(
-                        self.orchestrator.test_results_path, "r", encoding="utf-8"
-                    ) as f:
-                        feedback += f"\n--- Test Results (full record: {self.orchestrator.test_results_path}) ---\n{qa_test_excerpt(f.read())}\n"
-                if self.orchestrator.reviewer_output_path.exists():
-                    with open(
-                        self.orchestrator.reviewer_output_path, "r", encoding="utf-8"
-                    ) as f:
-                        feedback += f"\n--- Code Review Feedback (full record: {self.orchestrator.reviewer_output_path}) ---\n{qa_excerpt(f.read(), 2400)}\n"
+                feedback = _revision_feedback(self.orchestrator, task_description)
                 if feedback:
                     prompt += f"\n\nNote: The previous implementation had issues. Feedback:\n{feedback}\nSections marked TRUNCATED are excerpts, not complete evidence. Use the current task and file contents to verify the failure before editing. Please fix these issues."
 
