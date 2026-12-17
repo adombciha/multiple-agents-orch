@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 from orchestrator.core import changelog as changelog_md
-from orchestrator.core import scoring
+from orchestrator.core import scoring, verification
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
@@ -212,17 +212,22 @@ def final_report_prompt(
     diff_stat: str,
     qa_report: str,
     review: str,
+    test_run: str,
     git_status: str | None = None,
 ) -> str:
     status_block = f"\n\nGit Status:\n{git_status}" if git_status is not None else ""
     return (
-        "We have successfully completed the tasks.\n"
+        "Write the final report for the run described below. "
+        "State only outcomes the evidence supports.\n"
         f"Original Request:\n{request}\n\n"
         f"Requirements:\n{requirements}\n\n"
         f"Git Diff Stat:\n{diff_stat}"
         f"{status_block}\n\n"
         f"QA Report:\n{qa_report}\n\n"
         f"Code Review:\n{review}\n\n"
+        "Authoritative test record. Do not contradict it. The program appends "
+        "this block to the report itself, so do not repeat it:\n"
+        f"{test_run}\n\n"
         "Write in the same language as the original request. Use exactly these Markdown sections:\n"
         "## Outcome\n"
         "## Changes Delivered\n"
@@ -232,7 +237,46 @@ def final_report_prompt(
     )
 
 
+def _require_report(text: str) -> bool:
+    from orchestrator.core.state import ResponseContractError
+
+    if not text.strip():
+        raise ResponseContractError("The Manager returned an empty final report.")
+    return True
+
+
 class ManagerAgent(BaseAgent):
+
+    def _write_summary(
+        self,
+        request: str,
+        requirements: str,
+        diff_stat: str,
+        qa_report: str,
+        review: str,
+        git_status: str | None = None,
+    ) -> tuple[str, str]:
+        """(model report + recorded test run + usage table, usage table)."""
+        from orchestrator.core.telemetry import summary_markdown
+
+        test_run = verification.render_test_run(self.orchestrator)
+        prompt = final_report_prompt(
+            request,
+            requirements,
+            diff_stat,
+            qa_report,
+            review,
+            test_run,
+            git_status=git_status,
+        )
+        report = self.call_manager(
+            prompt,
+            "You are a Project Manager. Write a beautiful project final report.",
+            _require_report,
+        )
+        usage = summary_markdown(self.orchestrator)
+        parts = (report.strip(), test_run, usage.strip())
+        return "\n\n".join(part for part in parts if part) + "\n", usage
 
     def step_planning(self):
         from orchestrator.core.state import log_header, log_success
@@ -446,24 +490,9 @@ class ManagerAgent(BaseAgent):
                 requirements = f.read()
 
             qa_report, review = self._delivery_evidence()
-            prompt = final_report_prompt(
-                request,
-                requirements,
-                diff_stat,
-                qa_report,
-                review,
-                git_status=git_status,
+            summary, usage = self._write_summary(
+                request, requirements, diff_stat, qa_report, review, git_status
             )
-
-            summary = self.call_manager(
-                prompt,
-                "You are a Project Manager. Write a beautiful project final report.",
-            )
-            from orchestrator.core.telemetry import summary_markdown
-
-            usage = summary_markdown(self.orchestrator)
-            if usage:
-                summary = f"{summary.rstrip()}\n\n{usage}\n"
 
             self.orchestrator.final_report_path.write_text(summary, encoding="utf-8")
             log_success(
@@ -655,19 +684,9 @@ class ManagerAgent(BaseAgent):
         diff_stat, diff_patch, _ = self._inspect_delivery_state()
 
         qa_report, review = self._delivery_evidence()
-        prompt = final_report_prompt(
+        summary, usage = self._write_summary(
             request, requirements, diff_stat, qa_report, review
         )
-
-        system_prompt = (
-            "You are a Project Manager. Write a beautiful project final report."
-        )
-        summary = self.call_manager(prompt, system_prompt)
-        from orchestrator.core.telemetry import summary_markdown
-
-        usage = summary_markdown(self.orchestrator)
-        if usage:
-            summary = f"{summary.rstrip()}\n\n{usage}\n"
 
         if not delivery.get("report_done"):
             self.orchestrator.final_report_path.write_text(summary, encoding="utf-8")

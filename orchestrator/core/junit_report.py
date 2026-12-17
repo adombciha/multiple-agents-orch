@@ -68,6 +68,25 @@ def _node_id(case: ET.Element) -> tuple[str, str]:
     return "::".join([file, *classes, name]), file
 
 
+def outcome_counts(path: Path) -> dict[str, int] | None:
+    """Testcases per outcome; None when there is no readable report."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+    for case in root.iter("testcase"):
+        if case.find("error") is not None:
+            counts["errors"] += 1
+        elif case.find("failure") is not None:
+            counts["failed"] += 1
+        elif case.find("skipped") is not None:
+            counts["skipped"] += 1
+        else:
+            counts["passed"] += 1
+    return counts
+
+
 def failed_node_ids(path: Path) -> list[tuple[str, str]] | None:
     """(node_id, test_file) per failed test; None when there is no readable report."""
     try:
