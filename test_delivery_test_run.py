@@ -9,8 +9,10 @@ import pytest
 
 from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
-from orchestrator.core import acceptance, verification
+from orchestrator.core import acceptance, backends, junit_report, verification
+from orchestrator.core.state import ResponseContractError
 from orchestrator.main import _deliver_waiting_workflow, apply_continue, clear_run_state
+from orchestrator.roles.manager import _require_report
 from test_workflow_e2e import git
 
 UNCONFIRMED = {"require_delivery_confirmation": False}
@@ -241,3 +243,194 @@ def test_reset_and_reject_drop_the_test_run(tmp_path, no_git, reason):
     clear_run_state(app, "PLANNING", discard_worktree=True, reason=reason)
 
     assert "test_run" not in app.state
+
+
+def test_outcome_counts_precedence_and_empty_suite(tmp_path, no_git):
+    precedence_xml = tmp_path / "precedence.xml"
+    precedence_xml.write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="t" name="err_and_fail"><failure/><error/></testcase>'
+        '<testcase classname="t" name="fail_and_skip"><failure/><skipped/></testcase>'
+        '<testcase classname="t" name="ok"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert junit_report.outcome_counts(precedence_xml) == {
+        "passed": 1,
+        "failed": 1,
+        "errors": 1,
+        "skipped": 0,
+    }
+
+    empty_xml = tmp_path / "empty.xml"
+    empty_xml.write_text("<testsuites><testsuite/></testsuites>", encoding="utf-8")
+    empty_counts = junit_report.outcome_counts(empty_xml)
+    assert empty_counts == {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+
+    app = _app(
+        tmp_path,
+        test_run={
+            "command": "pytest -q",
+            "exit_code": 5,
+            "tests_executed": True,
+            "junit": empty_counts,
+            "files": {},
+        },
+    )
+    rendered = verification.render_test_run(app)
+    assert "0 passed, 0 failed, 0 errors, 0 skipped" in rendered
+    assert "not available" not in rendered
+
+
+def test_qa_exit_127_records_test_run_before_pausing(qa_app, monkeypatch):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    qa_app.config["test_command"] = "missing-test-runner"
+    monkeypatch.setattr(
+        qa_app, "run_command", Mock(return_value=(127, "command not found"))
+    )
+    qa_app.step_testing()
+
+    assert qa_app.state["state"] == "WAITING_FOR_OWNER"
+    recorded = qa_app.state["test_run"]
+    assert recorded["command"] == "missing-test-runner"
+    assert recorded["exit_code"] == 127
+    assert recorded["tests_executed"] is True
+    assert recorded["junit"] is None
+    saved = json.loads(qa_app.state_path.read_text(encoding="utf-8"))
+    assert saved["test_run"]["exit_code"] == 127
+
+
+def test_render_test_run_indents_multiline_and_backtick_command_and_lists_changes(
+    tmp_path, no_git
+):
+    app = _app(tmp_path)
+    existing = app.agent_workspace() / "b.py"
+    existing.write_text("x = 1\n", encoding="utf-8")
+    command = "pytest -k `foo`\npytest -q tests"
+    verification.record_run(app, command, 0, "ok", ["b.py", "a.py"], False)
+
+    # Delete a previously existing target and create a previously absent target.
+    existing.unlink()
+    (app.agent_workspace() / "a.py").write_text("y = 2\n", encoding="utf-8")
+
+    summary = verification.test_run_summary(app)
+    assert summary["changed_since_test"] == ["a.py", "b.py"]
+    assert summary["junit"] is None
+
+    rendered = verification.render_test_run(app)
+    assert "    pytest -k `foo`\n    pytest -q tests\n" in rendered
+    assert "JUnit counts (last pytest run in the command): not available" in rendered
+    assert "Target files changed since the tests: a.py, b.py" in rendered
+
+
+def test_empty_report_falls_back_to_next_configured_manager_route(
+    tmp_path, no_git, monkeypatch
+):
+    with pytest.raises(ResponseContractError) as exc_info:
+        _require_report("   ")
+    message = str(exc_info.value).lower()
+    for cli_cmd in ("continue", "deliver", "orchestrator.py"):
+        assert cli_cmd not in message
+
+    app = _app(
+        tmp_path,
+        state="WAITING_FOR_DELIVERY",
+        delivery={"delivered": False, "report_done": False},
+        test_run=RECORDED,
+    )
+    app.config["role_model_routes"] = {
+        "manager": [["codex", "m1"], ["agy", "m2"]],
+    }
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    codex_mock = Mock(return_value="")
+    agy_mock = Mock(return_value="## Outcome\nRecovered report.")
+    monkeypatch.setattr(app, "call_codex", codex_mock)
+    monkeypatch.setattr(app, "call_agy", agy_mock)
+    monkeypatch.setattr(
+        app.assistant, "generate_meeting_memory", Mock(return_value="memory")
+    )
+    monkeypatch.setattr(
+        app.assistant, "generate_changelog", Mock(return_value="- Change")
+    )
+
+    app.step_waiting_for_delivery()
+
+    assert codex_mock.call_count == 1
+    assert agy_mock.call_count == 1
+    report = app.final_report_path.read_text(encoding="utf-8")
+    assert report.startswith("## Outcome\nRecovered report.\n\n## Test Run (")
+    assert "Exit code: 1" in report
+    assert app.state["delivery"]["delivered"] is True
+
+
+def test_step_completed_appends_test_run_and_rejects_empty_report(
+    tmp_path, no_git, monkeypatch
+):
+    app = _app(
+        tmp_path,
+        state="COMPLETED",
+        delivery={"delivered": False, "report_done": False},
+        test_run=RECORDED,
+    )
+    report = {"text": " \n"}
+    _model(app, monkeypatch, report)
+
+    with pytest.raises(ResponseContractError):
+        app.step_completed()
+
+    assert not app.final_report_path.exists()
+    assert app.state["delivery"]["report_done"] is False
+    assert app.state["delivery"]["delivered"] is False
+
+    report["text"] = "## Outcome\nCompleted with recorded failure."
+    app.step_completed()
+
+    written = app.final_report_path.read_text(encoding="utf-8")
+    assert written.startswith("## Outcome\nCompleted with recorded failure.\n\n## Test")
+    assert "Exit code: 1" in written
+    assert app.state["delivery"]["report_done"] is True
+    assert app.state["delivery"]["delivered"] is True
+
+
+def test_preview_invalidated_by_post_test_edit_and_pre_upgrade_preview(git_app):
+    target = git_app.agent_workspace() / "answer.py"
+    target.write_text("ANSWER = 2\n")
+    verification.record_run(git_app, "pytest -q", 0, "ok", ["answer.py"], False)
+    git_app.state["delivery_artifacts_prepared"] = True
+
+    first = git_app.present_delivery_preview()
+    assert first["test_run"]["changed_since_test"] == []
+    assert git_app.validate_delivery_preview() is True
+
+    # Simulate a preview stored before the upgrade (missing "test_run"): must be re-reviewed.
+    legacy_preview = dict(first)
+    legacy_preview.pop("test_run")
+    git_app.state["delivery_preview"] = legacy_preview
+    git_app.save_state()
+    with pytest.raises(RuntimeError, match="changed since delivery preview"):
+        git_app.validate_delivery_preview()
+
+    # Re-presenting after an edit refreshes changed_since_test and resets presentation.
+    git_app.state["delivery_preview"] = first
+    git_app.state["delivery_preview_presented"] = True
+    target.write_text("ANSWER = 3\n")
+    refreshed = git_app.get_delivery_preview()
+    assert refreshed["test_run"]["changed_since_test"] == ["answer.py"]
+    assert git_app.state["delivery_preview_presented"] is False
+
+
+def test_pre_upgrade_run_without_test_run_is_deliverable(tmp_path, no_git, monkeypatch):
+    app = _app(
+        tmp_path,
+        state="WAITING_FOR_DELIVERY",
+        delivery={"delivered": False, "report_done": False},
+    )
+    assert "test_run" not in app.state
+    _model(app, monkeypatch, {"text": "## Outcome\nLegacy run delivered."})
+
+    app.run_to_end()
+
+    assert app.state["delivery"]["delivered"] is True
+    written = app.final_report_path.read_text(encoding="utf-8")
+    assert written.startswith("## Outcome\nLegacy run delivered.\n\n## Test Run (")
+    assert "No test run was recorded for this run." in written
