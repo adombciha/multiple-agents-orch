@@ -252,10 +252,10 @@ def test_codex_429_path_failure_does_not_disable_backend_or_trigger_quota_fallba
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
-    app.config["role_model_routes"]["reviewer"] = []
-    app.config["backends"]["reviewer"] = "codex"
-    app.config["role_model_backends"]["reviewer"] = "codex"
-    app.config["role_model_tiers"]["reviewer"] = ["gpt-5.6-sol"]
+    app.config["role_model_routes"]["manager"] = []
+    app.config["backends"]["manager"] = "codex"
+    app.config["role_model_backends"]["manager"] = "codex"
+    app.config["role_model_tiers"]["manager"] = ["gpt-5.6-sol"]
 
     monkeypatch.setattr(
         backends,
@@ -273,7 +273,7 @@ def test_codex_429_path_failure_does_not_disable_backend_or_trigger_quota_fallba
     monkeypatch.setattr(app, "call_agy_quota_fallback", agy_quota_fallback)
     monkeypatch.setattr(app, "call_agent_ollama_fallback", ollama_fallback)
 
-    result = app.call_agent("reviewer", "Review prompt")
+    result = app.call_agent("manager", "Review prompt")
 
     assert result == "ollama fallback"
     agy_quota_fallback.assert_not_called()

@@ -15,6 +15,7 @@ import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
+from typing import NoReturn
 
 from orchestrator.core import acceptance, role_memory
 from orchestrator.core.config import DEFAULT_CONFIG
@@ -125,6 +126,75 @@ def _skip_quota_route(
         log_info(f"Skipping {route}: {backend} quota cooldown ({remaining}s left)")
         errors.append(f"{route}: skipped ({backend} quota cooldown, {remaining}s left)")
     return True
+
+
+REVIEW_ROLES = frozenset({"architect", "reviewer"})
+
+
+class LocalReviewRefused(RuntimeError):
+    """Only a local model could answer for a role configured to review in the cloud."""
+
+
+def _first_backend(orchestrator, role: str) -> str:
+    routes = orchestrator.config.get("role_model_routes", {}).get(role)
+    return routes[0][0] if routes else orchestrator.get_backend(role)
+
+
+def _local_review_refused(orchestrator, role: str) -> bool:
+    return role in REVIEW_ROLES and _first_backend(orchestrator, role) != "ollama"
+
+
+def _review_routes(orchestrator, role: str, routes: list) -> list:
+    if not _local_review_refused(orchestrator, role):
+        return routes
+    return [route for route in routes if route[0] != "ollama"]
+
+
+def _refuse_local_review(orchestrator, role: str, reason: str) -> NoReturn:
+    cooldowns = ""
+    exhausted = orchestrator.state.get("quota_exhausted_backends", {})
+    for backend, until in exhausted.items():
+        numeric = isinstance(until, (int, float)) and not isinstance(until, bool)
+        if backend != "ollama" and numeric and until > time.time():
+            ends = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until))
+            cooldowns += (
+                f" {backend} is in quota cooldown until {ends} (local time) and is "
+                "skipped until then, so continuing earlier pauses again unless "
+                "another cloud route answers."
+            )
+    raise LocalReviewRefused(
+        f"No cloud backend could answer for the {role}. Local Ollama was not used "
+        "because the role's first configured backend is "
+        f"{_first_backend(orchestrator, role)}.\n\n"
+        f"1. `python3 orchestrator.py continue` retries the cloud routes.{cooldowns}\n"
+        f"2. `python3 orchestrator.py set-backend {role} ollama`, then "
+        "`python3 orchestrator.py continue`, accepts local reviews. This is a "
+        "lasting config change that removes the role's cloud routes.\n\n"
+        f"Details: {reason}"
+    )
+
+
+def _fall_back_to_ollama(orchestrator, role: str, reason: str) -> None:
+    """Call before every cloud-to-Ollama fallback; refuses it for cloud reviews."""
+    if _local_review_refused(orchestrator, role):
+        _refuse_local_review(orchestrator, role, reason)
+    log_warning(reason)
+    log_warning("Falling back to Ollama backend.")
+
+
+def _raise_routes_failed(
+    orchestrator, role: str, errors: list, discovery_error, local_refused: bool
+) -> NoReturn:
+    from orchestrator.core.cloud_routing import ModelDiscoveryError
+
+    detail = f"All configured routes failed for {role}: {'; '.join(errors)}"
+    if local_refused:
+        _refuse_local_review(orchestrator, role, detail)
+    if discovery_error is not None:
+        raise ModelDiscoveryError(
+            "routes", "unavailable", detail[:1200]
+        ) from discovery_error
+    raise RuntimeError(detail)
 
 
 _DEVELOPER_BLOCK_MARKERS = (
@@ -2089,7 +2159,7 @@ class AgentOrchestrator:
         from orchestrator.core import backends
 
         if not backends.backend_available(self, "agy"):
-            log_warning("AGY quota exhausted; falling back to Ollama backend.")
+            _fall_back_to_ollama(self, role, "AGY quota exhausted")
             return self.call_agent_ollama_fallback(role, prompt, system_prompt)
         try:
             return self.call_agy(prompt, system_prompt, role=role)
@@ -2098,8 +2168,7 @@ class AgentOrchestrator:
         except Exception as e:  # noqa: BLE001 - any agy failure falls back to Ollama; logged
             if backends.quota_exhausted(e):
                 backends.mark_backend_quota_exhausted(self, "agy")
-            log_warning(f"agy backend failed: {e}")
-            log_warning("Falling back to Ollama backend.")
+            _fall_back_to_ollama(self, role, f"agy backend failed: {e}")
             return self.call_agent_ollama_fallback(role, prompt, system_prompt)
 
     def call_agent_ollama_fallback(
@@ -2427,6 +2496,7 @@ class AgentOrchestrator:
             ]
         if not routes:
             return None
+        configured, routes = routes, _review_routes(self, role, routes)
         errors = []
         discovery_error = None
         non_discovery_failure = False
@@ -2756,12 +2826,9 @@ class AgentOrchestrator:
                 if exhausted:
                     backends.mark_backend_quota_exhausted(self, backend)
                 log_warning(f"{backend}/{model} failed: {error}; trying next route.")
-        detail = f"All configured routes failed for {role}: {'; '.join(errors)}"
-        if discovery_error is not None and not non_discovery_failure:
-            raise ModelDiscoveryError(
-                "routes", "unavailable", detail[:1200]
-            ) from discovery_error
-        raise RuntimeError(detail)
+        discovery = None if non_discovery_failure else discovery_error
+        local_refused = len(routes) < len(configured)
+        _raise_routes_failed(self, role, errors, discovery, local_refused)
 
     def validate_routed_response(
         self, role: str, response: str, response_schema: dict | None = None
@@ -2846,11 +2913,11 @@ class AgentOrchestrator:
                         raise
                     except Exception as retry_error:  # noqa: BLE001 - replaces e; logged below
                         e = retry_error
-                log_warning(f"Codex backend failed: {e}")
-                log_warning("Falling open to Ollama backend.")
+                _fall_back_to_ollama(self, role, f"Codex backend failed: {e}")
                 return self.call_agent_ollama_fallback(role, prompt, system_prompt)
         elif backend == "agy":
             if not backends.backend_available(self, "agy"):
+                _fall_back_to_ollama(self, role, "AGY quota cooldown is active")
                 return self.call_agent_ollama_fallback(role, prompt, system_prompt)
             try:
                 return self.call_agy(
@@ -2890,8 +2957,7 @@ class AgentOrchestrator:
                         e = retry_error
                 if backends.quota_exhausted(e):
                     backends.mark_backend_quota_exhausted(self, "agy")
-                log_warning(f"agy backend failed: {e}")
-                log_warning("Falling back to Ollama backend.")
+                _fall_back_to_ollama(self, role, f"agy backend failed: {e}")
                 return self.call_agent_ollama_fallback(role, prompt, system_prompt)
         elif backend == "ollama":
             return self.call_agent_ollama_fallback(role, prompt, system_prompt)
@@ -3528,6 +3594,13 @@ class AgentOrchestrator:
                 return self._step_unlocked()
             except ModelCallCancelled:
                 self.check_pause_at_step_boundary()
+                return False
+            except LocalReviewRefused as error:
+                current = self.state.get("state", "PLANNING")
+                log_warning(str(error))
+                self.pause_for_human_review(
+                    "Orchestrator", str(error), current, current
+                )
                 return False
 
     def _reload_after_step(self) -> bool:

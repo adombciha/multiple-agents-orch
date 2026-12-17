@@ -30,15 +30,20 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
     app = _review_app(tmp_path, monkeypatch)
     app.config["role_model_routes"].pop("reviewer", None)
     app.config.setdefault("role_backends", {})["reviewer"] = "codex"
-    _backends(monkeypatch, APPROVED)
+    # Without routes, only a quota error moves codex on to agy.
+    _backends(
+        monkeypatch,
+        APPROVED,
+        codex=Mock(side_effect=RuntimeError("usage limit reached")),
+    )
     warning = Mock()
     monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
 
     app.step_reviewing_code()
 
     expected = {
-        "backend": "ollama",
-        "model": "gemma4:e2b",
+        "backend": "agy",
+        "model": "auto:gemini-neon-medium",
         "configured_route": "codex",
     }
     assert _saved(app.reviewer_output_json_path)["reviewed_by"] == expected
@@ -47,7 +52,7 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
         **expected,
     }
     assert any(
-        "ollama/gemma4:e2b" in call.args[0] and "codex" in call.args[0]
+        "agy/auto:gemini-neon-medium" in call.args[0] and "codex" in call.args[0]
         for call in warning.call_args_list
     )
 
@@ -86,12 +91,12 @@ def test_fallback_record_omits_fallback_boolean_and_router_reorder_keeps_configu
 ):
     app = _review_app(tmp_path, monkeypatch)
     app.config["ollama_router_enabled"] = True
-    codex, ollama = _backends(monkeypatch, APPROVED)
+    codex, agy = _backends(monkeypatch, APPROVED)
     monkeypatch.setattr(
         "orchestrator.core.backends.route_ollama_model_with_router",
         Mock(
             side_effect=lambda _orch, _role, candidates, *_a, **_kw: (
-                ["ollama", "codex"] if "codex" in candidates else list(candidates)
+                ["agy", "codex"] if "codex" in candidates else list(candidates)
             )
         ),
     )
@@ -99,7 +104,7 @@ def test_fallback_record_omits_fallback_boolean_and_router_reorder_keeps_configu
     app.step_reviewing_code()
 
     codex.assert_not_called()
-    ollama.assert_called_once()
+    agy.assert_called_once()
     reviewed_by = _saved(app.reviewer_output_json_path)["reviewed_by"]
     assert reviewed_by == FALLBACK
     assert "fallback" not in reviewed_by
@@ -115,7 +120,7 @@ def test_architect_and_reviewer_coexist_and_failed_reviewer_keeps_architect(
     app = _review_app(tmp_path, monkeypatch, "REVIEWING_PLAN", "architect")
     app.config["role_model_routes"]["reviewer"] = [
         ["codex", "auto"],
-        ["ollama", "auto"],
+        ["agy", "agy-x"],
     ]
 
     def codex_plan(orchestrator, *args, **kwargs):
@@ -181,7 +186,7 @@ def test_non_git_confirm_without_merge_preview_includes_review_verdicts(
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"]["reviewer"] = [
         ["codex", "auto"],
-        ["ollama", "auto"],
+        ["agy", "agy-x"],
     ]
     monkeypatch.setattr(app, "consult_specialists", Mock(return_value=""))
     backends = "orchestrator.core.backends."
@@ -258,12 +263,12 @@ def test_rendered_markdown_reviews_do_not_include_reviewed_by_metadata(
     plan_md = app.plan_review_path.read_text(encoding="utf-8")
     assert plan_md == render_architect_review(plan_verdict)
     assert "reviewed_by" not in plan_md
-    assert "gemma4:e2b" not in plan_md
+    assert "agy-x" not in plan_md
 
     app.state["state"] = "REVIEWING_CODE"
     app.config["role_model_routes"]["reviewer"] = [
         ["codex", "auto"],
-        ["ollama", "auto"],
+        ["agy", "agy-x"],
     ]
     _backends(monkeypatch, APPROVED)
     app.step_reviewing_code()
@@ -271,7 +276,7 @@ def test_rendered_markdown_reviews_do_not_include_reviewed_by_metadata(
     review_md = app.reviewer_output_path.read_text(encoding="utf-8")
     assert review_md == render_code_review(APPROVED)
     assert "reviewed_by" not in review_md
-    assert "gemma4:e2b" not in review_md
+    assert "agy-x" not in review_md
 
 
 def test_is_code_review_stays_strict_and_saved_review_handles_unusable_json(
@@ -332,15 +337,15 @@ def test_agy_first_route_records_resolved_cloud_model(tmp_path, monkeypatch):
     app = _review_app(tmp_path, monkeypatch)
     app.config["role_model_routes"]["reviewer"] = [
         ["agy", "auto"],
-        ["ollama", "auto"],
+        ["codex", "auto"],
     ]
 
     def agy(orchestrator, *args, **kwargs):
         orchestrator._resolved_cloud_model = "claude-sonnet-x"
         return json.dumps(APPROVED)
 
-    monkeypatch.setattr("orchestrator.core.backends.call_agy", agy)
     _backends(monkeypatch)
+    monkeypatch.setattr("orchestrator.core.backends.call_agy", agy)
 
     app.step_reviewing_code()
 
