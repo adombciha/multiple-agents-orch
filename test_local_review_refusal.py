@@ -14,7 +14,6 @@ from orchestrator.core.backends import backend_available as real_backend_availab
 from orchestrator.core.state import AgentOrchestrator
 from test_review_verdict_source import APPROVED, _review_app
 
-PLAN_APPROVED = {"status": "APPROVED", "feedback": []}
 REVIEWS = [("reviewer", "REVIEWING_CODE"), ("architect", "REVIEWING_PLAN")]
 
 
@@ -199,8 +198,9 @@ def test_other_roles_still_fall_back_to_ollama(tmp_path, monkeypatch):
     ollama.assert_called_once()
 
 
-def test_continue_after_a_refusal_asks_codex_again(tmp_path, monkeypatch):
-    app = _app(tmp_path, monkeypatch)
+@pytest.mark.parametrize("role, state", REVIEWS)
+def test_continue_after_a_refusal_asks_codex_again(tmp_path, monkeypatch, role, state):
+    app = _app(tmp_path, monkeypatch, state, role)
     codex, ollama = _models(monkeypatch)
     _persist(app)
     app.step()
@@ -210,7 +210,7 @@ def test_continue_after_a_refusal_asks_codex_again(tmp_path, monkeypatch):
 
     assert codex.call_count == 2
     ollama.assert_not_called()
-    _assert_paused(app, "REVIEWING_CODE")
+    _assert_paused(app, state)
 
 
 def test_set_backend_ollama_then_continue_reviews_locally(tmp_path, monkeypatch):
