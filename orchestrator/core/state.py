@@ -2312,7 +2312,7 @@ class AgentOrchestrator:
             _, backend, model = delivery
             routes = self.config.get("role_model_routes", {}).get(role)
             first = routes[0] if routes else [self.get_backend(role)]
-            configured = "/".join(first)
+            configured = "/".join(map(str, first))
             source = {
                 "backend": backend,
                 "model": model,

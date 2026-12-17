@@ -98,8 +98,12 @@ def test_architect_fallback_is_named_in_plan_review_json(tmp_path, monkeypatch):
     }
 
 
-def test_first_route_verdict_names_the_resolved_cloud_model(tmp_path, monkeypatch):
+@pytest.mark.parametrize("route_model", ["auto", None])
+def test_first_route_verdict_names_the_resolved_cloud_model(
+    tmp_path, monkeypatch, route_model
+):
     app = _review_app(tmp_path, monkeypatch)
+    app.config["role_model_routes"]["reviewer"][0] = ["codex", route_model]
 
     def codex(orchestrator, *args, **kwargs):
         orchestrator._resolved_cloud_model = "gpt-x"
@@ -112,7 +116,7 @@ def test_first_route_verdict_names_the_resolved_cloud_model(tmp_path, monkeypatc
     assert _saved(app.reviewer_output_json_path)["reviewed_by"] == {
         "backend": "codex",
         "model": "gpt-x",
-        "configured_route": "codex/auto",
+        "configured_route": f"codex/{route_model}",
     }
 
 
