@@ -67,8 +67,8 @@ class ArchitectAgent(BaseAgent):
         )
         review_data = json.loads(review_json)
         review = render_architect_review(review_data)
-        self.orchestrator.plan_review_json_path.write_text(
-            json.dumps(review_data, indent=2, ensure_ascii=False), encoding="utf-8"
+        self.orchestrator.save_verdict(
+            "architect", self.orchestrator.plan_review_json_path, review_data
         )
 
         with open(self.orchestrator.plan_review_path, "w", encoding="utf-8") as f:

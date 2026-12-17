@@ -1164,6 +1164,13 @@ class AgentOrchestrator:
             files[relative] = self._delivery_file_content(path)
         return files
 
+    def _preview_state_fields(self) -> dict:
+        return {
+            "workflow_state": self.state.get("state"),
+            "state_fingerprint": self._delivery_state_fingerprint(),
+            "review_verdicts": deepcopy(self.state.get("review_verdicts", {})),
+        }
+
     def _build_delivery_preview(self, operation: str = "merge") -> dict:
         operation = operation.strip()
         if not operation:
@@ -1184,8 +1191,7 @@ class AgentOrchestrator:
                 "acceptance_revision": revision,
                 "scheduled_operation": operation,
                 "diff_stat": "No Git merge is scheduled.",
-                "workflow_state": self.state.get("state"),
-                "state_fingerprint": self._delivery_state_fingerprint(),
+                **self._preview_state_fields(),
             }
 
         source_cwd = self._delivery_workspace()
@@ -1250,8 +1256,7 @@ class AgentOrchestrator:
             "scheduled_operation": operation,
             "diff_stat": diff_stat,
             "git_status": git_status,
-            "workflow_state": self.state.get("state"),
-            "state_fingerprint": self._delivery_state_fingerprint(),
+            **self._preview_state_fields(),
         }
         revision, criteria = acceptance.preview_rows(self)
         if criteria:
@@ -2266,6 +2271,8 @@ class AgentOrchestrator:
         """Forget `role`'s last delivery so a call that fails on every route is not
         blamed on an older call's backend; return the configured backend."""
         self.state.get("delivered_backends", {}).pop(role, None)
+        self.state.get("review_verdicts", {}).pop(role, None)
+        self._last_delivery = None
         return self.get_backend(role)
 
     def _record_delivery(
@@ -2276,6 +2283,7 @@ class AgentOrchestrator:
         `continue`/`step`) and scoped by `run_id`."""
         run_id = self.state.get("run_id")
         self.state.setdefault("delivered_backends", {})[role] = [run_id, backend]
+        self._last_delivery = (role, backend, self._actual_model(backend, model))
         task_id = self.state.get("active_task_id")
         if task_id and role.startswith("developer_"):
             self.state.setdefault("task_deliveries", {})[task_id] = [
@@ -2294,6 +2302,33 @@ class AgentOrchestrator:
             return default
         run_id, backend = record
         return backend if backend and run_id == self.state.get("run_id") else default
+
+    def save_verdict(self, role: str, path: Path, data: dict) -> None:
+        """Write a review verdict, naming who gave it when a call recorded that.
+        The caller saves the state."""
+        source = {}
+        delivery = getattr(self, "_last_delivery", None)
+        if delivery and delivery[0] == role:
+            _, backend, model = delivery
+            routes = self.config.get("role_model_routes", {}).get(role)
+            first = routes[0] if routes else [self.get_backend(role)]
+            configured = "/".join(first)
+            source = {
+                "backend": backend,
+                "model": model,
+                "configured_route": configured,
+            }
+            if backend != first[0]:
+                log_warning(
+                    f"The {role} verdict came from {backend}/{model}, "
+                    f"not the configured {configured}."
+                )
+        verdict = {"status": data["status"], **source}
+        self.state.setdefault("review_verdicts", {})[role] = verdict
+        record = {**data, "reviewed_by": source} if source else data
+        path.write_text(
+            json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
         """Extract a short, non-leaking summary of the task for Ollama router decision routing."""

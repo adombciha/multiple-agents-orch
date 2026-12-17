@@ -88,6 +88,17 @@ class ReviewerAgent(BaseAgent):
             diffs.append(stdout)
         return diffs
 
+    def _saved_review(self) -> dict | None:
+        """The verdict on disk without its source, or None when it is unusable."""
+        try:
+            data = json.loads(
+                self.orchestrator.reviewer_output_json_path.read_text(encoding="utf-8")
+            )
+            data.pop("reviewed_by", None)
+            return data if is_code_review(json.dumps(data)) else None
+        except (OSError, ValueError, AttributeError, TypeError):
+            return None
+
     def step_reviewing_code(self):
         from orchestrator.core.state import (
             log_header,
@@ -133,15 +144,7 @@ class ReviewerAgent(BaseAgent):
             acceptance["matches_current_changes"]
             and self.orchestrator.state.get("state") == "REVIEWING_CODE"
         ):
-            try:
-                saved_review = self.orchestrator.reviewer_output_json_path.read_text(
-                    encoding="utf-8"
-                )
-                saved = (
-                    json.loads(saved_review) if is_code_review(saved_review) else None
-                )
-            except (OSError, ValueError):
-                saved = None
+            saved = self._saved_review()
             if (
                 saved
                 and saved["status"] == "REJECTED"
@@ -294,8 +297,8 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             )
             return
         review = render_code_review(review_data)
-        self.orchestrator.reviewer_output_json_path.write_text(
-            json.dumps(review_data, indent=2, ensure_ascii=False), encoding="utf-8"
+        self.orchestrator.save_verdict(
+            "reviewer", self.orchestrator.reviewer_output_json_path, review_data
         )
 
         with open(self.orchestrator.reviewer_output_path, "w", encoding="utf-8") as f:
