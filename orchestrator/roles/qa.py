@@ -7,7 +7,13 @@ import shlex
 import tempfile
 from pathlib import Path
 
-from orchestrator.core import acceptance, junit_report, role_memory, scoring
+from orchestrator.core import (
+    acceptance,
+    junit_report,
+    role_memory,
+    scoring,
+    verification,
+)
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.base_agent import BaseAgent
@@ -496,11 +502,10 @@ class QAAgent(BaseAgent):
         else:
             test_cmd, code, output = _run_test_command(self.orchestrator, before)
 
-        with open(self.orchestrator.test_results_path, "w", encoding="utf-8") as f:
-            f.write(f"Command: {test_cmd}\nExit Code: {code}\nOutput:\n{output}")
+        verification.record_run(
+            self.orchestrator, test_cmd, code, output, target_files, docs_only
+        )
         acceptance.record_qa(self.orchestrator, test_cmd, code, output, before=before)
-
-        log_info(f"Test exit code: {code}")
 
         if code in (126, 127):
             log_warning(

@@ -59,9 +59,9 @@
   "orchestrator/roles/developer.py::DeveloperAgent.step_developing_plan": 540,
   "orchestrator/roles/developer.py::DeveloperAgent.step_implementing": 515,
   "orchestrator/roles/manager.py::ManagerAgent._review_worker_weights": 120,
-  "orchestrator/roles/manager.py::ManagerAgent.step_completed": 110,
+  "orchestrator/roles/manager.py::ManagerAgent.step_completed": 100,
   "orchestrator/roles/manager.py::ManagerAgent.step_planning": 108,
-  "orchestrator/roles/manager.py::ManagerAgent.step_waiting_for_delivery": 152,
-  "orchestrator/roles/qa.py::QAAgent.step_testing": 391,
+  "orchestrator/roles/manager.py::ManagerAgent.step_waiting_for_delivery": 137,
+  "orchestrator/roles/qa.py::QAAgent.step_testing": 390,
   "orchestrator/roles/reviewer.py::ReviewerAgent.step_reviewing_code": 239
 }

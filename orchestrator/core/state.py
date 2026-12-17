@@ -17,7 +17,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import NoReturn
 
-from orchestrator.core import acceptance, role_memory
+from orchestrator.core import acceptance, role_memory, verification
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.core.memory_inject import system_prompt_for
@@ -1239,6 +1239,7 @@ class AgentOrchestrator:
             "workflow_state": self.state.get("state"),
             "state_fingerprint": self._delivery_state_fingerprint(),
             "review_verdicts": deepcopy(self.state.get("review_verdicts", {})),
+            "test_run": verification.test_run_summary(self),
         }
 
     def _build_delivery_preview(self, operation: str = "merge") -> dict:
