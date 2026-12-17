@@ -102,6 +102,7 @@ RESET_DROPPED_STATE_KEYS = (
     "delivered_backends",
     "task_deliveries",
     "task_first_routes",
+    "review_verdicts",
 )
 
 
