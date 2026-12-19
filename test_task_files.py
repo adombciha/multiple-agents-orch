@@ -211,8 +211,20 @@ def _directory(tmp_path, ws):
         _symlink_dir,
         _directory,
         lambda tmp_path, ws: (".ai-company/state.json", tmp_path),
+        # Another run's folder and the archive are orchestrator data too (PR #226 review).
+        lambda tmp_path, ws: (".ai-company-archive/x.json", tmp_path),
+        lambda tmp_path, ws: (".ai-company-wt-main/state.json", tmp_path),
     ],
-    ids=["dotdot", "absolute", "symlink-file", "symlink-dir", "directory", "ai-dir"],
+    ids=[
+        "dotdot",
+        "absolute",
+        "symlink-file",
+        "symlink-dir",
+        "directory",
+        "ai-dir",
+        "archive-dir",
+        "other-run-dir",
+    ],
 )
 def test_task_rejects_unsafe_targets_before_any_model_call(
     tmp_path, monkeypatch, capsys, no_git, arrange

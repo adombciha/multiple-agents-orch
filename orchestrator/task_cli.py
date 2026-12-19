@@ -105,9 +105,17 @@ def _check_targets(workspace: Path, ai_dir: Path, targets) -> list[str]:
             raise _TaskFailure(f"Unsafe --target {raw!r}: it goes through a symlink.")
         if resolved.is_dir():
             raise _TaskFailure(f"The --target {raw!r} is a directory.")
-        if resolved == protected or protected in resolved.parents:
+        # Every .ai-company* folder (this run's, other runs', the archive) holds orchestrator data.
+        in_orchestrator_dir = any(
+            part.startswith(".ai-company") for part in path.parts[:-1]
+        )
+        if (
+            in_orchestrator_dir
+            or resolved == protected
+            or protected in resolved.parents
+        ):
             raise _TaskFailure(
-                f"The --target {raw!r} is inside the orchestrator folder."
+                f"The --target {raw!r} is inside an orchestrator folder."
             )
         checked.append(str(path))
     return list(dict.fromkeys(checked))
