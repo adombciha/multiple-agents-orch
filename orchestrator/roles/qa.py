@@ -426,22 +426,47 @@ def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
     return test_cmd, code, note + output
 
 
+def render_qa_reports(qa_reports, sources) -> str:
+    """Join worker sections; end each with who answered, when one was recorded."""
+    sections = []
+    for worker_id, level, report in qa_reports:
+        section = f"## {worker_id} ({level})\n{report}"
+        source = sources.get(worker_id)
+        if source:
+            answered = "/".join(
+                part for part in (source["backend"], source["model"]) if part
+            )
+            section += (
+                f"\nAnswered by: {answered} "
+                f"(configured route: {source['configured_route']})"
+            )
+        sections.append(section)
+    return "\n\n".join(sections)
+
+
 class QAAgent(BaseAgent):
 
-    def _call_qa_model(self, level, prompt, system_prompt, validator):
+    def __init__(self, orchestrator):
+        super().__init__(orchestrator)
+        self.qa_sources: dict[str, dict] = {}
+
+    def _call_qa_model(self, worker_id, level, prompt, system_prompt, validator):
         """Return (report, None); (None, error) when routes are exhausted;
         (None, None) after pausing for a busy local resource."""
+        self.qa_sources.pop(worker_id, None)
+        self.orchestrator._last_delivery = None
         try:
-            return (
-                self.call_agent(
-                    f"qa_{level}",
-                    prompt,
-                    system_prompt,
-                    response_validator=validator,
-                    response_schema=QA_RESPONSE_SCHEMA,
-                ),
-                None,
+            report = self.call_agent(
+                f"qa_{level}",
+                prompt,
+                system_prompt,
+                response_validator=validator,
+                response_schema=QA_RESPONSE_SCHEMA,
             )
+            source = self.orchestrator.delivery_source(f"qa_{level}")
+            if source:
+                self.qa_sources[worker_id] = source
+            return report, None
         except LocalResourceBusy as error:
             self.orchestrator.pause_for_human_review(
                 "QA_RESPONSE",
@@ -654,7 +679,7 @@ class QAAgent(BaseAgent):
             )
             system_prompt += " Return only the supplied JSON schema, without Markdown."
             report, exhausted = self._call_qa_model(
-                level, qa_prompt, system_prompt, valid_json
+                worker_id, level, qa_prompt, system_prompt, valid_json
             )
             if exhausted is not None:
                 invalid_workers.append(worker_id)
@@ -683,6 +708,7 @@ class QAAgent(BaseAgent):
                     f"Invalid QA response from {worker_id}; requesting one correction."
                 )
                 report, exhausted = self._call_qa_model(
+                    worker_id,
                     level,
                     qa_prompt
                     + "\n\nYour previous response did not satisfy the QA contract. "
@@ -714,10 +740,7 @@ class QAAgent(BaseAgent):
             if not valid_report(report):
                 invalid_workers.append(worker_id)
             qa_reports.append((worker_id, level, report))
-        qa_report = "\n\n".join(
-            f"## {worker_id} ({level})\n{report}"
-            for worker_id, level, report in qa_reports
-        )
+        qa_report = render_qa_reports(qa_reports, self.qa_sources)
         if qa_reports:
             self.orchestrator.state["last_qa_level"] = max(
                 (level for _, level, _ in qa_reports),
