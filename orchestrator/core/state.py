@@ -1256,6 +1256,7 @@ class AgentOrchestrator:
             "workflow_state": self.state.get("state"),
             "state_fingerprint": self._delivery_state_fingerprint(),
             "review_verdicts": deepcopy(self.state.get("review_verdicts", {})),
+            "qa_verdicts": deepcopy(self.state.get("qa_verdicts")),
             "test_run": verification.test_run_summary(self),
             "changed_since_review": verification.changed_since_review(self),
         }
