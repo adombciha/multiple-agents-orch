@@ -17,6 +17,34 @@ from orchestrator.core.config import (
     migrate_legacy_config,
 )
 
+GUARD_PLUGIN = "multi-agents-guard"
+GUARD_SOURCE = Path(__file__).resolve().parents[2] / "plugins" / GUARD_PLUGIN
+
+
+def installed_guard_dir() -> Path:
+    """Return where `agy plugin install` installs the guard plugin."""
+    return Path.home() / ".gemini" / "config" / "plugins" / GUARD_PLUGIN
+
+
+def agy_guard_findings(config: dict) -> list[str]:
+    """Warn when agy roles are configured, agy is on PATH, and the guard plugin is absent."""
+    roles = backend_roles(config).get("agy")
+    if not roles or shutil.which("agy") is None:
+        return []
+    installed_dir = installed_guard_dir()
+    if (installed_dir / "hooks.json").is_file():
+        return []
+    prefix = (
+        f"`agy` is used by: {', '.join(roles)}, but the {GUARD_PLUGIN} agy plugin "
+        f"is not installed ({installed_dir}), so those agy calls can run commands "
+        f"and write files their task policy forbids"
+    )
+    if (GUARD_SOURCE / "hooks.json").is_file():
+        return [f"{prefix}. Install it with `agy plugin install {GUARD_SOURCE}`."]
+    return [
+        f"{prefix}, and this checkout has no plugins/{GUARD_PLUGIN} to install it from."
+    ]
+
 
 def load_config(config_path: Path | str) -> dict:
     """Read and migrate config.json in memory without writing anything."""
@@ -220,6 +248,7 @@ def check(
         for backend, roles in backend_roles(config).items()
         if shutil.which(backend) is None
     ]
+    findings.extend(agy_guard_findings(config))
     if workspace is not None:
         findings.extend(editable_install_findings(config, workspace, config_path))
     models = configured_ollama_models(config)

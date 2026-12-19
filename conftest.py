@@ -14,7 +14,7 @@ import requests.adapters
 
 import orchestrator
 from orchestrator import DEFAULT_CONFIG, AgentOrchestrator
-from orchestrator.core import backends, cloud_routing
+from orchestrator.core import backends, cloud_routing, doctor
 
 
 def write_ai_company(
@@ -92,6 +92,12 @@ def block_real_http(monkeypatch):
         raise requests.ConnectionError(f"Tests are offline; blocked {request.url}")
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse)
+
+
+@pytest.fixture(autouse=True)
+def guard_plugin_installed(monkeypatch):
+    """doctor tests must not depend on whether this machine has the agy plugin installed."""
+    monkeypatch.setattr(doctor, "installed_guard_dir", lambda: doctor.GUARD_SOURCE)
 
 
 @pytest.fixture
