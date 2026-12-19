@@ -2391,26 +2391,27 @@ class AgentOrchestrator:
         run_id, backend = record
         return backend if backend and run_id == self.state.get("run_id") else default
 
+    def delivery_source(self, role: str) -> dict:
+        """Backend and model that last answered `role` plus its first configured
+        route; {} when no answer was recorded. Warns when the backend differs."""
+        delivery = getattr(self, "_last_delivery", None)
+        if not delivery or delivery[0] != role:
+            return {}
+        _, backend, model = delivery
+        routes = self.config.get("role_model_routes", {}).get(role)
+        first = routes[0] if routes else [self.get_backend(role)]
+        configured = "/".join(map(str, first))
+        if backend != first[0]:
+            log_warning(
+                f"The {role} verdict came from {backend}/{model}, "
+                f"not the configured {configured}."
+            )
+        return {"backend": backend, "model": model, "configured_route": configured}
+
     def save_verdict(self, role: str, path: Path, data: dict) -> None:
         """Write a review verdict, naming who gave it when a call recorded that.
         The caller saves the state."""
-        source = {}
-        delivery = getattr(self, "_last_delivery", None)
-        if delivery and delivery[0] == role:
-            _, backend, model = delivery
-            routes = self.config.get("role_model_routes", {}).get(role)
-            first = routes[0] if routes else [self.get_backend(role)]
-            configured = "/".join(map(str, first))
-            source = {
-                "backend": backend,
-                "model": model,
-                "configured_route": configured,
-            }
-            if backend != first[0]:
-                log_warning(
-                    f"The {role} verdict came from {backend}/{model}, "
-                    f"not the configured {configured}."
-                )
+        source = self.delivery_source(role)
         verdict = {"status": data["status"], **source}
         self.state.setdefault("review_verdicts", {})[role] = verdict
         record = {**data, "reviewed_by": source} if source else data
