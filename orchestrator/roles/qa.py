@@ -450,6 +450,19 @@ class QAAgent(BaseAgent):
         super().__init__(orchestrator)
         self.qa_sources: dict[str, dict] = {}
 
+    def _render_and_record(self, qa_reports) -> str:
+        """Persist each worker's verdict and who gave it, then render the report."""
+        self.orchestrator.state["qa_verdicts"] = [
+            {
+                "worker": worker_id,
+                "level": level,
+                "status": qa_verdict(report),
+                **self.qa_sources.get(worker_id, {}),
+            }
+            for worker_id, level, report in qa_reports
+        ]
+        return render_qa_reports(qa_reports, self.qa_sources)
+
     def _call_qa_model(self, worker_id, level, prompt, system_prompt, validator):
         """Return (report, None); (None, error) when routes are exhausted;
         (None, None) after pausing for a busy local resource."""
@@ -489,6 +502,7 @@ class QAAgent(BaseAgent):
         )
 
         log_header("5. TESTING & VERIFICATION (QA Agent)")
+        self.orchestrator.state.pop("qa_verdicts", None)
         target_files = list(
             dict.fromkeys(
                 path
@@ -740,7 +754,7 @@ class QAAgent(BaseAgent):
             if not valid_report(report):
                 invalid_workers.append(worker_id)
             qa_reports.append((worker_id, level, report))
-        qa_report = render_qa_reports(qa_reports, self.qa_sources)
+        qa_report = self._render_and_record(qa_reports)
         if qa_reports:
             self.orchestrator.state["last_qa_level"] = max(
                 (level for _, level, _ in qa_reports),
