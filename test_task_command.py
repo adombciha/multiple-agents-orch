@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from unittest.mock import Mock
 
@@ -13,6 +14,7 @@ from conftest import write_ai_company
 from orchestrator.core.backends import InputContextExceeded
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.core.local_resources import LocalResourceBusy
+from orchestrator.core.runlock import RunLock
 from orchestrator.core.state import ModelCallCancelled
 from orchestrator.main import main
 
@@ -304,3 +306,243 @@ def test_task_reports_a_cancelled_model_call(tmp_path, monkeypatch, capsys, no_g
 
     assert code == 1
     assert _json(out)["status"] == "failed"
+
+
+def test_task_runs_while_execution_lock_is_held(tmp_path, monkeypatch, capsys, no_git):
+    _, prompt, ws = _setup(
+        tmp_path, monkeypatch, no_git, OLLAMA, ollama=Mock(return_value="reply")
+    )
+
+    with RunLock(tmp_path / ".ai-company", "run"):
+        code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    assert code == 0
+    assert _json(out)["status"] == "ok"
+    assert _json(out)["result"] == "reply"
+
+
+@pytest.mark.parametrize(
+    "routes, ollama, expected_code, expected_text",
+    [
+        ([], _forbidden("ollama"), 3, "route"),
+        (OLLAMA, Mock(side_effect=RuntimeError("boom")), 1, "boom"),
+    ],
+    ids=["no-routes", "model-failed"],
+)
+def test_task_plain_mode_sends_errors_to_stderr_and_keeps_stdout_empty(
+    tmp_path, monkeypatch, capsys, no_git, routes, ollama, expected_code, expected_text
+):
+    _, prompt, ws = _setup(tmp_path, monkeypatch, no_git, routes, ollama=ollama)
+
+    code, out, err = _run(monkeypatch, capsys, "assistant", prompt, ws)
+
+    assert code == expected_code
+    assert out == ""
+    assert expected_text in err
+
+
+def test_task_plain_mode_keeps_fallback_logs_off_stdout(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        CODEX_THEN_OLLAMA,
+        codex=Mock(side_effect=RuntimeError("codex down")),
+        ollama=Mock(return_value="reply"),
+    )
+
+    code, out, err = _run(monkeypatch, capsys, "assistant", prompt, ws)
+
+    assert (code, out) == (0, "reply\n")
+    assert "codex/auto failed" in err
+
+
+def test_task_uses_router_ranking_and_omits_system_prompt(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    seen = []
+
+    def fake_ollama(orch, prompt, system_prompt, role, model, *a, **k):
+        seen.append((prompt, system_prompt, model))
+        return "routed reply"
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        OLLAMA,
+        ollama=Mock(side_effect=fake_ollama),
+        candidates=Mock(return_value=["gemma4:e2b", "gemma4:e4b"]),
+    )
+    router = Mock(return_value=["gemma4:e4b", "gemma4:e2b"])
+    monkeypatch.setattr(BACKENDS + "route_ollama_model_with_router", router)
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 0
+    assert result["backend"] == "ollama"
+    assert result["model"] == "gemma4:e4b"
+    assert result["result"] == "routed reply"
+    assert seen == [("Say hi.", None, "gemma4:e4b")]
+    assert router.called
+
+
+def test_task_exits_1_when_local_resource_busy_happens_after_inference_attempt(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    def busy_after_attempt(orch, *a, **k):
+        orch._ollama_chat_attempts = 1
+        raise LocalResourceBusy("busy after attempt")
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        OLLAMA,
+        ollama=Mock(side_effect=busy_after_attempt),
+    )
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 1
+    assert result["status"] == "failed"
+    assert "busy after attempt" in result["reason"]
+
+
+def test_task_exits_3_when_all_configured_backends_are_unavailable(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    mocks, prompt, ws = _setup(tmp_path, monkeypatch, no_git, [["codex", "auto"]])
+    monkeypatch.setattr(BACKENDS + "backend_available", Mock(return_value=False))
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 3
+    assert result["status"] == "failed"
+    assert result["reason"]
+    mocks["call_codex"].assert_not_called()
+
+
+def test_task_honors_qa_local_only_for_qa_roles(tmp_path, monkeypatch, capsys, no_git):
+    mocks, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        [["codex", "auto"]],
+        role="qa_senior",
+        ollama=Mock(return_value="local qa reply"),
+    )
+    config_path = tmp_path / ".ai-company" / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["qa_local_only"] = True
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    code, out, _ = _run(monkeypatch, capsys, "qa_senior", prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 0
+    assert result["backend"] == "ollama"
+    assert result["result"] == "local qa reply"
+    mocks["call_codex"].assert_not_called()
+
+
+def test_task_reports_resolved_cloud_model_in_json(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    def fake_codex(orch, *a, **k):
+        orch._resolved_cloud_model = "gpt-5.3-codex"
+        return "cloud reply"
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        [["codex", "auto"]],
+        codex=Mock(side_effect=fake_codex),
+    )
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 0
+    assert result["backend"] == "codex"
+    assert result["model"] == "gpt-5.3-codex"
+    assert result["result"] == "cloud reply"
+
+
+def test_task_json_mode_keeps_multiline_unicode_reply_on_one_line(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    reply = "第一行\n第二行\n完成"
+    _, prompt, ws = _setup(
+        tmp_path, monkeypatch, no_git, OLLAMA, ollama=Mock(return_value=reply)
+    )
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    assert code == 0
+    assert _json(out)["result"] == reply
+
+
+def _no_ai_dir(tmp_path, prompt, ws):
+    shutil.rmtree(tmp_path / ".ai-company")
+    return "assistant", prompt, ws
+
+
+def _corrupt_config(tmp_path, prompt, ws):
+    (tmp_path / ".ai-company" / "config.json").write_text("{not json", encoding="utf-8")
+    return "assistant", prompt, ws
+
+
+def _non_object_config(tmp_path, prompt, ws):
+    (tmp_path / ".ai-company" / "config.json").write_text("[]", encoding="utf-8")
+    return "assistant", prompt, ws
+
+
+def _non_utf8_prompt(tmp_path, prompt, ws):
+    prompt.write_bytes(b"\xff\xfe")
+    return "assistant", prompt, ws
+
+
+def _missing_workspace(tmp_path, prompt, ws):
+    return "assistant", prompt, tmp_path / "does-not-exist"
+
+
+def _bare_developer_role(tmp_path, prompt, ws):
+    return "developer", prompt, ws
+
+
+def _middle_developer_role(tmp_path, prompt, ws):
+    return "developer_middle", prompt, ws
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        _no_ai_dir,
+        _corrupt_config,
+        _non_object_config,
+        _non_utf8_prompt,
+        _missing_workspace,
+        _bare_developer_role,
+        _middle_developer_role,
+    ],
+)
+def test_task_additional_input_and_role_errors_exit_1(
+    tmp_path, monkeypatch, capsys, no_git, arrange
+):
+    mocks, prompt, ws = _setup(tmp_path, monkeypatch, no_git, OLLAMA)
+    role, prompt, ws = arrange(tmp_path, prompt, ws)
+
+    code, out, _ = _run(monkeypatch, capsys, role, prompt, ws, "--json")
+
+    result = _json(out)
+    assert code == 1
+    assert result["status"] == "failed"
+    assert result["reason"]
+    mocks["call_ollama"].assert_not_called()
