@@ -372,3 +372,307 @@ def test_task_developer_file_task_runs_agy_in_plan_mode(
 
     assert code == 0, out
     assert seen and seen[0] != "IMPLEMENTING"
+
+
+@pytest.mark.parametrize("role", ["architect", "reviewer"])
+def test_task_file_mode_still_refuses_review_roles(
+    tmp_path, monkeypatch, capsys, no_git, role
+):
+    mocks, prompt, ws = _file_setup(
+        tmp_path, monkeypatch, no_git, NEW_README, role=role
+    )
+    before = _digests(tmp_path)
+
+    code, out, _ = _task(monkeypatch, capsys, role, prompt, ws, "README.md")
+
+    result = _json(out)
+    assert code == 1 and result["status"] == "failed"
+    assert result["files_changed"] == []
+    assert "continue" not in result["reason"]
+    assert "set-backend" not in result["reason"]
+    for name in ("call_codex", "call_agy", "call_ollama"):
+        mocks[name].assert_not_called()
+    assert _digests(tmp_path) == before
+
+
+def test_task_file_mode_allows_markdown_heading_changes(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    reply = _block("README.md", "# Renamed Title\n\nupdated body")
+    _, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, reply)
+    (ws / "README.md").write_text(
+        "# Old Title\n\n## Removed Section\n\nold body\n", encoding="utf-8"
+    )
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "README.md"
+    )
+
+    assert code == 0, out
+    assert _json(out)["files_changed"] == ["README.md"]
+    assert (ws / "README.md").read_text(
+        encoding="utf-8"
+    ) == "# Renamed Title\n\nupdated body\n"
+
+
+def test_task_file_mode_preserves_crlf_line_endings(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    reply = _edit("README.md", "old line", "new line")
+    _, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, reply)
+    (ws / "README.md").write_bytes(b"# Title\r\n\r\nold line\r\n")
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "README.md"
+    )
+
+    assert code == 0, out
+    assert (ws / "README.md").read_bytes() == b"# Title\r\n\r\nnew line\r\n"
+
+
+def test_task_file_mode_deduplicates_and_normalizes_targets(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    seen = []
+
+    def fake_ollama(orch, prompt, *a, **k):
+        seen.append(prompt)
+        return NEW_README
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        OLLAMA,
+        role="developer_junior",
+        ollama=Mock(side_effect=fake_ollama),
+    )
+    (ws / "README.md").write_text(OLD_TEXT, encoding="utf-8")
+
+    code, out, _ = _task(
+        monkeypatch,
+        capsys,
+        "developer_junior",
+        prompt,
+        ws,
+        "./README.md",
+        "README.md",
+        "./README.md",
+    )
+
+    assert code == 0, out
+    assert _json(out)["files_changed"] == ["README.md"]
+    assert "README.md, README.md" not in seen[0]
+    assert "./README.md" not in seen[0]
+
+
+def test_task_file_mode_falls_back_to_next_route_after_invalid_blocks(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    bad_reply = NEW_README + "\n" + _block("evil.py", "x = 1")
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        [["codex", "auto"], ["ollama", "auto"]],
+        role="developer_junior",
+        codex=Mock(return_value=bad_reply),
+        ollama=Mock(return_value=NEW_README),
+    )
+    (ws / "README.md").write_text(OLD_TEXT, encoding="utf-8")
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "README.md"
+    )
+
+    result = _json(out)
+    assert code == 0, out
+    assert result["backend"] == "ollama"
+    assert result["files_changed"] == ["README.md"]
+    assert (ws / "README.md").read_text(encoding="utf-8") == "# Title\n\nnew line\n"
+    assert not (ws / "evil.py").exists()
+
+
+def test_task_file_mode_rechecks_lock_after_model_call_and_writes_nothing(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    held = []
+
+    def fake_ollama(orch, *a, **k):
+        lock = RunLock(tmp_path / ".ai-company", "run")
+        lock.acquire()
+        held.append(lock)
+        return NEW_README
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        OLLAMA,
+        role="developer_junior",
+        ollama=Mock(side_effect=fake_ollama),
+    )
+    (tmp_path / "README.md").write_text(OLD_TEXT, encoding="utf-8")
+    before = (tmp_path / "README.md").read_bytes()
+
+    try:
+        code, out, _ = _task(
+            monkeypatch,
+            capsys,
+            "developer_junior",
+            prompt,
+            ws,
+            "README.md",
+            workspace=tmp_path,
+        )
+    finally:
+        for lock in held:
+            lock.release()
+
+    result = _json(out)
+    assert code == 1
+    assert "lock" in result["reason"]
+    assert result["files_changed"] == []
+    assert (tmp_path / "README.md").read_bytes() == before
+
+
+@pytest.mark.parametrize("relation", ["child", "parent"])
+def test_task_file_mode_refuses_when_lock_held_and_workspace_overlaps_project(
+    tmp_path, monkeypatch, capsys, no_git, relation
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    mocks, prompt, ws = _file_setup(project, monkeypatch, no_git, NEW_README)
+    workspace = ws if relation == "child" else tmp_path
+    (workspace / "README.md").write_text(OLD_TEXT, encoding="utf-8")
+
+    with RunLock(project / ".ai-company", "run"):
+        before = _digests(tmp_path)
+        code, out, _ = _task(
+            monkeypatch,
+            capsys,
+            "developer_junior",
+            prompt,
+            ws,
+            "README.md",
+            workspace=workspace,
+        )
+        after = _digests(tmp_path)
+
+    assert code == 1
+    assert "lock" in _json(out)["reason"]
+    mocks["call_ollama"].assert_not_called()
+    assert after == before
+
+
+def test_task_restores_by_unlinking_newly_created_target_when_later_write_raises(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    from orchestrator.roles import developer
+
+    real = developer.write_text_keeping_crlf
+    calls = []
+
+    def flaky(path, text):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(developer, "write_text_keeping_crlf", flaky)
+    reply = _block("new.md", "# N\n\nx") + "\n" + NEW_README
+    _, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, reply)
+    before = _digests(tmp_path)
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "new.md", "README.md"
+    )
+
+    result = _json(out)
+    assert len(calls) == 2
+    assert code == 1
+    assert "disk full" in result["reason"]
+    assert result["files_changed"] == []
+    assert not (ws / "new.md").exists()
+    assert _digests(tmp_path) == before
+
+
+def test_task_file_mode_creates_nested_target_and_ignores_worktree(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    reply = _block("sub/new.py", "x = 1")
+    _, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, reply)
+    worktree = tmp_path / ".ai-company" / "worktree"
+    worktree.mkdir()
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "sub/new.py"
+    )
+
+    assert code == 0, out
+    assert _json(out)["files_changed"] == ["sub/new.py"]
+    assert (ws / "sub" / "new.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert not (worktree / "sub" / "new.py").exists()
+
+
+@pytest.mark.parametrize(
+    "reply, expected_code, expected_out",
+    [
+        (NEW_README, 0, NEW_README + "\n"),
+        ("plain text without blocks", 1, ""),
+    ],
+    ids=["success", "failure"],
+)
+def test_task_file_mode_plain_output_on_success_and_failure(
+    tmp_path, monkeypatch, capsys, no_git, reply, expected_code, expected_out
+):
+    _, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, reply)
+    before = (ws / "README.md").read_bytes()
+
+    code, out, err = _run(
+        monkeypatch, capsys, "developer_junior", prompt, ws, "--target", "README.md"
+    )
+
+    assert code == expected_code
+    assert out == expected_out
+    if expected_code == 0:
+        assert (ws / "README.md").read_text(encoding="utf-8") == "# Title\n\nnew line\n"
+    else:
+        assert err.strip()
+        assert (ws / "README.md").read_bytes() == before
+
+
+def _broken_symlink(tmp_path, ws):
+    os.symlink(ws / "missing.md", ws / "broken.md")
+    return "broken.md", ws
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        lambda tmp_path, ws: ("", ws),
+        lambda tmp_path, ws: (".", ws),
+        lambda tmp_path, ws: ("./", ws),
+        _broken_symlink,
+    ],
+    ids=["empty", "dot", "dotslash", "broken-symlink"],
+)
+def test_task_rejects_empty_dot_and_broken_symlink_targets_before_model_call(
+    tmp_path, monkeypatch, capsys, no_git, arrange
+):
+    mocks, prompt, ws = _file_setup(tmp_path, monkeypatch, no_git, "unused")
+    try:
+        target, workspace = arrange(tmp_path, ws)
+    except (AttributeError, NotImplementedError, OSError):
+        pytest.skip("symlinks are unavailable")
+    before = _digests(tmp_path)
+
+    code, out, _ = _task(
+        monkeypatch, capsys, "developer_junior", prompt, ws, target, workspace=workspace
+    )
+
+    assert code == 1
+    assert _json(out)["status"] == "failed"
+    for name in ("call_codex", "call_agy", "call_ollama"):
+        mocks[name].assert_not_called()
+    assert _digests(tmp_path) == before
