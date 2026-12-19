@@ -148,3 +148,51 @@ def test_render_verdicts_handles_route_without_slash_and_slashed_model(
         "- QA qa-1 (senior): PASSED, answered by ollama/org/model:v1 "
         "(configured route: ollama/org/model:v1)"
     ) in rendered
+
+
+def test_manager_prompt_carries_the_verdict_block(tmp_path, no_git, monkeypatch):
+    app = _app(
+        tmp_path,
+        test_run=RECORDED,
+        review_verdicts={"architect": {"status": "CHANGES_REQUESTED"}},
+    )
+    prompts = _model(app, monkeypatch, {"text": "## Outcome\nDelivered."})
+
+    app.run_to_end()
+
+    assert HEADING in prompts[0]
+    assert (
+        "- Architect: CHANGES_REQUESTED, answering backend not recorded" in prompts[0]
+    )
+
+
+def test_render_verdicts_ignores_malformed_state(tmp_path, no_git):
+    app = _app(tmp_path, review_verdicts=["x"], qa_verdicts="oops")
+
+    rendered = verification.render_verdicts(app)
+
+    assert "- Architect: no verdict recorded" in rendered
+    assert "- QA: no QA round was recorded" in rendered
+
+
+def test_render_verdicts_flags_backend_differing_from_route(tmp_path, no_git):
+    app = _app(
+        tmp_path,
+        qa_verdicts=[
+            {
+                "worker": "qa-1",
+                "level": "senior",
+                "status": "FAILED",
+                "backend": "agy",
+                "model": "org/m",
+                "configured_route": "ollama/org/m",
+            }
+        ],
+    )
+
+    rendered = verification.render_verdicts(app)
+
+    assert (
+        "- QA qa-1 (senior): FAILED, answered by agy/org/m "
+        "(configured route: ollama/org/m), not the configured backend"
+    ) in rendered
