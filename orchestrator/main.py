@@ -12,7 +12,7 @@ from pathlib import Path
 
 import requests
 
-from orchestrator import brain_cli, staff_cli
+from orchestrator import brain_cli, staff_cli, task_cli
 from orchestrator.core import (
     acceptance,
     doctor,
@@ -951,6 +951,28 @@ def _add_review_parser(subparsers) -> None:
     )
 
 
+def _add_task_parser(subparsers) -> None:
+    task_parser = subparsers.add_parser(
+        "task",
+        help="Run one routed model call and print the reply (writes no state or files)",
+        description="Run one model call through the role's configured routes. The "
+        "config is read from the project in the current directory; --workspace is "
+        "the directory the cloud CLIs see, and nothing is written there. Exit "
+        "status: 0 success, 3 no model ran (the caller may use its own model), "
+        "1 any other failure.",
+    )
+    task_parser.add_argument("--role", required=True, help="Role whose routes to use")
+    task_parser.add_argument(
+        "--prompt-file", required=True, help="UTF-8 file holding the prompt"
+    )
+    task_parser.add_argument(
+        "--workspace", required=True, help="Directory the cloud CLIs run in"
+    )
+    task_parser.add_argument(
+        "--json", action="store_true", help="Print one JSON line instead of the reply"
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Multi-Agent Orchestrator CLI")
     subparsers = parser.add_subparsers(dest="command", help="Sub-commands")
@@ -1117,8 +1139,8 @@ def _build_parser() -> argparse.ArgumentParser:
     weights_set_parser.add_argument("level", choices=["senior", "middle", "junior"])
     weights_set_parser.add_argument("value", type=float)
 
-    _add_staffing_parsers(subparsers)
-    _add_brain_parsers(subparsers)
+    for add_parsers in (_add_staffing_parsers, _add_brain_parsers, _add_task_parser):
+        add_parsers(subparsers)
 
     return parser
 
@@ -1755,6 +1777,7 @@ COMMAND_HANDLERS = {
     "brain": _cmd_brain,
     "staff": _cmd_staff,
     "doctor": _cmd_doctor,
+    "task": task_cli.run_task,
 }
 
 
