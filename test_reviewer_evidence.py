@@ -8,6 +8,7 @@ import pytest
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_approve, apply_review_decision
 from orchestrator.roles.reviewer import (
+    REVIEW_AUTHORIZATION_GUIDANCE,
     REVIEW_SCHEMA,
     is_code_review,
     unquote_git_path,
@@ -736,3 +737,277 @@ def test_reviewer_skips_no_index_when_status_has_only_tracked_entries(
     assert not any("--no-index" in args for args in commands)
     assert "Untracked File Diffs:\nNone" in app.call_agent.call_args.args[1]
     assert app.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_review_specialists_with_git_diff_and_acceptance_receive_requirements_and_plan_once(
+    tmp_path, monkeypatch
+):
+    git(tmp_path, "init", "-b", "master")
+    git(tmp_path, "config", "user.name", "Offline Test")
+    git(tmp_path, "config", "user.email", "offline@example.com")
+    (tmp_path / ".gitignore").write_text(".ai-company*\nbrain.db*\n")
+    (tmp_path / "app.py").write_text("VALUE = 0\n")
+    (tmp_path / "guard.py").write_text("POLICY = 'old'\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "shared baseline")
+    baseline = git(tmp_path, "rev-parse", "HEAD")
+
+    app = AgentOrchestrator(tmp_path)
+    app.init_project()
+    worktree = app.ai_dir / "worktree"
+    git(tmp_path, "worktree", "add", "-b", "ai-feature-branch", str(worktree))
+
+    # Advance target branch so target drift is populated separately from task edits.
+    (tmp_path / "guard.py").write_text("POLICY = 'target_drift_marker'\n")
+    git(tmp_path, "add", "guard.py")
+    git(tmp_path, "commit", "-m", "later target commit")
+
+    # Task changes: one tracked modification and one untracked file.
+    (worktree / "app.py").write_text("VALUE = 42  # TASK_DIFF_MARK\n")
+    (worktree / "helper.py").write_text("HELPER = 'UNTRACKED_MARK'\n")
+
+    shot = tmp_path / "mock.png"
+    shot.write_bytes(b"PNGDATA")
+
+    requirements = "REQS_MARK keep {scope} exact.\n"
+    plan = "PLAN_MARK edit app.py for {value}.\n"
+    criteria = [{"id": "AC1", "status": "pending", "note": "CRIT_MARK {check}"}]
+    app.request_path.write_text(REQUEST, encoding="utf-8")
+    app.requirements_path.write_text(requirements, encoding="utf-8")
+    app.plan_path.write_text(plan, encoding="utf-8")
+    app.test_results_path.write_text("Exit code: 0\n10 passed", encoding="utf-8")
+    app.qa_report_path.write_text("QA_STATUS: PASSED", encoding="utf-8")
+
+    code_review_roles = (
+        "security",
+        "ra",
+        "sre",
+        "devops",
+        "uiux",
+        "uiux_visual_review",
+        "fae",
+        "integration",
+    )
+    app.state.update(
+        state="REVIEWING_CODE",
+        tasks=[{"id": "T1", "target_files": ["app.py"], "status": "completed"}],
+        visual_image_paths=[str(shot)],
+        specialists=[
+            {"role": role, "reason": f"Check {role}"} for role in code_review_roles
+        ]
+        + [{"role": "sales", "reason": "Must be skipped in code review"}],
+    )
+    app.record_implementation_approval("approve")
+
+    calls = []
+
+    def fake_call_agent(
+        role, prompt, system_prompt=None, image_paths=None, *args, **kwargs
+    ):
+        calls.append((role, prompt, image_paths))
+        if role == "reviewer":
+            return json.dumps(current_verdict["data"])
+        return f"notes from {role}"
+
+    current_verdict = {
+        "data": {
+            "status": "REJECTED",
+            "feedback": [],
+            "process_feedback": ["Resolve approval timing."],
+        }
+    }
+    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+    monkeypatch.setattr(app, "escalate_developer_backend", Mock())
+    monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
+    monkeypatch.setattr("orchestrator.roles.reviewer.scoring.record_event", Mock())
+    monkeypatch.setattr(
+        "orchestrator.roles.reviewer.acceptance_rows", lambda _app: criteria
+    )
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network")),
+    )
+
+    # First pass records an owner acceptance bound to the actual workspace snapshot.
+    app.step_reviewing_code()
+    preview = app.present_existing_changes()
+    apply_review_decision(app, "accept-existing", snapshot_id=preview["id"])
+    approval_json = json.dumps(
+        app.implementation_approval_evidence(), ensure_ascii=False
+    )
+    acceptance_json = json.dumps(
+        app.existing_changes_acceptance_evidence(), ensure_ascii=False
+    )
+
+    calls.clear()
+    current_verdict["data"] = APPROVED
+    app.step_reviewing_code()
+
+    called_roles = [role for role, _, _ in calls]
+    assert set(code_review_roles) | {"reviewer"} == set(called_roles)
+    assert "sales" not in called_roles
+
+    by_role = {role: (prompt, image_paths) for role, prompt, image_paths in calls}
+    for role in code_review_roles:
+        prompt, image_paths = by_role[role]
+        assert prompt.count("REQS_MARK") == 1, role
+        assert prompt.count("PLAN_MARK") == 1, role
+        assert "{scope}" in prompt, role
+        assert "{value}" in prompt, role
+        assert "Derived Requirements:" not in prompt, role
+        assert "Implementation Plan:" not in prompt, role
+        for expected in (
+            REQUEST,
+            approval_json,
+            acceptance_json,
+            "CRIT_MARK {check}",
+            "Recorded Per-Requirement Acceptance Evidence",
+            f"Shared Git baseline: {baseline}",
+            "TASK_DIFF_MARK",
+            "UNTRACKED_MARK",
+            "guard.py",
+        ):
+            assert expected in prompt, f"{role} missing {expected!r}"
+        assert (
+            prompt.index("Owner Acceptance of Existing Changes:")
+            < prompt.index("Use the program-validated")
+            < prompt.index("Recorded Per-Requirement Acceptance Evidence:")
+            < prompt.index(f"Shared Git baseline: {baseline}")
+        ), role
+        if role == "uiux_visual_review":
+            assert image_paths == [str(shot)]
+            assert f"[IMAGE: {shot}]" in prompt
+
+    reviewer_prompt, _ = by_role["reviewer"]
+    assert (
+        f"Derived Requirements:\n{requirements}\n\nImplementation Plan:\n{plan}"
+        "\n\nUse the program-validated"
+    ) in reviewer_prompt
+    assert approval_json in reviewer_prompt
+    assert acceptance_json in reviewer_prompt
+    assert "CRIT_MARK {check}" in reviewer_prompt
+    assert f"Shared Git baseline: {baseline}" in reviewer_prompt
+    assert "TASK_DIFF_MARK" in reviewer_prompt
+    assert "UNTRACKED_MARK" in reviewer_prompt
+    assert "guard.py" in reviewer_prompt
+    for role in code_review_roles:
+        assert f"notes from {role}" in reviewer_prompt
+    saved_notes = app.specialist_review_path.read_text(encoding="utf-8")
+    for role in code_review_roles:
+        assert f"notes from {role}" in saved_notes
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_step_reviewing_plan_specialists_keep_no_extra_context(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.request_path.write_text("Build feature X.", encoding="utf-8")
+    app.requirements_path.write_text("REQS_MARK build X.", encoding="utf-8")
+    app.plan_path.write_text("PLAN_MARK change x.py.", encoding="utf-8")
+    app.state.update(
+        state="REVIEWING_PLAN",
+        specialists=[
+            {"role": "uiux", "reason": "UI"},
+            {"role": "security", "reason": "sec"},
+        ],
+    )
+    calls = []
+
+    def fake_call_agent(role, prompt, *args, **kwargs):
+        calls.append((role, prompt))
+        if role == "architect":
+            return json.dumps({"status": "APPROVED", "feedback": []})
+        return f"plan notes from {role}"
+
+    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network")),
+    )
+
+    app.step_reviewing_plan()
+
+    prompts = dict(calls)
+    assert {"uiux", "security", "architect"} == set(prompts)
+    for role, expected_context in (
+        ("uiux", "Context:\nResearch focus: UI\n\n"),
+        ("security", "Additional Context:\nNone\n\n"),
+    ):
+        prompt = prompts[role]
+        assert prompt.count("REQS_MARK") == 1
+        assert prompt.count("PLAN_MARK") == 1
+        assert expected_context in prompt
+        assert "Owner Approval Evidence" not in prompt
+        assert "Derived Requirements:" not in prompt
+    assert "plan notes from uiux" in prompts["architect"]
+    assert "plan notes from security" in prompts["architect"]
+    assert app.state["state"] == "IMPLEMENTING"
+
+
+def test_readme_only_code_review_still_skips_specialists_and_keeps_reviewer_prompt(
+    specialist_app,
+):
+    app, calls = specialist_app
+    app.request_path.write_text("Only modify README.md.", encoding="utf-8")
+    app.requirements_path.write_text(
+        "REQS_MARK update README.md only.", encoding="utf-8"
+    )
+    app.plan_path.write_text("PLAN_MARK edit README.md.", encoding="utf-8")
+
+    app.step_reviewing_code()
+
+    assert [role for role, _ in calls] == ["reviewer"]
+    reviewer_prompt = calls[0][1]
+    assert (
+        f"Derived Requirements:\n{app.requirements_path.read_text(encoding='utf-8')}\n\n"
+        f"Implementation Plan:\n{app.plan_path.read_text(encoding='utf-8')}\n\n"
+        "Use the program-validated"
+    ) in reviewer_prompt
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+@pytest.mark.parametrize(
+    "criteria", [[], [{"id": "AC1", "status": "pending", "note": "CRIT_MARK"}]]
+)
+def test_review_context_preserves_exact_guidance_and_section_boundaries(
+    specialist_app, monkeypatch, criteria
+):
+    app, calls = specialist_app
+    monkeypatch.setattr(
+        "orchestrator.roles.reviewer.acceptance_rows", lambda _app: criteria
+    )
+    assert REVIEW_AUTHORIZATION_GUIDANCE.startswith("Use the program-validated")
+    assert REVIEW_AUTHORIZATION_GUIDANCE.endswith(
+        "adding approval statements to source.\n"
+    )
+    assert "{" not in REVIEW_AUTHORIZATION_GUIDANCE
+    assert "}" not in REVIEW_AUTHORIZATION_GUIDANCE
+
+    app.step_reviewing_code()
+
+    prompts = dict(calls)
+    expected_guidance = REVIEW_AUTHORIZATION_GUIDANCE
+    if criteria:
+        expected_guidance += (
+            "\nRecorded Per-Requirement Acceptance Evidence:\n"
+            + json.dumps(criteria, ensure_ascii=False)
+            + "\nUse the recorded results as evidence. A pending criterion alone is not a code "
+            "defect. The delivery gate handles owner verification and acceptance.\n"
+        )
+    requirements = app.requirements_path.read_text(encoding="utf-8")
+    plan = app.plan_path.read_text(encoding="utf-8")
+
+    reviewer_prompt = prompts["reviewer"]
+    assert (
+        f"\n\nDerived Requirements:\n{requirements}\n\n"
+        f"Implementation Plan:\n{plan}\n\n"
+        f"{expected_guidance}\n\nMachine Context:\n"
+    ) in reviewer_prompt
+    for role in ("uiux", "security"):
+        prompt = prompts[role]
+        assert (
+            f"\n\n{expected_guidance}\nNo git repository, changes are directly in workspace."
+        ) in prompt
+        assert "Derived Requirements:" not in prompt
+        assert "Implementation Plan:" not in prompt
