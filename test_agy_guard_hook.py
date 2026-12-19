@@ -7,11 +7,12 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
+
+ROOT = REPO_ROOT
 PLUGIN = ROOT / "plugins" / "multi-agents-guard"
 GUARD = PLUGIN / "guard.py"
 

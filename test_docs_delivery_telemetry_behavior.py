@@ -1,7 +1,6 @@
 """Check the delivery and telemetry docs against the real code."""
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,8 +8,7 @@ import pytest
 from orchestrator.core import telemetry
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.core.state import ResponseContractError
-
-REPO_ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
 
 
 def _row(first_cell, *parts):

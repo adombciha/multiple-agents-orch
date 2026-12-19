@@ -4,11 +4,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import gui
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import clear_run_state, main
 from test_workflow_e2e import git
+from tests.helpers.ai_company import write_ai_company
 
 
 @pytest.mark.parametrize("content", ["pause\n", "cancel-model\n"])

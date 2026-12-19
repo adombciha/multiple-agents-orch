@@ -5,9 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import QA_REQUEST as REQUEST
 from orchestrator.main import apply_approve, apply_review_decision, clear_run_state
 from orchestrator.roles.qa import qa_code_findings
+from tests.helpers.ai_company import QA_REQUEST as REQUEST
 
 
 @pytest.mark.parametrize("decision", ["approve", "pass"])

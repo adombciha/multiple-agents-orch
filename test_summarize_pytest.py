@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.summarize_pytest import main, summarize
+from tests.helpers.paths import REPO_ROOT
 
 
 @pytest.mark.parametrize(
@@ -175,7 +176,7 @@ def test_module_cli(tmp_path, json_mode, content, expected_code, message):
             str(path),
         ]
         + (["--json"] if json_mode else []),
-        cwd=Path(__file__).resolve().parent,
+        cwd=REPO_ROOT,
         capture_output=True,
         encoding="utf-8",
         timeout=10,

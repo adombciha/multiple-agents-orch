@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.summarize_llm_usage import main
+from tests.helpers.paths import REPO_ROOT
 
 
 class SummarizeLLMUsageTests(unittest.TestCase):
@@ -387,7 +388,7 @@ class SummarizeLLMUsageTests(unittest.TestCase):
                         "scripts.summarize_llm_usage",
                         *arguments,
                     ],
-                    cwd=Path(__file__).resolve().parent,
+                    cwd=REPO_ROOT,
                     capture_output=True,
                     encoding="utf-8",
                     timeout=10,

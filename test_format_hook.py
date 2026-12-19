@@ -3,11 +3,11 @@
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 from scripts import format_staged
+from tests.helpers.paths import REPO_ROOT
 
 
 def git(root, *args):
@@ -90,7 +90,7 @@ def test_formatter_failure_preserves_index(repo):
 
 
 def test_git_commit_invokes_hook_and_requires_restaging(repo):
-    source = Path(__file__).resolve().parent
+    source = REPO_ROOT
     (repo / ".githooks").mkdir()
     (repo / "scripts").mkdir()
     shutil.copy2(source / ".githooks" / "pre-commit", repo / ".githooks" / "pre-commit")

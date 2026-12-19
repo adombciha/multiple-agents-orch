@@ -6,10 +6,10 @@ import sys
 import pytest
 import requests
 
-from conftest import write_ai_company
 from orchestrator import main as orchestrator_main
 from orchestrator.core import doctor, ollama_endpoint
 from orchestrator.core.config import DEFAULT_CONFIG
+from tests.helpers.ai_company import write_ai_company
 
 ALL_DEFAULT_OLLAMA_MODELS = [
     "gemma4:latest",

@@ -7,9 +7,10 @@ Regenerate the baseline after intentionally shrinking functions:
 import ast
 import json
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
+
+ROOT = REPO_ROOT
 BASELINE = ROOT / "function_length_baseline.json"
 MAX_LINES = 50
 
@@ -43,6 +44,9 @@ def oversized() -> dict[str, int]:
 def test_functions_do_not_grow_past_baseline():
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     current = oversized()
+    assert set(baseline) & set(
+        current
+    ), f"Ratchet scanned no baseline functions under {ROOT / 'orchestrator'}"
 
     grown = {
         key: f"{baseline[key]} -> {size}"

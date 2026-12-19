@@ -1,12 +1,12 @@
 import argparse
 import re
 import shlex
-from pathlib import Path
 
 from orchestrator.main import _build_parser
+from tests.helpers.paths import REPO_ROOT
 from verify_alignment import CLI_TABLE_ROW
 
-ROOT = Path(__file__).resolve().parent
+ROOT = REPO_ROOT
 SUBCOMMANDS_WITHOUT_TABLE_ROW = frozenset(
     {"set-ollama-url", "weights", "roster", "vendors", "brain"}
 )

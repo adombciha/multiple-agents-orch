@@ -3,7 +3,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import backends, telemetry
 from orchestrator.core.state import (
@@ -13,6 +12,7 @@ from orchestrator.core.state import (
 )
 from orchestrator.roles.base_agent import is_strict_json_response
 from orchestrator.roles.manager import SALES_SELECTION_SCHEMA
+from tests.helpers.ai_company import write_ai_company
 
 _DIAGNOSTIC = ".ai-company/diagnostics/agy-contract-"
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 import requests
 
-from conftest import write_ai_company
 from orchestrator.core import doctor
 from test_doctor import ALL_DEFAULT_OLLAMA_MODELS, run_doctor_cli, tags_response
+from tests.helpers.ai_company import write_ai_company
 
 
 @pytest.fixture(autouse=True)

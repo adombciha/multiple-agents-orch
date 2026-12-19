@@ -8,7 +8,6 @@ import sys
 import threading
 import time
 from contextlib import nullcontext
-from pathlib import Path
 
 import pytest
 
@@ -17,9 +16,10 @@ from orchestrator.core.local_resources import (
     foreground_slot,
     supervise_worker,
 )
+from tests.helpers.paths import REPO_ROOT
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX flock coordination")
-ROOT = Path(__file__).resolve().parent
+ROOT = REPO_ROOT
 WORKER = """
 import json, os, signal, sys, time
 path, delay = sys.argv[1], float(sys.argv[2])

@@ -5,9 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.roles import manager
+from tests.helpers.ai_company import write_ai_company
 
 REQUIREMENTS = json.dumps(
     {

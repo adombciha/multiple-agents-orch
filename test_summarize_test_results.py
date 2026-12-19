@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.summarize_test_results import main
+from tests.helpers.paths import REPO_ROOT
 
 
 def write_record(tmp_path, text):
@@ -193,7 +194,7 @@ def test_module_cli_json(tmp_path):
             str(path),
             "--json",
         ],
-        cwd=Path(__file__).resolve().parent,
+        cwd=REPO_ROOT,
         capture_output=True,
         encoding="utf-8",
         timeout=10,
@@ -345,7 +346,7 @@ def test_module_cli(tmp_path, text, expected_code, expected_output):
             "--file",
             str(path),
         ],
-        cwd=Path(__file__).resolve().parent,
+        cwd=REPO_ROOT,
         capture_output=True,
         encoding="utf-8",
         timeout=10,

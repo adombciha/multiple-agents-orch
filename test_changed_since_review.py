@@ -8,11 +8,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator, main
 from orchestrator.core import role_memory, verification
 from test_untracked_symlink_dir_evidence import require_symlinks
 from test_workflow_e2e import git
+from tests.helpers.ai_company import write_ai_company
 
 APPROVED = {"status": "APPROVED", "feedback": [], "process_feedback": []}
 REJECTED = {"status": "REJECTED", "feedback": ["fix it"], "process_feedback": []}

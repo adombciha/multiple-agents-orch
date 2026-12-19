@@ -450,7 +450,7 @@ def test_cli_reject_without_worktree_mode_keeps_request_and_refuses_orphan_dir(
 ):
     import sys
 
-    from conftest import write_ai_company
+    from tests.helpers.ai_company import write_ai_company
 
     write_ai_company(
         tmp_path,

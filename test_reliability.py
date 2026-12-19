@@ -4,12 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import gui
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_review_decision, clear_run_state
 from orchestrator.roles.qa import qa_verdict
 from test_gui import make_handler, make_service, start_worker_inline
+from tests.helpers.ai_company import write_ai_company
 
 
 @pytest.mark.parametrize(

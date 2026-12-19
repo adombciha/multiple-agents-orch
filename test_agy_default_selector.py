@@ -6,10 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import DEFAULT_CONFIG, AgentOrchestrator
 from orchestrator.core import backends, cloud_routing
 from orchestrator.core.config import migrate_legacy_config
+from tests.helpers.ai_company import write_ai_company
 
 RETIRED = "auto:gemini-flash-medium"
 CURRENT = "auto:gemini-neon-medium"
