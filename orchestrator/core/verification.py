@@ -100,6 +100,47 @@ def render_test_run(app) -> str:
     return heading + "\n".join(lines)
 
 
+def _answered_by(verdict: dict) -> str:
+    answered = "/".join(p for p in (verdict.get("backend"), verdict.get("model")) if p)
+    if not answered:
+        return "answering backend not recorded"
+    route = verdict.get("configured_route") or ""
+    text = f"answered by {answered} (configured route: {route})"
+    if route.split("/", 1)[0] != verdict.get("backend"):
+        text += ", not the configured backend"
+    return text
+
+
+def render_verdicts(app) -> str:
+    """Markdown block naming each recorded verdict and who gave it."""
+    heading = "## Verdicts (recorded by the orchestrator)\n\n"
+    raw_reviews = app.state.get("review_verdicts")
+    reviews = raw_reviews if isinstance(raw_reviews, dict) else {}
+    lines = []
+    for role, label in (("architect", "Architect"), ("reviewer", "Reviewer")):
+        verdict = reviews.get(role)
+        lines.append(
+            f"- {label}: {verdict.get('status')}, {_answered_by(verdict)}"
+            if isinstance(verdict, dict) and verdict
+            else f"- {label}: no verdict recorded"
+        )
+    raw_qa = app.state.get("qa_verdicts")
+    qa = [v for v in raw_qa if isinstance(v, dict)] if isinstance(raw_qa, list) else []
+    if not qa:
+        lines.append("- QA: no QA round was recorded")
+    for v in qa:
+        status = v.get("status") or "no valid verdict"
+        lines.append(
+            f"- QA {v.get('worker')} ({v.get('level')}): {status}, {_answered_by(v)}"
+        )
+    return heading + "\n".join(lines)
+
+
+def render_recorded_evidence(app) -> str:
+    """Test run and verdict blocks the program appends to the final report."""
+    return render_test_run(app) + "\n\n" + render_verdicts(app)
+
+
 def _git_entry(path: Path) -> str | None:
     """Git's view of a file: mode and content hash, or None when there is no file."""
     if path.is_symlink():
