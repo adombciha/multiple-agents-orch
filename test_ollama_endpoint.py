@@ -11,10 +11,10 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import backends, gpt, ollama_endpoint, telemetry
 from orchestrator.core.config import DEFAULT_CONFIG
+from tests.helpers.ai_company import write_ai_company
 
 
 @pytest.fixture

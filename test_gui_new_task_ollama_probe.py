@@ -3,11 +3,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import gui
 from orchestrator import main as cli
 from orchestrator.core import ollama_endpoint, roster
 from orchestrator.main import AgentOrchestrator
+from tests.helpers.ai_company import write_ai_company
 
 
 def _gui_new_task(app, task="task"):

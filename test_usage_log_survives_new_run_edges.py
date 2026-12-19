@@ -11,9 +11,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator, gui, main
 from orchestrator.core import telemetry
+from tests.helpers.ai_company import write_ai_company
 
 
 def _seed_artifacts(

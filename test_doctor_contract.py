@@ -8,7 +8,6 @@ import pytest
 import requests
 
 import orchestrator
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import doctor, ollama_endpoint
 from orchestrator.core.config import DEFAULT_CONFIG
@@ -18,6 +17,7 @@ from test_doctor import (
     run_doctor_cli,
     tags_response,
 )
+from tests.helpers.ai_company import write_ai_company
 
 URL = "http://localhost:11434"
 

@@ -1,10 +1,9 @@
 """Check the documented re-plan step against the docs and the real code."""
 
-from pathlib import Path
-
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
+
 STAGES = {"IMPLEMENTING", "TESTING", "REVIEWING_CODE"}
 
 

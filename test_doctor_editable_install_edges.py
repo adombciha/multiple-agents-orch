@@ -7,13 +7,13 @@ from unittest.mock import Mock
 import pytest
 
 import orchestrator
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import doctor
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.roles import qa
 from test_doctor import ALL_DEFAULT_OLLAMA_MODELS, _mock_healthy, run_doctor_cli
 from test_doctor_editable_install import make_pth
+from tests.helpers.ai_company import write_ai_company
 
 PTH = "__editable__.pkg-0.1.0.pth"
 

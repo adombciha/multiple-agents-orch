@@ -8,11 +8,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.gui import GuiService
 from orchestrator.main import _deliver_waiting_workflow, apply_continue, clear_run_state
 from test_orchestrator import _init_gui_delivery_git_repo
+from tests.helpers.ai_company import write_ai_company
 
 UNCONFIRMED = {"require_delivery_confirmation": False}
 ARTIFACTS = ("final_report_path", "meeting_memory_path")

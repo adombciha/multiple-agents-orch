@@ -17,6 +17,7 @@ from unittest import mock
 
 from orchestrator.core import state
 from scripts import check_ollama_models as diagnostic
+from tests.helpers.paths import REPO_ROOT
 
 URL = "http://localhost:11434"
 REQUESTS = diagnostic.backends.requests
@@ -694,7 +695,7 @@ class CheckOllamaModelsImportTests(unittest.TestCase):
             """)
         result = subprocess.run(
             [sys.executable, "-B", "-c", script],
-            cwd=Path(__file__).resolve().parent,
+            cwd=REPO_ROOT,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True,
             text=True,

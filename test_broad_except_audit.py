@@ -54,7 +54,7 @@ def test_run_loop_pause_names_exceptions_without_message(
 
 
 def test_missing_git_binary_means_no_git(tmp_path, monkeypatch):
-    from conftest import write_ai_company
+    from tests.helpers.ai_company import write_ai_company
 
     write_ai_company(tmp_path)
     monkeypatch.setattr(
@@ -65,7 +65,7 @@ def test_missing_git_binary_means_no_git(tmp_path, monkeypatch):
 
 
 def test_git_detection_does_not_hide_programming_errors(tmp_path, monkeypatch):
-    from conftest import write_ai_company
+    from tests.helpers.ai_company import write_ai_company
 
     write_ai_company(tmp_path)
     monkeypatch.setattr(

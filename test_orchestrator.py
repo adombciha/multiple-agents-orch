@@ -20,7 +20,6 @@ import requests
 
 import orchestrator
 import orchestrator.main as orchestrator_main
-from conftest import write_ai_company
 from orchestrator import DEFAULT_CONFIG, AgentOrchestrator
 from orchestrator.core import backends, brain, cloud_routing, gpt, roster, scoring
 from orchestrator.core import delivery as delivery_module
@@ -38,6 +37,8 @@ from orchestrator.roles.manager import (
     is_requirements_json_response,
     render_requirements,
 )
+from tests.helpers.ai_company import write_ai_company
+from tests.helpers.paths import REPO_ROOT
 
 # Taken at import time: the no_git fixture replaces subprocess.run globally.
 REAL_SUBPROCESS_RUN = subprocess.run
@@ -7747,14 +7748,14 @@ def test_cli_rejects_concurrent_writer_without_changing_state(
     "entry",
     [
         ["-m", "orchestrator.main"],
-        [str(Path(__file__).resolve().parent / "orchestrator.py")],
+        [str(REPO_ROOT / "orchestrator.py")],
     ],
     ids=["module", "script"],
 )
 def test_cli_entry_points_exit_1_when_command_fails(initialized_orchestrator, entry):
     app = initialized_orchestrator
     before = app.state_path.read_text(encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent)}
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
 
     with RunLock(app.ai_dir, "continue"):
         result = REAL_SUBPROCESS_RUN(
@@ -7785,7 +7786,7 @@ def test_cli_refusals_exit_1(tmp_path, no_git, argv, state, message):
         write_ai_company(tmp_path, state_overrides={"state": state})
     state_path = tmp_path / ".ai-company" / "state.json"
     before = state_path.read_bytes() if state else None
-    root = Path(__file__).resolve().parent
+    root = REPO_ROOT
 
     result = REAL_SUBPROCESS_RUN(
         [sys.executable, str(root / "orchestrator.py"), *argv],
@@ -7839,7 +7840,7 @@ def test_locked_handlers_return_1_when_not_initialized(tmp_path, monkeypatch, ar
     ids=["status", "roster", "vendors", "weights", "brain"],
 )
 def test_unlocked_commands_exit_1_when_not_initialized(tmp_path, argv, message):
-    root = Path(__file__).resolve().parent
+    root = REPO_ROOT
 
     result = REAL_SUBPROCESS_RUN(
         [sys.executable, str(root / "orchestrator.py"), *argv],
@@ -7893,7 +7894,7 @@ def test_module_entry_point_refusals_exit_1(tmp_path, argv, snapshot, message):
         (tmp_path / ".ai-company" / "status.json").write_text(
             snapshot, encoding="utf-8"
         )
-    root = Path(__file__).resolve().parent
+    root = REPO_ROOT
 
     result = REAL_SUBPROCESS_RUN(
         [sys.executable, "-m", "orchestrator.main", *argv],
@@ -8041,7 +8042,7 @@ def test_module_entry_point_exits_1_on_refusal_and_uninitialized(
         write_ai_company(tmp_path, state_overrides={"state": state})
     state_path = tmp_path / ".ai-company" / "state.json"
     before = state_path.read_bytes() if state else None
-    root = Path(__file__).resolve().parent
+    root = REPO_ROOT
 
     result = REAL_SUBPROCESS_RUN(
         [sys.executable, "-m", "orchestrator.main", *argv],

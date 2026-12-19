@@ -1,9 +1,7 @@
 import re
-from pathlib import Path
 
 from orchestrator.core.config import DEFAULT_CONFIG
-
-REPO_ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
 
 
 def test_readme_documents_max_plan_escalations():

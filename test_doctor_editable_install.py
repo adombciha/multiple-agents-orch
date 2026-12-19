@@ -8,10 +8,10 @@ import pytest
 import requests
 
 import orchestrator
-from conftest import write_ai_company
 from orchestrator.core import doctor
 from orchestrator.core.config import DEFAULT_CONFIG
 from test_doctor import _mock_healthy, run_doctor_cli
+from tests.helpers.ai_company import write_ai_company
 
 
 def make_pth(venv_root: Path, name: str, text: str | bytes) -> Path:

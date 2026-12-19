@@ -4,10 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import gui
 from orchestrator import main as orchestrator_main
 from orchestrator.core.state import AgentOrchestrator
+from tests.helpers.ai_company import write_ai_company
 
 
 def saved_state(workspace):

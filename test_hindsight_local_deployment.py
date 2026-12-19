@@ -11,9 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.paths import REPO_ROOT
+
 
 def load_script(name):
-    path = Path(__file__).parent / "scripts" / f"{name}.py"
+    path = REPO_ROOT / "scripts" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -45,9 +47,7 @@ def test_payload_keeps_private_settings_and_limits_local_worker():
             "RestartPolicy": {"Name": "unless-stopped"},
         },
     }
-    result = module.replacement_payload(
-        original, Path(__file__).parent, Path("/tmp/shared-locks")
-    )
+    result = module.replacement_payload(original, REPO_ROOT, Path("/tmp/shared-locks"))
     environment = dict(value.split("=", 1) for value in result["Env"])
     assert result["Image"] == "sha256:pinned"
     assert result["User"] == "hindsight"
@@ -289,7 +289,7 @@ time.sleep(30)
         import ctypes, importlib.util, os, pathlib, signal, subprocess, sys, threading, time
         ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)
         root = pathlib.Path({str(tmp_path)!r})
-        spec = importlib.util.spec_from_file_location('entry', {str(Path(__file__).parent / 'scripts/hindsight_local_entrypoint.py')!r})
+        spec = importlib.util.spec_from_file_location('entry', {str(REPO_ROOT / 'scripts/hindsight_local_entrypoint.py')!r})
         entry = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(entry)
         real_popen = subprocess.Popen

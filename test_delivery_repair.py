@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import sys
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -18,6 +17,7 @@ from orchestrator.core.state import (
 )
 from test_format_hook import fake_formatter
 from test_workflow_e2e import git
+from tests.helpers.paths import REPO_ROOT
 
 
 @pytest.fixture
@@ -160,7 +160,7 @@ def install_delivery_hook(app, monkeypatch):
     root = app.workspace
     (root / "scripts").mkdir()
     shutil.copy2(
-        Path(__file__).parent / "scripts/format_staged.py",
+        REPO_ROOT / "scripts/format_staged.py",
         root / "scripts/format_staged.py",
     )
     hooks = root / ".githooks"

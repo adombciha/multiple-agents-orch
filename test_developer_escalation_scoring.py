@@ -7,10 +7,10 @@ from unittest.mock import Mock
 
 import requests.adapters
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import backends, ollama_endpoint
 from orchestrator.roles.developer import DeveloperAgent
+from tests.helpers.ai_company import write_ai_company
 
 
 def _spy_offline_http(monkeypatch):

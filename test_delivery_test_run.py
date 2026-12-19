@@ -7,13 +7,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator import AgentOrchestrator
 from orchestrator.core import acceptance, backends, junit_report, verification
 from orchestrator.core.state import ResponseContractError
 from orchestrator.main import _deliver_waiting_workflow, apply_continue, clear_run_state
 from orchestrator.roles.manager import _require_report
 from test_workflow_e2e import git
+from tests.helpers.ai_company import write_ai_company
 
 UNCONFIRMED = {"require_delivery_confirmation": False}
 XML = """<testsuites><testsuite>

@@ -1,5 +1,4 @@
-from pathlib import Path
-
+from tests.helpers.paths import REPO_ROOT
 from verify_alignment import READMES, check_readmes
 
 
@@ -60,4 +59,4 @@ def test_readme_validation_requires_same_cli_table_commands(tmp_path):
 
 
 def test_repository_readmes_pass_alignment():
-    assert check_readmes(Path(__file__).resolve().parent) == []
+    assert check_readmes(REPO_ROOT) == []

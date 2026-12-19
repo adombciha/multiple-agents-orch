@@ -10,13 +10,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from conftest import write_ai_company
 from orchestrator.core.backends import InputContextExceeded
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.core.runlock import RunLock
 from orchestrator.core.state import ModelCallCancelled
 from orchestrator.main import main
+from tests.helpers.ai_company import write_ai_company
 
 BACKENDS = "orchestrator.core.backends."
 OLLAMA = [["ollama", "auto"]]

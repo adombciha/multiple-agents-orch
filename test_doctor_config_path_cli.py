@@ -7,9 +7,9 @@ from unittest.mock import Mock
 import pytest
 
 import orchestrator
-from conftest import write_ai_company
 from orchestrator.core import doctor
 from test_doctor import ALL_DEFAULT_OLLAMA_MODELS, run_doctor_cli, tags_response
+from tests.helpers.ai_company import write_ai_company
 
 
 @pytest.mark.parametrize(

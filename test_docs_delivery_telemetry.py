@@ -1,10 +1,8 @@
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 from orchestrator.core import telemetry
-
-REPO_ROOT = Path(__file__).resolve().parent
+from tests.helpers.paths import REPO_ROOT
 
 
 def test_workflow_fsm_documents_delivery_confirmation_opt_out():
