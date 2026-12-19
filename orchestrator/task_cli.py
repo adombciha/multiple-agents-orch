@@ -1,8 +1,15 @@
-"""The `task` command: one routed, text-only model call for an external pipeline.
+"""The `task` command: one routed model call for an external pipeline.
 
 It runs the configured routes through the same router as the workflow
 (`call_role_model_routes`) and prints the reply. It reads the project config but
 creates or changes no state, config, status, usage log, role memory or score (#222).
+
+Without `--target` the call is text only and changes no file. With `--target` (a
+relative file, repeatable) the reply must hold `FILE_START` / `FILE_EDIT_START`
+blocks for those files only. Every block is validated by a dry run, inside the
+router's contract retry, before anything is written; if the real write then fails
+the targets are restored from byte backups. Known limit: parent directories that
+the write created for a new target are not removed on restore.
 """
 
 from __future__ import annotations
@@ -10,15 +17,18 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from orchestrator.core import doctor
 from orchestrator.core.backends import InputContextExceeded
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.core.local_resources import LocalResourceBusy
+from orchestrator.core.runlock import RunLock
 from orchestrator.core.state import (
     REVIEW_ROLES,
     ModelCallCancelled,
+    ResponseContractError,
     describe_error,
     log_error,
 )
@@ -60,11 +70,9 @@ def _read_prompt(path: str) -> str:
     return prompt
 
 
-def _check_role(role: str, config: dict) -> None:
-    if role.startswith("developer"):
-        raise _TaskFailure(
-            "task does not write files yet; developer roles answer with file blocks."
-        )
+def _check_role(role: str, config: dict, has_targets: bool) -> None:
+    if role.startswith("developer") and not has_targets:
+        raise _TaskFailure("developer roles change files: pass --target")
     if role in REVIEW_ROLES:
         raise _TaskFailure(
             "architect and reviewer never accept a local answer and pause for the "
@@ -83,16 +91,61 @@ def _counts_as_inference(error) -> bool:
     return True
 
 
-def _prepare(orchestrator, args) -> tuple[str, list[str]]:
+def _check_targets(workspace: Path, ai_dir: Path, targets) -> list[str]:
+    """Normalized, deduplicated targets; each must be a safe file path in `workspace`."""
+    protected = ai_dir.resolve()
+    checked = []
+    for raw in targets:
+        path = Path(raw)
+        if path.is_absolute() or ".." in path.parts or not path.parts:
+            raise _TaskFailure(f"Unsafe --target {raw!r}: use a relative path.")
+        full = workspace / path
+        resolved = full.resolve()
+        if resolved != full:
+            raise _TaskFailure(f"Unsafe --target {raw!r}: it goes through a symlink.")
+        if resolved.is_dir():
+            raise _TaskFailure(f"The --target {raw!r} is a directory.")
+        if resolved == protected or protected in resolved.parents:
+            raise _TaskFailure(
+                f"The --target {raw!r} is inside the orchestrator folder."
+            )
+        checked.append(str(path))
+    return list(dict.fromkeys(checked))
+
+
+def _refuse_if_locked(workspace: Path, project: Path, ai_dir: Path) -> None:
+    overlaps = (
+        workspace == project
+        or project in workspace.parents
+        or workspace in project.parents
+    )
+    if overlaps and RunLock.read_holder(ai_dir) is not None:
+        raise _TaskFailure(
+            "A workflow run holds the execution lock and --workspace overlaps the "
+            "project; file changes would collide with it."
+        )
+
+
+def _prepare(orchestrator, args) -> tuple[str, list[str], list[str], Callable]:
     """Validate the input and make `orchestrator` a stateless one-call runner.
 
-    Returns the prompt and the list that collects the backends that ran a model."""
+    Returns the prompt, the list that collects the backends that ran a model, the
+    checked targets and a guard that refuses file changes while a workflow collides."""
     config = _load_config(orchestrator)
     workspace = Path(args.workspace).resolve()
     if not workspace.is_dir():
         raise _TaskFailure(f"The workspace {args.workspace} is not a directory.")
     prompt = _read_prompt(args.prompt_file)
-    _check_role(args.role, config)
+    raw_targets = args.target or []
+    _check_role(args.role, config, bool(raw_targets))
+    project, ai_dir = orchestrator.workspace.resolve(), orchestrator.ai_dir
+    targets = _check_targets(workspace, ai_dir, raw_targets)
+
+    def guard() -> None:
+        if targets:
+            _refuse_if_locked(workspace, project, ai_dir)
+
+    guard()
 
     ran: list[str] = []
 
@@ -113,7 +166,7 @@ def _prepare(orchestrator, args) -> tuple[str, list[str]]:
     orchestrator.shows_local_model_activity = False
     orchestrator._last_delivery = None
     orchestrator._record_usage = recorder
-    return prompt, ran
+    return prompt, ran, targets, guard
 
 
 def _run(orchestrator, role: str, prompt: str) -> tuple[str, str, str | None]:
@@ -124,6 +177,84 @@ def _run(orchestrator, role: str, prompt: str) -> tuple[str, str, str | None]:
         raise _TaskFailure(f"No model route is configured for {role}.", NO_MODEL_RAN)
     _, backend, model = orchestrator._last_delivery
     return result, backend, model
+
+
+def _file_prompt(prompt: str, targets: list[str]) -> str:
+    return (
+        f"{prompt}\n\nReturn the changes only as file blocks, only for these files: "
+        f"{', '.join(targets)}.\n"
+        "Whole file: [FILE_START: path] ... [FILE_END: path]\n"
+        "Edit: [FILE_EDIT_START: path], then [OLD] with text copied exactly once "
+        "from the current file, then [NEW] with its replacement, then "
+        "[FILE_EDIT_END: path]\n"
+        "Do not edit files directly."
+    )
+
+
+def _block_validator(orchestrator, targets: list[str]):
+    def validate(reply: str) -> bool:
+        errors: list[str] = []
+        files = orchestrator.parse_and_write_files(
+            reply,
+            targets,
+            dry_run=True,
+            allow_markdown_heading_changes=True,
+            validation_errors=errors,
+        )
+        if errors or not files:
+            raise ResponseContractError(
+                "; ".join(errors) or "The reply has no file blocks for the targets."
+            )
+        return True
+
+    return validate
+
+
+def _restore(workspace: Path, originals: dict[str, bytes | None]) -> None:
+    for name, data in originals.items():
+        path = workspace / name
+        if data is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(data)
+
+
+def _write_or_restore(orchestrator, reply: str, targets: list[str]) -> list[str]:
+    workspace = orchestrator.workspace
+    originals = {
+        name: (workspace / name).read_bytes() if (workspace / name).is_file() else None
+        for name in targets
+    }
+    errors: list[str] = []
+    try:
+        written = orchestrator.parse_and_write_files(
+            reply,
+            targets,
+            allow_markdown_heading_changes=True,
+            validation_errors=errors,
+        )
+    except BaseException:
+        _restore(workspace, originals)
+        raise
+    if errors or not written:
+        _restore(workspace, originals)
+        raise _TaskFailure(
+            "; ".join(errors) or "The reply wrote no file; the targets were restored."
+        )
+    return written
+
+
+def _run_files(orchestrator, role, prompt, targets, guard):
+    result = orchestrator.call_role_model_routes(
+        role,
+        _file_prompt(prompt, targets),
+        response_validator=_block_validator(orchestrator, targets),
+    )
+    if result is None:
+        raise _TaskFailure(f"No model route is configured for {role}.", NO_MODEL_RAN)
+    _, backend, model = orchestrator._last_delivery
+    guard()  # a workflow may have started during the model call
+    return result, backend, model, _write_or_restore(orchestrator, result, targets)
 
 
 def _report(payload: dict, as_json: bool) -> None:
@@ -150,8 +281,14 @@ def run_task(orchestrator, args) -> int:
     # Every log line goes to stderr so stdout carries only the answer.
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            prompt, ran = _prepare(orchestrator, args)
-            result, backend, model = _run(orchestrator, args.role, prompt)
+            prompt, ran, targets, guard = _prepare(orchestrator, args)
+            if targets:
+                result, backend, model, written = _run_files(
+                    orchestrator, args.role, prompt, targets, guard
+                )
+                payload["files_changed"] = written
+            else:
+                result, backend, model = _run(orchestrator, args.role, prompt)
             payload.update(
                 status="ok", backend=backend, model=model, result=result, reason=None
             )

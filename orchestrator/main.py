@@ -954,10 +954,12 @@ def _add_review_parser(subparsers) -> None:
 def _add_task_parser(subparsers) -> None:
     task_parser = subparsers.add_parser(
         "task",
-        help="Run one routed model call and print the reply (writes no state or files)",
+        help="Run one routed model call and print the reply (writes no state; "
+        "files change only under --target)",
         description="Run one model call through the role's configured routes. The "
         "config is read from the project in the current directory; --workspace is "
-        "the directory the cloud CLIs see, and nothing is written there. Exit "
+        "the directory the cloud CLIs see, and files there change only for the "
+        "--target files. Exit "
         "status: 0 success, 3 no model ran (the caller may use its own model), "
         "1 any other failure.",
     )
@@ -967,6 +969,13 @@ def _add_task_parser(subparsers) -> None:
     )
     task_parser.add_argument(
         "--workspace", required=True, help="Directory the cloud CLIs run in"
+    )
+    task_parser.add_argument(
+        "--target",
+        action="append",
+        default=None,
+        help="Relative file the reply may write; repeatable. Without it the task is "
+        "text only",
     )
     task_parser.add_argument(
         "--json", action="store_true", help="Print one JSON line instead of the reply"
