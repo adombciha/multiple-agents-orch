@@ -1268,6 +1268,47 @@ class DeveloperAgent(BaseAgent):
             "Developer", error, "IMPLEMENTING", "IMPLEMENTING"
         )
 
+    def _handle_route_failure(self, task: dict, error: RuntimeError) -> None:
+        """Every route failed; an input that fit none of them costs no retry."""
+        from orchestrator.core import backends
+        from orchestrator.core.state import log_warning
+
+        if not isinstance(error, backends.InputContextExceeded):
+            self.retry_task_or_pause(task, str(error))
+            return
+        # No model ran, so none of retry_task_or_pause's bookkeeping applies:
+        # no score, vendor hire, error lesson, signature, revision or last_error.
+        state = self.orchestrator.state
+        role = state.get("last_developer_role", "developer_senior")
+        current = backends._effective_developer_role(self.orchestrator, role)
+        promoted = backends.NEXT_DEVELOPER_ROLE.get(current)
+        if promoted is None:
+            self.orchestrator.pause_for_human_review(
+                "Developer",
+                f"Task {task['id']} does not fit the context of any {current} "
+                f"route; no model ran. {error} Shorten or split the task, raise "
+                f"ollama_num_ctx within hardware limits, or give {current} a "
+                "route with a larger context, then continue.",
+                "IMPLEMENTING",
+                "IMPLEMENTING",
+            )
+            return
+        promotions = state.setdefault("task_developer_promotions", {})
+        promotions.setdefault(task["id"], {})[role] = promoted
+        task.setdefault("context_promotions", []).append(
+            {"from": current, "to": promoted, "reason": str(error)[:1200]}
+        )
+        log_warning(
+            f"Task {task['id']}: input does not fit any {current} route "
+            f"({str(error)[:300]}); promoted to {promoted} without a score or "
+            "revision cost."
+        )
+        state["state"] = "IMPLEMENTING"
+        self.orchestrator.save_state()
+        self.orchestrator.action_items_path.write_text(
+            json.dumps(state["tasks"], indent=2), encoding="utf-8"
+        )
+
     def _record_task_completed(
         self, task: dict, effective_role: str, backend: str
     ) -> None:
@@ -1747,7 +1788,7 @@ class DeveloperAgent(BaseAgent):
                 )
                 return
             except RuntimeError as error:
-                self.retry_task_or_pause(task, str(error))
+                self._handle_route_failure(task, error)
                 return
 
             if backend in ["ollama", "agy", "codex"]:
