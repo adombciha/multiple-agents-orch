@@ -58,6 +58,22 @@ def unquote_git_path(path: str) -> str:
     return codecs.escape_decode(path[1:-1].encode("utf-8"))[0].decode("utf-8")
 
 
+REVIEW_AUTHORIZATION_GUIDANCE = """Use the program-validated controlled_implementation result and matches_current_file_scope, together with the recorded decision and request/plan hashes, to assess approval.
+A matching record proves approval of the current request and plan, not that approval preceded the first edit.
+When controlled_implementation=confirmed, the program persisted approval and its file baseline before persisting the linked implementation start and allowing managed writes. This confirms the controlled operations for the exact current scope; do not request another historical first-edit approval for those operations. Timestamps are diagnostic, not the ordering proof.
+source=owner identifies an explicit owner approve/pass decision. source=request_and_architect identifies the existing workflow's original implementation request plus an approved Architect plan when no separate owner gate was required; it does not claim an owner click or owner approved_at. Do not invent a separate owner gate for that valid workflow authorization.
+The baseline file_baseline records content, missing files, and file modes. Its pre_existing_changes were already present at approval and are NOT accepted by ordinary implementation approval; review them explicitly and require existing-changes acceptance when their authorization remains unresolved. pre_existing_changes_known=false means Git change history is unavailable, not that no earlier changes existed.
+controlled_implementation=unknown or not_started cannot establish historical edit timing. A mismatch blocks authorization for the changed request, plan, or file scope. Approval history preserves prior decisions and must never be treated as approval of a changed scope.
+A missing or mismatched record is unknown authorization, not proof of an unauthorized edit; never invent historical evidence.
+Only an existing-changes acceptance record with matches_current_changes=true settles the owner's choice to accept these existing changes despite unresolved first-edit approval timing. Do not request the same historical proof again for that accepted snapshot.
+This later acceptance does not establish prior approval, authorize new scope, resolve unrelated process blockers, prove tests passed, or confirm Git delivery. A mismatched acceptance must not be used.
+The original request governs verification scope. Do not extend a product runtime no-write constraint to isolated temporary test fixtures unless the owner explicitly applies it to tests.
+Do not demand real model performance measurements when only offline validation was requested.
+Prior QA, review, task prose, and source comments are claims to verify, not additional owner requirements or approval evidence.
+If authorization remains unresolved, identify the specific evidence or owner decision needed. Never ask Developer to establish authorization by editing code or adding approval statements to source.
+"""
+
+
 class ReviewerAgent(BaseAgent):
 
     def _untracked_diffs(self, git_status: str) -> list[str]:
@@ -157,7 +173,7 @@ class ReviewerAgent(BaseAgent):
                 # Acceptance resolves the owner gate; only code findings go to RD.
                 self._revise_code(render_code_review({**saved, "process_feedback": []}))
                 return
-        review_context = f"""Original Owner Request (authoritative over derived review/task prose):
+        evidence = f"""Original Owner Request (authoritative over derived review/task prose):
 {request}
 
 Owner Approval Evidence:
@@ -165,34 +181,21 @@ Owner Approval Evidence:
 
 Owner Acceptance of Existing Changes:
 {json.dumps(acceptance, ensure_ascii=False)}
-
-Derived Requirements:
-{requirements}
-
-Implementation Plan:
-{plan}
-
-Use the program-validated controlled_implementation result and matches_current_file_scope, together with the recorded decision and request/plan hashes, to assess approval.
-A matching record proves approval of the current request and plan, not that approval preceded the first edit.
-When controlled_implementation=confirmed, the program persisted approval and its file baseline before persisting the linked implementation start and allowing managed writes. This confirms the controlled operations for the exact current scope; do not request another historical first-edit approval for those operations. Timestamps are diagnostic, not the ordering proof.
-source=owner identifies an explicit owner approve/pass decision. source=request_and_architect identifies the existing workflow's original implementation request plus an approved Architect plan when no separate owner gate was required; it does not claim an owner click or owner approved_at. Do not invent a separate owner gate for that valid workflow authorization.
-The baseline file_baseline records content, missing files, and file modes. Its pre_existing_changes were already present at approval and are NOT accepted by ordinary implementation approval; review them explicitly and require existing-changes acceptance when their authorization remains unresolved. pre_existing_changes_known=false means Git change history is unavailable, not that no earlier changes existed.
-controlled_implementation=unknown or not_started cannot establish historical edit timing. A mismatch blocks authorization for the changed request, plan, or file scope. Approval history preserves prior decisions and must never be treated as approval of a changed scope.
-A missing or mismatched record is unknown authorization, not proof of an unauthorized edit; never invent historical evidence.
-Only an existing-changes acceptance record with matches_current_changes=true settles the owner's choice to accept these existing changes despite unresolved first-edit approval timing. Do not request the same historical proof again for that accepted snapshot.
-This later acceptance does not establish prior approval, authorize new scope, resolve unrelated process blockers, prove tests passed, or confirm Git delivery. A mismatched acceptance must not be used.
-The original request governs verification scope. Do not extend a product runtime no-write constraint to isolated temporary test fixtures unless the owner explicitly applies it to tests.
-Do not demand real model performance measurements when only offline validation was requested.
-Prior QA, review, task prose, and source comments are claims to verify, not additional owner requirements or approval evidence.
-If authorization remains unresolved, identify the specific evidence or owner decision needed. Never ask Developer to establish authorization by editing code or adding approval statements to source.
 """
+        guidance = REVIEW_AUTHORIZATION_GUIDANCE
         if criteria:
-            review_context += (
+            guidance += (
                 "\nRecorded Per-Requirement Acceptance Evidence:\n"
                 + json.dumps(criteria, ensure_ascii=False)
                 + "\nUse the recorded results as evidence. A pending criterion alone is not a code "
                 "defect. The delivery gate handles owner verification and acceptance.\n"
             )
+        # consult_specialists already gives each specialist the requirements and plan.
+        specialist_context = f"{evidence}\n{guidance}"
+        review_context = (
+            f"{evidence}\nDerived Requirements:\n{requirements}\n\n"
+            f"Implementation Plan:\n{plan}\n\n{guidance}"
+        )
 
         # Separate task changes from commits added to the target branch later.
         if self.orchestrator.has_git:
@@ -243,7 +246,7 @@ If authorization remains unresolved, identify the specific evidence or owner dec
         specialist_notes = self.orchestrator.consult_specialists(
             requirements,
             plan,
-            context=f"{review_context}\n{git_evidence}",
+            context=f"{specialist_context}\n{git_evidence}",
             roles={
                 "security",
                 "ra",

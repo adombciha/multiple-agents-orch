@@ -65,10 +65,17 @@ def test_review_and_specialists_receive_actual_approval_and_original_request(
     assert evidence["record"] == record
     prompt = app.call_agent.call_args.args[1]
     context = app.consult_specialists.call_args.kwargs["context"]
+    # Specialists get the requirements and plan as parameters, not inside context.
+    assert app.consult_specialists.call_args.args[:2] == (
+        app.requirements_path.read_text(),
+        app.plan_path.read_text(),
+    )
+    assert app.requirements_path.read_text() not in context
+    assert app.plan_path.read_text() not in context
+    assert app.requirements_path.read_text() in prompt
+    assert app.plan_path.read_text() in prompt
     for text in (prompt, context):
         assert app.request_path.read_text() in text
-        assert app.requirements_path.read_text() in text
-        assert app.plan_path.read_text() in text
         assert json.dumps(evidence, ensure_ascii=False) in text
         assert "not that approval preceded the first edit" in text
         assert "not proof of an unauthorized edit" in text
@@ -81,6 +88,94 @@ def test_review_and_specialists_receive_actual_approval_and_original_request(
     assert "process_feedback" in prompt
     assert app.state["state"] == "WAITING_FOR_DELIVERY"
     assert app.state["delivery"]["delivered"] is False
+
+
+@pytest.fixture
+def specialist_app(initialized_orchestrator, monkeypatch):
+    app = initialized_orchestrator
+    app.request_path.write_text(REQUEST)
+    app.requirements_path.write_text("REQS_MARK derive offline tests.")
+    app.plan_path.write_text("PLAN_MARK edit app.py.")
+    app.test_results_path.write_text("Exit code: 0\n749 passed")
+    app.qa_report_path.write_text("QA_STATUS: PASSED")
+    app.state.update(
+        state="REVIEWING_CODE",
+        tasks=[{"id": "T1", "target_files": ["app.py"], "status": "completed"}],
+        specialists=[
+            {"role": "uiux", "reason": "UI"},
+            {"role": "security", "reason": "sec"},
+        ],
+    )
+    calls = []
+
+    def fake_call_agent(role, prompt, *args, **kwargs):
+        calls.append((role, prompt))
+        return json.dumps(APPROVED) if role == "reviewer" else "ok"
+
+    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+    monkeypatch.setattr(app, "escalate_developer_backend", Mock())
+    monkeypatch.setattr(app, "get_active_model_for_role", Mock(return_value="offline"))
+    monkeypatch.setattr("orchestrator.roles.reviewer.scoring.record_event", Mock())
+    monkeypatch.setattr(
+        "requests.sessions.Session.request",
+        Mock(side_effect=AssertionError("Unexpected network")),
+    )
+    return app, calls
+
+
+@pytest.mark.parametrize(
+    "criteria", [[], [{"id": "AC1", "status": "pending", "note": "CRIT_MARK"}]]
+)
+def test_review_specialists_receive_requirements_and_plan_once(
+    specialist_app, monkeypatch, criteria
+):
+    app, calls = specialist_app
+    monkeypatch.setattr(
+        "orchestrator.roles.reviewer.acceptance_rows", lambda _app: criteria
+    )
+    requirements = app.requirements_path.read_text()
+    plan = app.plan_path.read_text()
+
+    app.step_reviewing_code()
+
+    prompts = dict(calls)
+    assert {"uiux", "security", "reviewer"} <= set(prompts)
+    for role in ("uiux", "security"):
+        prompt = prompts[role]
+        assert prompt.count("REQS_MARK") == 1
+        assert prompt.count("PLAN_MARK") == 1
+        assert REQUEST in prompt
+        for phrase in (
+            "Owner Approval Evidence",
+            "Owner Acceptance of Existing Changes",
+            "not proof of an unauthorized edit",
+            "No git repository, changes are directly in workspace.",
+        ):
+            assert phrase in prompt
+        assert ("CRIT_MARK" in prompt) is bool(criteria)
+        assert ("Recorded Per-Requirement Acceptance Evidence" in prompt) is bool(
+            criteria
+        )
+    reviewer_prompt = prompts["reviewer"]
+    assert (
+        f"Derived Requirements:\n{requirements}\n\nImplementation Plan:\n{plan}"
+        "\n\nUse the program-validated"
+    ) in reviewer_prompt
+    assert ("CRIT_MARK" in reviewer_prompt) is bool(criteria)
+    assert app.state["state"] == "WAITING_FOR_DELIVERY"
+
+
+def test_plan_review_specialist_prompt_has_requirements_and_plan_once(specialist_app):
+    app, calls = specialist_app
+    app.state["specialists"] = [{"role": "security", "reason": "sec"}]
+
+    app.consult_specialists("REQS_MARK r", "PLAN_MARK p")
+
+    ((role, prompt),) = calls
+    assert role == "security"
+    assert prompt.count("REQS_MARK") == 1
+    assert prompt.count("PLAN_MARK") == 1
+    assert "Additional Context:\nNone" in prompt
 
 
 def test_review_does_not_invent_approval_for_a_legacy_run(review_app):
