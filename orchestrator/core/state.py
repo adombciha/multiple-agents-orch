@@ -1606,17 +1606,6 @@ class AgentOrchestrator:
             raise
         return True
 
-    def has_undelivered_worktree(self) -> bool:
-        delivery = self.state.get("delivery")
-        if isinstance(delivery, dict) and delivery.get("delivered") is True:
-            return False
-        return bool(
-            self.state.get("state") == "COMPLETED"
-            and self.config.get("use_worktree", True)
-            and self.has_git
-            and (self.ai_dir / "worktree").exists()
-        )
-
     def _completed_run_needs_preservation(self, state: dict) -> bool:
         if state.get("state") != "COMPLETED":
             return False

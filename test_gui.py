@@ -1199,6 +1199,63 @@ def test_http_post_rejects_invalid_csrf_before_dispatch():
     service._new_task.assert_not_called()
 
 
+def test_http_post_is_refused_while_another_process_holds_the_run_lock(
+    tmp_path, monkeypatch
+):
+    service = gui.GuiService(tmp_path)
+    o = service.orchestrator
+    o.init_project()
+    o.load_config_and_state()
+    o.state["state"] = "WAITING_FOR_OWNER"
+    o.state["resume_state"] = "IMPLEMENTING"
+    o.save_state()
+    o.run_to_end = Mock()
+    before_bytes = o.state_path.read_bytes()
+
+    server, thread = start_test_server(service)
+    try:
+        with AgentOrchestrator(tmp_path).execution_lock():
+            code, result = http_request(server, "POST", "/api/continue", {})
+            assert code == gui.HTTPStatus.CONFLICT
+            assert "already in progress" in result["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    o.run_to_end.assert_not_called()
+    assert o.state_path.read_bytes() == before_bytes
+    assert service.worker is None or not service.worker.is_alive()
+
+
+def test_http_post_to_unknown_path_is_not_found_and_dispatches_nothing():
+    service = SimpleNamespace(
+        csrf_token="csrf-token",
+        _new_task=Mock(),
+        continue_task=Mock(),
+        reset=Mock(),
+    )
+    handler = make_handler(
+        "POST",
+        {
+            "Host": "127.0.0.1:8765",
+            "Origin": "http://127.0.0.1:8765",
+            "Cookie": "gui_csrf=csrf-token",
+            "X-CSRF-Token": "csrf-token",
+        },
+        "/api/action",
+        service,
+    )
+
+    result = post_json(handler, {"action": "run"})
+
+    assert handler.send_response.call_args.args[0] == gui.HTTPStatus.NOT_FOUND
+    assert result["error"] == "Not found."
+    service._new_task.assert_not_called()
+    service.continue_task.assert_not_called()
+    service.reset.assert_not_called()
+
+
 @pytest.mark.parametrize("port", [0, -1, 65536, True, "8765"])
 def test_local_gui_rejects_invalid_port_before_binding(tmp_path, monkeypatch, port):
     server_factory = Mock()
