@@ -225,8 +225,8 @@ def final_report_prompt(
         f"{status_block}\n\n"
         f"QA Report:\n{qa_report}\n\n"
         f"Code Review:\n{review}\n\n"
-        "Authoritative test record. Do not contradict it. The program appends "
-        "this block to the report itself, so do not repeat it:\n"
+        "Authoritative test and verdict record. Do not contradict it. "
+        "The program appends this block itself, so do not repeat it:\n"
         f"{test_run}\n\n"
         "Write in the same language as the original request. Use exactly these Markdown sections:\n"
         "## Outcome\n"
@@ -259,7 +259,7 @@ class ManagerAgent(BaseAgent):
         """(model report + recorded test run + usage table, usage table)."""
         from orchestrator.core.telemetry import summary_markdown
 
-        test_run = verification.render_test_run(self.orchestrator)
+        test_run = verification.render_recorded_evidence(self.orchestrator)
         prompt = final_report_prompt(
             request,
             requirements,
