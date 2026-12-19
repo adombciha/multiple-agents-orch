@@ -110,6 +110,7 @@ def _prepare(orchestrator, args) -> tuple[str, list[str]]:
     orchestrator.workspace = workspace
     orchestrator.state = {}
     orchestrator.save_state = lambda: None
+    orchestrator.shows_local_model_activity = False
     orchestrator._last_delivery = None
     orchestrator._record_usage = recorder
     return prompt, ran

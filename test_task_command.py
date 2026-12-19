@@ -546,3 +546,62 @@ def test_task_additional_input_and_role_errors_exit_1(
     assert result["status"] == "failed"
     assert result["reason"]
     mocks["call_ollama"].assert_not_called()
+
+
+def test_task_codex_prompt_goes_through_no_shared_project_file(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    # `task` holds no run lock, so a fixed prompt file under .ai-company would be
+    # truncated under a running workflow's codex call (PR #224 review).
+    from orchestrator.core import backends
+
+    _, prompt, ws = _setup(
+        tmp_path,
+        monkeypatch,
+        no_git,
+        [["codex", "gpt-test"]],
+        codex=backends.call_codex,
+    )
+    before = _digests(tmp_path)
+    seen = {}
+
+    def fake_cli(cmd, **kwargs):
+        seen["prompt"] = kwargs["stdin"].read()
+        seen["files"] = _digests(tmp_path)
+        return Mock(returncode=0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(BACKENDS + "run_model_cli", fake_cli)
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    assert code == 0, out
+    assert "Say hi." in seen["prompt"]
+    assert seen["files"] == before
+    assert _digests(tmp_path) == before
+
+
+def test_task_leaves_a_running_workflows_local_model_activity_alone(
+    tmp_path, monkeypatch, capsys, no_git
+):
+    from orchestrator.core import backends
+
+    seen = []
+
+    def ollama(orch, *args, **kwargs):
+        backends._set_local_model_activity(orch, {"phase": "running", "model": "x"})
+        seen.append(_digests(tmp_path))
+        backends._set_local_model_activity(orch, None)
+        return "reply"
+
+    _, prompt, ws = _setup(
+        tmp_path, monkeypatch, no_git, OLLAMA, ollama=Mock(side_effect=ollama)
+    )
+    activity = tmp_path / ".ai-company" / "local_model_activity.json"
+    activity.write_text('{"phase": "running", "model": "workflow"}', encoding="utf-8")
+    before = _digests(tmp_path)
+
+    code, out, _ = _run(monkeypatch, capsys, "assistant", prompt, ws, "--json")
+
+    assert code == 0, out
+    assert seen == [before]
+    assert _digests(tmp_path) == before

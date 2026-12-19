@@ -40,6 +40,8 @@ _router_config_warned: set = set()
 
 def _set_local_model_activity(orchestrator, activity):
     orchestrator._local_model_activity = activity
+    if not getattr(orchestrator, "shows_local_model_activity", True):
+        return  # `task`: the file belongs to the workflow it runs beside
     path = orchestrator.ai_dir / "local_model_activity.json"
     temporary = None
     try:
@@ -1013,28 +1015,25 @@ def call_codex(
         cmd.extend(["-c", f"model_reasoning_effort={effort!r}"])
     cmd.append("-")
 
-    temp_prompt_file = orchestrator.ai_dir / "temp_codex_prompt.txt"
-    with open(temp_prompt_file, "w", encoding="utf-8") as f:
-        f.write(full_prompt)
-
     log_info(f"Running Codex: {' '.join(cmd)}")
-    try:
-        with open(temp_prompt_file, "r", encoding="utf-8") as pf:
-            result = run_model_cli(
-                cmd,
-                cwd=orchestrator.agent_workspace(),
-                stdin=pf,
-                timeout=1800,
-                orchestrator=orchestrator,
-            )
+    # An unnamed file per call: `task` runs beside a locked workflow, so a fixed
+    # path under ai_dir could be rewritten under another call's stdin (PR #224).
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as pf:
+        pf.write(full_prompt)
+        pf.seek(0)
+        result = run_model_cli(
+            cmd,
+            cwd=orchestrator.agent_workspace(),
+            stdin=pf,
+            timeout=1800,
+            orchestrator=orchestrator,
+        )
 
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"Codex failed with code {result.returncode}:\n{result.stderr}"
-            )
-        return result.stdout
-    finally:
-        temp_prompt_file.unlink(missing_ok=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Codex failed with code {result.returncode}:\n{result.stderr}"
+        )
+    return result.stdout
 
 
 def agy_contract_error(orchestrator, message: str, output: str):
