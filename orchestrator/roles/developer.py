@@ -1268,6 +1268,35 @@ class DeveloperAgent(BaseAgent):
             "Developer", error, "IMPLEMENTING", "IMPLEMENTING"
         )
 
+    def _call_developer_guarded(self, task, role, prompt, system_prompt, validator):
+        """One Developer call; files it changed itself instead of returning blocks are reverted."""
+        from orchestrator.core import verification
+        from orchestrator.core.state import log_warning
+
+        self.orchestrator.prepare_implementation()
+        before = verification.direct_write_snapshot(self.orchestrator)
+        reverted = []
+        try:
+            output = self.call_agent(
+                role, prompt, system_prompt, response_validator=validator
+            )
+        finally:
+            reverted = verification.revert_direct_writes(self.orchestrator, before)
+            if reverted:
+                task.setdefault("reverted_direct_writes", []).append(reverted)
+                log_warning(
+                    f"Task {task['id']}: reverted files the Developer changed "
+                    f"directly: {', '.join(reverted)}"
+                )
+        if reverted:
+            raise verification.DirectWriteRejected(
+                f"Task {task['id']}: the Developer changed files directly instead of "
+                f"returning the required blocks; the orchestrator reverted them: "
+                f"{', '.join(reverted)}. Return only the required blocks and do not "
+                "edit files."
+            )
+        return output
+
     def _handle_route_failure(self, task: dict, error: RuntimeError) -> None:
         """Every route failed; an input that fit none of them costs no retry."""
         from orchestrator.core import backends
@@ -1759,12 +1788,12 @@ class DeveloperAgent(BaseAgent):
                 return True
 
             try:
-                self.orchestrator.prepare_implementation()
-                dev_output = self.call_agent(
+                dev_output = self._call_developer_guarded(
+                    task,
                     effective_role,
                     prompt,
                     system_prompt,
-                    response_validator=valid_file_response
+                    valid_file_response
                     if backend in ["ollama", "agy", "codex"]
                     else None,
                 )

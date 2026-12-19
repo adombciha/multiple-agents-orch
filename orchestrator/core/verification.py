@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -149,3 +150,121 @@ def changed_since_review(app) -> list[str] | None:
         # "not in" matters: a deleted, unreviewed file has the entry None.
         if path not in files or _git_entry(workspace / path) != files[path]
     )
+
+
+class DirectWriteRejected(RuntimeError):
+    """The Developer changed files itself; a plain RuntimeError so it is retried."""
+
+
+def _guard_error(error: Exception):
+    from orchestrator.core.state import ImplementationApprovalError
+
+    return ImplementationApprovalError(
+        f"Cannot check the workspace for direct Developer writes: {error}. "
+        "Fix the problem, then run `continue`."
+    )
+
+
+def _workspace_changes(app, workspace: Path) -> set[str]:
+    """Paths that differ from HEAD (tracked) or are untracked and not ignored."""
+    listings = (
+        ["diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    return {
+        path
+        for args in listings
+        for path in app._checked_git_output(args, workspace).split("\0")
+        if path and not app._orchestrator_owned(workspace, path)
+    }
+
+
+def _raw_entry(path: Path) -> tuple | None:
+    """Exact content of a path: link target, or bytes plus permission bits."""
+    if path.is_symlink():
+        return ("link", os.readlink(path))
+    if path.is_file():
+        return ("file", path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+    return None
+
+
+def direct_write_snapshot(app) -> dict | None:
+    """The workspace right before a Developer call, or None outside Git."""
+    if not app.has_git:
+        return None
+    try:
+        workspace = app.agent_workspace()
+        head = app._checked_git_output(["rev-parse", "HEAD"], workspace).strip()
+        # ponytail: holds the bytes of already-dirty files in memory; spill to disk if huge dirty trees matter
+        files = {
+            path: _raw_entry(workspace / path)
+            for path in _workspace_changes(app, workspace)
+        }
+        # git restore rewrites a file with the umask mode; remember the real one.
+        modes = {
+            path: stat.S_IMODE(os.lstat(workspace / path).st_mode)
+            for path in app._checked_git_output(["ls-files", "-z"], workspace).split(
+                "\0"
+            )
+            if path
+            and (workspace / path).is_file()
+            and not (workspace / path).is_symlink()
+        }
+    except (RuntimeError, OSError) as error:
+        raise _guard_error(error) from error
+    return {"workspace": workspace, "head": head, "files": files, "modes": modes}
+
+
+def _restore(app, workspace: Path, path: str, snapshot: dict) -> None:
+    files = snapshot["files"]
+    target = workspace / path
+    if not target.parent.resolve().is_relative_to(workspace.resolve()):
+        raise OSError(f"{path} is outside the workspace")
+    if path not in files:
+        in_head = app.run_command(
+            ["git", "cat-file", "-e", f"HEAD:./{path}"], cwd=workspace
+        )[0]
+        if in_head == 0:
+            # --worktree only: the index stays as it was, eol and filters apply.
+            app._checked_git_output(
+                ["restore", "--source=HEAD", "--worktree", "--", path], workspace
+            )
+            if path in snapshot["modes"]:
+                os.chmod(target, snapshot["modes"][path])
+            return
+    if target.is_symlink() or target.exists():
+        target.unlink()
+    entry = files.get(path)
+    if entry is None:
+        return
+    if entry[0] == "link":
+        os.symlink(entry[1], target)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(entry[1])
+    os.chmod(target, entry[2])
+
+
+def revert_direct_writes(app, snapshot: dict | None) -> list[str]:
+    """Put back every path the call changed; returns those paths, sorted."""
+    if snapshot is None:
+        return []
+    workspace, files = snapshot["workspace"], snapshot["files"]
+    try:
+        if (
+            app._checked_git_output(["rev-parse", "HEAD"], workspace).strip()
+            != snapshot["head"]
+        ):
+            raise RuntimeError(
+                "HEAD moved during the Developer call; its writes cannot be told apart"
+            )
+        changed = sorted(
+            path
+            for path in files.keys() | _workspace_changes(app, workspace)
+            if path not in files or _raw_entry(workspace / path) != files[path]
+        )
+        for path in changed:
+            _restore(app, workspace, path, snapshot)
+    except (RuntimeError, OSError) as error:
+        raise _guard_error(error) from error
+    return changed
