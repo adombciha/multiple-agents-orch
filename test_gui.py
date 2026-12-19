@@ -3207,3 +3207,9 @@ def test_http_cancel_model_is_nonblocking_and_does_not_reset_or_write_state(
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+@pytest.mark.parametrize("name", ["make_handler", "HTML", "_read_text"])
+def test_removed_dead_gui_handler_is_not_reintroduced_as_a_shim(name):
+    assert not hasattr(gui, name)
+    assert not hasattr(AgentOrchestrator, "has_undelivered_worktree")
