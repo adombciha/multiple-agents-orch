@@ -183,8 +183,14 @@ def _fall_back_to_ollama(orchestrator, role: str, reason: str) -> None:
 
 
 def _raise_routes_failed(
-    orchestrator, role: str, errors: list, discovery_error, local_refused: bool
+    orchestrator,
+    role: str,
+    errors: list,
+    discovery_error,
+    local_refused: bool,
+    context_only: bool = False,
 ) -> NoReturn:
+    from orchestrator.core.backends import InputContextExceeded
     from orchestrator.core.cloud_routing import ModelDiscoveryError
 
     detail = f"All configured routes failed for {role}: {'; '.join(errors)}"
@@ -194,7 +200,18 @@ def _raise_routes_failed(
         raise ModelDiscoveryError(
             "routes", "unavailable", detail[:1200]
         ) from discovery_error
+    if context_only:
+        raise InputContextExceeded(detail)
     raise RuntimeError(detail)
+
+
+def _failed_routes_for(state: dict, structured_qa: bool, task_id) -> list:
+    if structured_qa:
+        # Legacy global failures have no role provenance; keep them for other roles.
+        return state.setdefault("qa_failed_model_routes", [])
+    if task_id:
+        return state.setdefault("task_failed_model_routes", {}).setdefault(task_id, [])
+    return state.setdefault("failed_model_routes", [])
 
 
 _DEVELOPER_BLOCK_MARKERS = (
@@ -2444,7 +2461,11 @@ class AgentOrchestrator:
         response_schema: dict | None = None,
     ) -> str | None:
         from orchestrator.core import backends
+        from orchestrator.core.backends import InputContextExceeded
         from orchestrator.core.cloud_routing import ModelDiscoveryError
+
+        # No model ran for these, so the call reservation is refunded.
+        no_inference = (ModelDiscoveryError, LocalResourceBusy, InputContextExceeded)
 
         def contract_error(response: str) -> str | None:
             if response_validator is None:
@@ -2500,21 +2521,14 @@ class AgentOrchestrator:
             return None
         configured, routes = routes, _review_routes(self, role, routes)
         errors = []
+        context_errors = 0
         discovery_error = None
         non_discovery_failure = False
         implementing = self.state.get("state") == "IMPLEMENTING" and role.startswith(
             "developer"
         )
         task_id = self.state.get("active_task_id") if implementing else None
-        if structured_qa:
-            # Legacy global failures have no role provenance; keep them for other roles.
-            failed_routes = self.state.setdefault("qa_failed_model_routes", [])
-        elif task_id:
-            failed_routes = self.state.setdefault(
-                "task_failed_model_routes", {}
-            ).setdefault(task_id, [])
-        else:
-            failed_routes = self.state.setdefault("failed_model_routes", [])
+        failed_routes = _failed_routes_for(self.state, structured_qa, task_id)
 
         effective_routes = list(routes)
         backend_override = (
@@ -2636,7 +2650,7 @@ class AgentOrchestrator:
                         ),
                     )
                 raise ValueError(f"Unsupported backend in route: {backend}")
-            except (ModelDiscoveryError, LocalResourceBusy) as error:
+            except no_inference as error:
                 if (
                     task_id
                     and calls.get(task_id) == used + 1
@@ -2784,6 +2798,8 @@ class AgentOrchestrator:
                 else:
                     non_discovery_failure = True
                 errors.append(f"{backend}/{model}: {error}")
+                if isinstance(error, InputContextExceeded):
+                    context_errors += 1
                 if (
                     isinstance(error, ResponseContractError)
                     and response_schema is not None
@@ -2830,7 +2846,8 @@ class AgentOrchestrator:
                 log_warning(f"{backend}/{model} failed: {error}; trying next route.")
         discovery = None if non_discovery_failure else discovery_error
         local_refused = len(routes) < len(configured)
-        _raise_routes_failed(self, role, errors, discovery, local_refused)
+        context_only = 0 < context_errors == len(errors)
+        _raise_routes_failed(self, role, errors, discovery, local_refused, context_only)
 
     def validate_routed_response(
         self, role: str, response: str, response_schema: dict | None = None

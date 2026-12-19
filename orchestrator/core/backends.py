@@ -1692,6 +1692,12 @@ def _effective_developer_role(orchestrator, role: str) -> str:
     return promotions.get(role, role)
 
 
+NEXT_DEVELOPER_ROLE = {
+    "developer_junior": "developer_middle",
+    "developer_middle": "developer_senior",
+}
+
+
 def escalate_developer_backend(orchestrator) -> None:
     from orchestrator.core import scoring
     from orchestrator.core.state import log_warning
@@ -1712,10 +1718,7 @@ def escalate_developer_backend(orchestrator) -> None:
     scoring.record_worker_event(
         orchestrator, "rd", effective_level, effective_backend, effective_role, -1.5
     )
-    promoted_role = {
-        "developer_junior": "developer_middle",
-        "developer_middle": "developer_senior",
-    }.get(effective_role)
+    promoted_role = NEXT_DEVELOPER_ROLE.get(effective_role)
     if not promoted_role:
         log_warning("[!] Already at the highest Developer model tier.")
         return
