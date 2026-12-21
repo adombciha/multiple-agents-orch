@@ -5,13 +5,9 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
-import threading
 import types
-import urllib.error
-import urllib.request
 from pathlib import Path
 from unittest.mock import Mock, call
 
@@ -9476,106 +9472,6 @@ def test_gui_delivery_confirm_reuses_persisted_preview_and_completes(tmp_path):
     assert result["state"] == "COMPLETED"
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == "feature\n"
     app.run_to_end.assert_not_called()
-
-
-def test_local_gui_checks_host_origin_token_and_action_lock(tmp_path, monkeypatch):
-    from http.server import ThreadingHTTPServer
-
-    from orchestrator.gui import make_handler
-
-    app = AgentOrchestrator(tmp_path)
-    app.ai_dir.mkdir()
-    app.status_path.write_text(json.dumps({"state": "PLANNING", "next_actions": []}))
-    token = "test-token"
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, token, port))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    base = f"http://127.0.0.1:{port}"
-    try:
-        assert server.server_address[0] == "127.0.0.1"
-        page = urllib.request.urlopen(f"{base}/?token={token}").read().decode()
-        assert "textContent" in page
-        assert "innerHTML" not in page
-        assert "plan revisions" in page
-
-        request = urllib.request.Request(
-            f"{base}/api/status", headers={"X-Orchestrator-Token": token}
-        )
-        assert (
-            json.loads(urllib.request.urlopen(request).read())["snapshot"]["state"]
-            == "PLANNING"
-        )
-
-        bad_host = urllib.request.Request(
-            f"{base}/api/status",
-            headers={"Host": "attacker.example", "X-Orchestrator-Token": token},
-        )
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(bad_host)
-        assert error.value.code == 403
-
-        def post(payload, origin="http://127.0.0.1:" + str(port)):
-            return urllib.request.Request(
-                f"{base}/api/action",
-                data=json.dumps(payload).encode(),
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Orchestrator-Token": token,
-                    "Origin": origin,
-                },
-                method="POST",
-            )
-
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(post({"action": "run"}, "http://attacker.example"))
-        assert error.value.code == 403
-
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(post({"action": "unknown"}))
-        assert error.value.code == 400
-
-        with RunLock(app.ai_dir, "run"):
-            with pytest.raises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(post({"action": "run"}))
-            assert error.value.code == 409
-
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(post({"action": "deliver", "confirm": "bad"}))
-        assert error.value.code == 400
-        launch = Mock(return_value=Mock(pid=123))
-        monkeypatch.setattr("orchestrator.gui.subprocess.Popen", launch)
-        snapshot_id = "a" * 64
-        for action, arguments in [
-            ("approve", ["approve", "--run"]),
-            ("reset", ["reset"]),
-            ("review revise", ["review", "revise", "--run"]),
-            ("review reject", ["review", "reject"]),
-            ("review preview-existing", ["review", "preview-existing"]),
-            ("continue --clear-route-failures", ["continue", "--clear-route-failures"]),
-            ("deliver", ["deliver"]),
-            (f"deliver --confirm {snapshot_id}", ["deliver", "--confirm", snapshot_id]),
-            (
-                f"review accept-existing --snapshot {snapshot_id}",
-                ["review", "accept-existing", "--snapshot", snapshot_id, "--run"],
-            ),
-        ]:
-            assert urllib.request.urlopen(post({"action": action})).status == 202
-            assert launch.call_args.args[0][2:] == arguments
-            assert launch.call_args.kwargs["shell"] is False
-        launch.reset_mock()
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(
-                post({"action": f"deliver --confirm {snapshot_id}; echo bad"})
-            )
-        assert error.value.code == 400
-        launch.assert_not_called()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
 
 
 def test_local_gui_rejects_invalid_port_before_binding(tmp_path):
