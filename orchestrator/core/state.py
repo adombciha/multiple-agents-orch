@@ -2451,7 +2451,7 @@ class AgentOrchestrator:
         response_validator=None,
         response_schema: dict | None = None,
     ) -> str | None:
-        from orchestrator.core import backends
+        from orchestrator.core import backends, model_calls
         from orchestrator.core.backends import InputContextExceeded
         from orchestrator.core.cloud_routing import ModelDiscoveryError
 
@@ -2611,36 +2611,16 @@ class AgentOrchestrator:
                 calls[task_id] = used + 1
                 self.save_state()
             try:
-                if backend == "ollama":
-                    return self.call_agent_ollama_fallback(
-                        role,
-                        request_prompt,
-                        system_prompt,
-                        model=model,
-                        **({"image_paths": image_paths} if image_paths else {}),
-                        **(
-                            {"response_schema": response_schema}
-                            if response_schema is not None
-                            else {}
-                        ),
-                    )
-                if backend == "codex":
-                    return self.call_codex(
-                        request_prompt, system_prompt, role=role, model=model
-                    )
-                if backend == "agy":
-                    return self.call_agy(
-                        request_prompt,
-                        system_prompt,
-                        role=role,
-                        model=model,
-                        **(
-                            {"response_schema": response_schema}
-                            if response_schema is not None
-                            else {}
-                        ),
-                    )
-                raise ValueError(f"Unsupported backend in route: {backend}")
+                return model_calls.dispatch(
+                    self,
+                    backend,
+                    role=role,
+                    model=model,
+                    prompt=request_prompt,
+                    system_prompt=system_prompt,
+                    image_paths=image_paths,
+                    response_schema=response_schema,
+                )
             except no_inference as error:
                 if (
                     task_id
