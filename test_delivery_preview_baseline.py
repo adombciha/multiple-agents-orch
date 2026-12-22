@@ -3,7 +3,8 @@ import subprocess
 import pytest
 
 from orchestrator.core.delivery import DeliveryError, deliver, delivery_preview
-from orchestrator.core.state import AgentOrchestrator, DeliveryRepairQueued
+from orchestrator.core.errors import DeliveryRepairQueued
+from orchestrator.core.state import AgentOrchestrator
 from test_run_command_encoding import _git, _init_git_project_with_worktree
 
 

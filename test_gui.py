@@ -535,7 +535,7 @@ def test_gui_delivery_confirmation_preserves_acceptance_error_and_allows_retry(
 def test_gui_delivery_confirmation_preserves_repair_queued_and_runs_repair(
     tmp_path, monkeypatch
 ):
-    from orchestrator.core.state import DeliveryRepairQueued
+    from orchestrator.core.errors import DeliveryRepairQueued
 
     service = make_worktree_delivery_service(tmp_path)
     del service._start_worker
@@ -1675,7 +1675,8 @@ def test_cli_deliver_confirm_re_raises_delivery_repair_queued_to_repair_handler(
     tmp_path, monkeypatch, capsys
 ):
     from orchestrator import main as orchestrator_main
-    from orchestrator.core.state import DeliveryRepairQueued, delivery_snapshot_id
+    from orchestrator.core.errors import DeliveryRepairQueued
+    from orchestrator.core.state import delivery_snapshot_id
 
     service = make_worktree_delivery_service(tmp_path)
     orchestrator = service.orchestrator

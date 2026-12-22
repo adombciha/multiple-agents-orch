@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from orchestrator.core import junit_report
+from orchestrator.core.errors import ImplementationApprovalError
 
 
 def _file_hashes(app, paths: Iterable[str]) -> dict[str, str | None]:
@@ -198,8 +199,6 @@ class DirectWriteRejected(RuntimeError):
 
 
 def _guard_error(error: Exception):
-    from orchestrator.core.state import ImplementationApprovalError
-
     return ImplementationApprovalError(
         f"Cannot check the workspace for direct Developer writes: {error}. "
         "Fix the problem, then run `continue`."

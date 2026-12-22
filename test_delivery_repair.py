@@ -10,9 +10,9 @@ import pytest
 
 from orchestrator import gui
 from orchestrator import main as cli
+from orchestrator.core.errors import DeliveryRepairQueued
 from orchestrator.core.state import (
     AgentOrchestrator,
-    DeliveryRepairQueued,
     delivery_snapshot_id,
 )
 from test_format_hook import fake_formatter

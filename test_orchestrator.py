@@ -23,8 +23,8 @@ from orchestrator.core import runlock as runlock_module
 from orchestrator.core.backends import quota_exhausted
 from orchestrator.core.config import migrate_legacy_config
 from orchestrator.core.delivery import deliver, delivery_preview
+from orchestrator.core.errors import DeliveryRepairQueued, LocalReviewRefused
 from orchestrator.core.runlock import RunLock, RunLockBusy
-from orchestrator.core.state import DeliveryRepairQueued, LocalReviewRefused
 from orchestrator.core.status import next_actions, read_snapshot
 from orchestrator.core.telemetry import record_call, summary_markdown
 from orchestrator.roles.base_agent import is_json_response
@@ -2483,7 +2483,7 @@ def test_ollama_developer_does_not_retry_out_of_scope_contract(
     initialized_orchestrator.config["role_model_tiers"].update(
         qa_senior=[], qa_middle=[]
     )
-    from orchestrator.core.state import ResponseContractError
+    from orchestrator.core.errors import ResponseContractError
 
     initialized_orchestrator.state["state"] = "IMPLEMENTING"
     initialized_orchestrator.config["role_model_routes"]["developer_junior"] = [
@@ -2542,7 +2542,7 @@ def test_implementing_route_failures_are_scoped_to_active_task(
 def test_developer_request_budget_counts_corrections_and_stops_at_limit(
     initialized_orchestrator, monkeypatch
 ):
-    from orchestrator.core.state import DeveloperCallLimitReached
+    from orchestrator.core.errors import DeveloperCallLimitReached
 
     app = initialized_orchestrator
     app.state.update(state="IMPLEMENTING", active_task_id="T-BUDGET")
@@ -4229,7 +4229,7 @@ def test_quota_exhausted_backend_retries_after_cooldown(
 def test_agy_retry_logs_validation_reason_without_source(
     initialized_orchestrator, monkeypatch, capsys
 ):
-    from orchestrator.core.state import ResponseContractError
+    from orchestrator.core.errors import ResponseContractError
 
     initialized_orchestrator.state["state"] = "IMPLEMENTING"
     initialized_orchestrator.config["role_model_routes"]["developer_senior"] = [

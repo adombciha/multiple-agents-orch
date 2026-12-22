@@ -23,6 +23,7 @@ from orchestrator.core import (
     scoring,
 )
 from orchestrator.core.config import DEFAULT_AGY_SELECTOR
+from orchestrator.core.errors import DeliveryRepairQueued
 from orchestrator.core.state import (
     AgentOrchestrator,
     Colors,
@@ -672,7 +673,7 @@ def _show_waiting_delivery_preview(
 def _deliver_waiting_workflow(
     orchestrator: AgentOrchestrator, confirm_id: str | None, acceptance_reason: str = ""
 ) -> int:
-    from orchestrator.core.state import DeliveryRepairQueued, log_warning
+    from orchestrator.core.state import log_warning
 
     try:
         operation = orchestrator.delivery_operation()

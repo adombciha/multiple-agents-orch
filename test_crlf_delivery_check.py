@@ -4,7 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core.state import AgentOrchestrator, DeliveryRepairQueued
+from orchestrator.core.errors import DeliveryRepairQueued
+from orchestrator.core.state import AgentOrchestrator
 from test_workflow_e2e import git
 
 EDIT = "[FILE_EDIT_START: answer.py]\n[OLD]\nANSWER = 1\n[NEW]\n{new}\n[FILE_EDIT_END: answer.py]"

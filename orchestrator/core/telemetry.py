@@ -6,6 +6,8 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
+from orchestrator.core.errors import ResponseContractError
+
 
 def _token_count(model: str | None, messages: list[dict]) -> tuple[int | None, str]:
     try:
@@ -24,7 +26,6 @@ def _error_category(error: Exception | None) -> str | None:
         return None
     from orchestrator.core.backends import quota_exhausted
     from orchestrator.core.cloud_routing import ModelDiscoveryError
-    from orchestrator.core.state import ResponseContractError
 
     if isinstance(error, ModelDiscoveryError):
         return "discovery"

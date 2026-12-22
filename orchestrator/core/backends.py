@@ -19,6 +19,7 @@ from typing import NamedTuple
 import requests
 
 from orchestrator.core import ollama_endpoint
+from orchestrator.core.errors import ResponseContractError
 from orchestrator.core.local_resources import LocalResourceBusy, foreground_slot
 from orchestrator.core.runlock import RunLockBusy
 
@@ -1037,8 +1038,6 @@ def call_codex(
 
 
 def agy_contract_error(orchestrator, message: str, output: str):
-    from orchestrator.core.state import ResponseContractError
-
     try:
         directory = orchestrator.ai_dir / "diagnostics"
         directory.mkdir(parents=True, exist_ok=True)
@@ -1271,8 +1270,6 @@ def agy_task_policy(orchestrator, role: str, mode: str, structured: bool):
 
 
 def _agy_final_response(orchestrator, result, response_schema) -> str:
-    from orchestrator.core.state import ResponseContractError
-
     if result.returncode != 0:
         raise RuntimeError(
             f"agy CLI failed with code {result.returncode}:\n{result.stderr}"
@@ -1418,7 +1415,6 @@ _STANDALONE_429 = re.compile(r"(?<![\w./\\-])429(?![\w/\\-]|\.\w)")
 
 def quota_exhausted(error: Exception) -> bool:
     from orchestrator.core.cloud_routing import ModelDiscoveryError
-    from orchestrator.core.state import ResponseContractError
 
     if isinstance(error, (ModelDiscoveryError, ResponseContractError)):
         return False

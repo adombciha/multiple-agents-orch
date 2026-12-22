@@ -16,8 +16,8 @@ from orchestrator.core import (
     role_memory,
 )
 from orchestrator.core.config import DEFAULT_CONFIG
+from orchestrator.core.errors import ModelCallCancelled
 from orchestrator.core.local_resources import LocalResourceBusy
-from orchestrator.core.state import ModelCallCancelled
 
 RUN = "run-1"
 KEY = "tests/test_a.py::test_x"

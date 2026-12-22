@@ -7,6 +7,7 @@ import pytest
 
 from orchestrator.core import backends, cloud_routing, role_memory
 from orchestrator.core import state as state_mod
+from orchestrator.core.errors import LocalReviewRefused
 from orchestrator.main import apply_continue
 
 BIG_DESCRIPTION = "Implement app.py " + "x" * 30000
@@ -292,7 +293,7 @@ def test_raise_routes_failed_preserves_local_refused_and_discovery_precedence(
         ["ollama", "auto"],
     ]
 
-    with pytest.raises(state_mod.LocalReviewRefused):
+    with pytest.raises(LocalReviewRefused):
         state_mod._raise_routes_failed(
             app,
             "reviewer",

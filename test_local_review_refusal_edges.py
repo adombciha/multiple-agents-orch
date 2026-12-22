@@ -10,7 +10,7 @@ import pytest
 
 from orchestrator.core.backends import backend_available as real_backend_available
 from orchestrator.core.cloud_routing import ModelDiscoveryError
-from orchestrator.core.state import LocalReviewRefused, ResponseContractError
+from orchestrator.core.errors import LocalReviewRefused, ResponseContractError
 from test_local_review_refusal import (
     REVIEWS,
     _app,

@@ -15,6 +15,7 @@ from orchestrator.core import (
     verification,
 )
 from orchestrator.core.config import DEFAULT_CONFIG
+from orchestrator.core.errors import ResponseContractError
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles.base_agent import BaseAgent
 
@@ -665,8 +666,6 @@ class QAAgent(BaseAgent):
                 )
 
             def valid_json(value):
-                from orchestrator.core.state import ResponseContractError
-
                 try:
                     rendered = render_qa_json(value)
                 except (TypeError, ValueError) as error:

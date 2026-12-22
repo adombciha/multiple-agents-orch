@@ -7,7 +7,7 @@ import pytest
 
 from orchestrator.core import telemetry
 from orchestrator.core.cloud_routing import ModelDiscoveryError
-from orchestrator.core.state import ResponseContractError
+from orchestrator.core.errors import ResponseContractError
 from tests.helpers.paths import REPO_ROOT
 
 

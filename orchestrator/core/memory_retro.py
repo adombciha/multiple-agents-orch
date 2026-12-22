@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from orchestrator.core import backends, brain, memory_inject, memory_report, role_memory
+from orchestrator.core.errors import ModelCallCancelled
 from orchestrator.roles.base_agent import extract_json_response
 
 MAX_RETROS_PER_ATTEMPT = 2
@@ -147,8 +148,6 @@ def _callable(orch, family: str) -> bool:
 
 def drain(orch) -> None:
     """Process the queue in priority order with at most MAX_RETROS_PER_ATTEMPT calls."""
-    from orchestrator.core.state import ModelCallCancelled
-
     done, calls = role_memory.completed_attempts(orch), 0
     try:
         for item in _queue(orch):

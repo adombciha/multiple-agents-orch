@@ -8,11 +8,8 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends, verification
-from orchestrator.core.state import (
-    AgentOrchestrator,
-    ImplementationApprovalError,
-    ModelCallCancelled,
-)
+from orchestrator.core.errors import ImplementationApprovalError, ModelCallCancelled
+from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_continue
 from test_workflow_e2e import git
 

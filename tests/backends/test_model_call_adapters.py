@@ -7,7 +7,7 @@ import pytest
 
 from orchestrator.core import model_calls
 from orchestrator.core.backends import InputContextExceeded
-from orchestrator.core.state import DeveloperCallLimitReached
+from orchestrator.core.errors import DeveloperCallLimitReached
 
 ROUTES = [["codex", "auto"], ["agy", "agy-m"]]
 
