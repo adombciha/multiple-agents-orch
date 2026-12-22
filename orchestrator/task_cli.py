@@ -25,12 +25,9 @@ from orchestrator.core.backends import InputContextExceeded
 from orchestrator.core.cloud_routing import ModelDiscoveryError
 from orchestrator.core.errors import ModelCallCancelled, ResponseContractError
 from orchestrator.core.local_resources import LocalResourceBusy
+from orchestrator.core.log import describe_error, log_error
 from orchestrator.core.runlock import RunLock
-from orchestrator.core.state import (
-    REVIEW_ROLES,
-    describe_error,
-    log_error,
-)
+from orchestrator.core.state import REVIEW_ROLES
 
 # Exit code for "no model ran", so the caller may safely use its own model.
 NO_MODEL_RAN = 3

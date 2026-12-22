@@ -24,15 +24,14 @@ from orchestrator.core import (
 )
 from orchestrator.core.config import DEFAULT_AGY_SELECTOR
 from orchestrator.core.errors import DeliveryRepairQueued
-from orchestrator.core.state import (
-    AgentOrchestrator,
+from orchestrator.core.log import (
     Colors,
-    delivery_snapshot_id,
     log_error,
     log_header,
     log_info,
     log_success,
 )
+from orchestrator.core.state import AgentOrchestrator, delivery_snapshot_id
 from orchestrator.core.status import (
     STAGE_LABELS,
     continue_decision,
@@ -673,7 +672,7 @@ def _show_waiting_delivery_preview(
 def _deliver_waiting_workflow(
     orchestrator: AgentOrchestrator, confirm_id: str | None, acceptance_reason: str = ""
 ) -> int:
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     try:
         operation = orchestrator.delivery_operation()

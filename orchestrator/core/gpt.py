@@ -148,7 +148,7 @@ def call(
 
     from orchestrator.core import ollama_endpoint
     from orchestrator.core.backends import ollama_post
-    from orchestrator.core.state import log_error, log_info
+    from orchestrator.core.log import log_error, log_info
 
     section_mode = "[SECTION_EDIT_START:" in prompt or "[SECTION_EDIT_START:" in (
         system_prompt or ""

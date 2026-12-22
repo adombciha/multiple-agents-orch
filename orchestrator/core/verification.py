@@ -33,7 +33,7 @@ def record_run(
     docs_only: bool,
 ) -> None:
     """Write test_results.txt and keep the program's own record of the run."""
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     with open(app.test_results_path, "w", encoding="utf-8") as f:
         f.write(f"Command: {command}\nExit Code: {code}\nOutput:\n{output}")

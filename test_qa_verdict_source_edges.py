@@ -67,7 +67,7 @@ def test_same_level_qa_workers_keep_separate_sources(qa_app, monkeypatch):
 
     monkeypatch.setattr(backends, "call_codex", codex)
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_testing()
 
@@ -160,7 +160,7 @@ def test_ollama_router_reorder_within_same_backend_logs_no_warning(qa_app, monke
         ),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_testing()
 
@@ -266,7 +266,7 @@ def test_delivery_source_ignores_missing_or_other_role_and_falls_back_to_backend
     app.config.setdefault("backends", {})["qa_senior"] = "codex"
     app._last_delivery = ("qa_senior", "ollama", "gemma:v1")
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     assert app.delivery_source("qa_senior") == {
         "backend": "ollama",
@@ -313,7 +313,7 @@ def test_non_senior_qa_worker_checks_matching_role(qa_app, monkeypatch):
         backends, "call_codex", Mock(side_effect=RuntimeError("codex crashed"))
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_testing()
 

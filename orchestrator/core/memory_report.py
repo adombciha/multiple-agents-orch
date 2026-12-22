@@ -277,7 +277,7 @@ def _learning_lines(orch) -> list[str]:
 
 def write_report(orch) -> None:
     """Rewrite ai_dir/memory_report.md; it is a view of brain.db, so a failed write is only warned."""
-    from orchestrator.core.state import describe_error, log_warning
+    from orchestrator.core.log import describe_error, log_warning
 
     path = orch.ai_dir / role_memory.MEMORY_REPORT_NAME
     try:

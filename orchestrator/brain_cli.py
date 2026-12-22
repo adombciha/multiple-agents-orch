@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 
 from orchestrator.core import brain, memory_inject, memory_report
-from orchestrator.core.state import log_error, log_success
+from orchestrator.core.log import log_error, log_success
 
 
 def search(orchestrator, args: argparse.Namespace) -> int | None:

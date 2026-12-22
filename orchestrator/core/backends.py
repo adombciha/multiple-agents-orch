@@ -257,7 +257,7 @@ def discover_installed_ollama_models(
     orchestrator, force_refresh: bool = False
 ) -> set[str]:
     """Discover installed models from Ollama /api/tags endpoint without pulling or deleting."""
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     try:
         base = ollama_endpoint.resolve(orchestrator)
@@ -366,7 +366,7 @@ def ollama_auto_candidates(
     models with unknown capabilities (no metadata) stay, since the owner may have
     configured them.
     """
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     allowed = ollama_allowed_models(orchestrator, role)
     if not allowed:
@@ -434,7 +434,7 @@ def discover_ollama_chat_models(
     A configured model whose inspection fails (slow cold start, connection error)
     stays a candidate and the result is not cached, so a later call retries.
     """
-    from orchestrator.core.state import log_info, log_warning
+    from orchestrator.core.log import log_info, log_warning
 
     all_installed = discover_installed_ollama_models(orchestrator, force_refresh)
     installed = _narrow_models(all_installed, only)
@@ -520,7 +520,7 @@ def router_timeout_streak(state: dict, key: list | None = None) -> int:
 
 def _router_is_off(state: dict, key: list) -> bool:
     """Whether the streak reached the limit; say so once per process."""
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     streak = router_timeout_streak(state, key)
     if streak < ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
@@ -535,7 +535,7 @@ def _router_is_off(state: dict, key: list) -> bool:
 
 
 def _record_router_timeout(orchestrator, key: list) -> None:
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     count = router_timeout_streak(orchestrator.state, key) + 1
     orchestrator.state["ollama_router_timeouts"] = {"key": key, "count": count}
@@ -561,7 +561,7 @@ class RouterTarget(NamedTuple):
 
 
 def _warn_router_config_once(message: str) -> None:
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     if message not in _router_config_warned:
         _router_config_warned.add(message)
@@ -641,7 +641,7 @@ def route_ollama_model_with_router(
     require_installed: bool = True,
 ) -> list[str] | None:
     """Rank runtime candidates using the configured router's choice probabilities."""
-    from orchestrator.core.state import log_info, log_warning
+    from orchestrator.core.log import log_info, log_warning
 
     if not orchestrator.config.get("ollama_router_enabled", True):
         return None
@@ -898,7 +898,7 @@ def call_ollama(
     image_paths: list[str] | None = None,
     response_schema: dict | None = None,
 ) -> str:
-    from orchestrator.core.state import log_error, log_info
+    from orchestrator.core.log import log_error, log_info
 
     messages = []
     if system_prompt:
@@ -979,7 +979,7 @@ def call_codex(
         codex_model_allowed_for_role,
         select_codex_model,
     )
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     full_prompt = ""
     if system_prompt:
@@ -1145,7 +1145,7 @@ def run_model_cli(
     env: dict | None = None,
 ):
     """Bound CLI shutdown after a complete result, without accepting partial output."""
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     if orchestrator is not None:
         orchestrator.check_model_cancellation()
@@ -1318,7 +1318,7 @@ def call_agy(
     response_schema: dict | None = None,
 ) -> str:
     from orchestrator.core.cloud_routing import cloud_model_allowed
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     full_prompt = ""
     if system_prompt:
@@ -1382,7 +1382,7 @@ def call_agy(
 
 def token_fallback_model(orchestrator, role: str, error: Exception) -> str | None:
     from orchestrator.core.cloud_routing import ModelDiscoveryError, cloud_model_allowed
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     if isinstance(error, ModelDiscoveryError):
         return None
@@ -1467,7 +1467,7 @@ def backend_available(orchestrator, backend: str) -> bool:
 
 
 def mark_backend_quota_exhausted(orchestrator, backend: str) -> None:
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     orchestrator.state.setdefault("quota_exhausted_backends", {})[backend] = (
         time.time() + 300
@@ -1526,7 +1526,7 @@ def _tmux_wait_stable(
 
 def _tmux_kill_session(session: str) -> None:
     """Best-effort cleanup of a scratch tmux session; a failure is logged so a leftover session stays visible."""
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     try:
         subprocess.run(
@@ -1638,7 +1638,7 @@ def check_vendor_quota(orchestrator, backend: str) -> bool | None:
     the check is disabled) -- unknown is treated as available, since the
     reactive quota_exhausted() detection during the real call is the actual
     safety net; this is only a best-effort head start."""
-    from orchestrator.core.state import log_info, log_warning
+    from orchestrator.core.log import log_info, log_warning
 
     if not orchestrator.config.get("vendor_quota_check_enabled", False):
         return None
@@ -1695,7 +1695,7 @@ NEXT_DEVELOPER_ROLE = {
 
 def escalate_developer_backend(orchestrator) -> None:
     from orchestrator.core import scoring
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     task_id = orchestrator.state.get("active_task_id")
@@ -1744,7 +1744,7 @@ def maybe_hire_vendor(orchestrator, task: dict) -> str | None:
     or None if nothing fired (staff keeps the task).
     """
     from orchestrator.core import scoring
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     role = orchestrator.state.get("last_developer_role", "developer_senior")
     effective_role = _effective_developer_role(orchestrator, role)

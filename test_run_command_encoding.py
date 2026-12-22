@@ -8,7 +8,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import AgentOrchestrator
-from orchestrator.core import state as state_module
 from orchestrator.roles.reviewer import ReviewerAgent
 
 BAD_BYTES_CMD = [
@@ -124,7 +123,7 @@ def test_run_command_with_progress_streams_non_utf8_stdout_and_stderr(
     release = tmp_path / "release"
     notice = threading.Event()
     result = []
-    monkeypatch.setattr(state_module, "log_info", lambda _message: notice.set())
+    monkeypatch.setattr("orchestrator.core.log.log_info", lambda _message: notice.set())
     script = (
         "import pathlib, sys, time; "
         "sys.stdout.buffer.write(b'live:\\xa4\\xa4\\n'); sys.stdout.buffer.flush(); "

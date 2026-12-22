@@ -98,7 +98,7 @@ def test_failed_training_write_only_warns(app, monkeypatch, prompt, brain_db):
     if brain_db:
         app.config["brain_db"] = brain_db
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     response = app._call_with_usage(
         "developer_senior", "codex", "gpt-cfg", prompt, "sys", lambda: "out"

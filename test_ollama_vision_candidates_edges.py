@@ -8,7 +8,6 @@ import pytest
 import requests
 
 from orchestrator.core import backends, ollama_endpoint
-from orchestrator.core import state as core_state
 
 TEXT = {"capabilities": ["completion"]}
 VISION = {"capabilities": ["completion", "vision"]}
@@ -73,7 +72,7 @@ def test_tiered_role_with_only_text_model_configured_warns_only_about_vision(
         role_tiers=["text:1"],
     )
     warnings = []
-    monkeypatch.setattr(core_state, "log_warning", warnings.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warnings.append)
 
     assert backends.ollama_auto_candidates(app, "uiux_visual_review", images=True) == []
     assert len(warnings) == 1
@@ -87,7 +86,7 @@ def test_missing_configured_models_with_images_only_logs_missing_warning(
     app = initialized_orchestrator
     _arrange(app, monkeypatch, {}, role_tiers=["missing:1"])
     warnings = []
-    monkeypatch.setattr(core_state, "log_warning", warnings.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warnings.append)
 
     assert backends.ollama_auto_candidates(app, "uiux_visual_review", images=True) == []
     assert len(warnings) == 1
@@ -111,7 +110,7 @@ def test_image_filter_handles_unknown_and_empty_capabilities(
 ):
     app = initialized_orchestrator
     _arrange(app, monkeypatch, {"m:1": metadata})
-    monkeypatch.setattr(core_state, "log_warning", lambda *_: None)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", lambda *_: None)
 
     assert (
         backends.ollama_auto_candidates(app, "uiux_visual_review", images=True)

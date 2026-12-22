@@ -78,7 +78,7 @@ class AssistantAgent(BaseAgent):
             )
         )
         if sanitized != normalized:
-            from orchestrator.core.state import log_warning
+            from orchestrator.core.log import log_warning
 
             log_warning(
                 "Assistant CHANGELOG reply looked like a full report; kept only"
