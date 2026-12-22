@@ -7,7 +7,7 @@ import time
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core.state import ModelCallCancelled
+from orchestrator.core.errors import ModelCallCancelled
 
 PROMPT = "x" * 300_000
 SLOW_READER = "import sys,time; time.sleep(1.5); print(len(sys.stdin.read()))"

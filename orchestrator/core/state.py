@@ -19,6 +19,14 @@ from typing import NoReturn
 
 from orchestrator.core import acceptance, role_memory, verification
 from orchestrator.core.config import DEFAULT_CONFIG
+from orchestrator.core.errors import (
+    DeliveryRepairQueued,
+    DeveloperCallLimitReached,
+    ImplementationApprovalError,
+    LocalReviewRefused,
+    ModelCallCancelled,
+    ResponseContractError,
+)
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.core.memory_inject import system_prompt_for
 
@@ -39,30 +47,6 @@ ROUTER_BACKEND_DESCRIPTIONS = {
     "agy": "Cloud agent with selectable model and reasoning effort",
     "ollama": "Locally installed chat models; limited by host hardware",
 }
-
-
-class ModelCallCancelled(BaseException):
-    """Unwind provider fallback loops; only the workflow boundary handles cancellation."""
-
-
-class ResponseContractError(RuntimeError):
-    """The provider responded, but not in the format required by this call."""
-
-
-class DeliveryRepairQueued(RuntimeError):
-    """Delivery content needs an approved-scope Developer repair before retrying."""
-
-
-class DeveloperContractRetryExhausted(ResponseContractError):
-    """A Developer response still failed validation after a corrective retry."""
-
-
-class DeveloperCallLimitReached(RuntimeError):
-    """The current task exhausted its persisted Developer request budget."""
-
-
-class ImplementationApprovalError(RuntimeError):
-    """A writable operation lacks matching persisted owner approval evidence."""
 
 
 _QUOTED_TEXT = re.compile(r"\"[^\"\n]*\"|(?<!\w)'[^'\n]*'|`[^`\n]*`")
@@ -129,10 +113,6 @@ def _skip_quota_route(
 
 
 REVIEW_ROLES = frozenset({"architect", "reviewer"})
-
-
-class LocalReviewRefused(RuntimeError):
-    """Only a local model could answer for a role configured to review in the cloud."""
 
 
 def _first_backend(orchestrator, role: str) -> str:

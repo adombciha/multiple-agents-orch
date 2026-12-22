@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core.state import ModelCallCancelled, ResponseContractError
+from orchestrator.core.errors import ModelCallCancelled, ResponseContractError
 from orchestrator.roles.base_agent import is_strict_json_response
 from orchestrator.roles.manager import SALES_SELECTION_SCHEMA
 from test_agy_guard_hook import GUARD, payload

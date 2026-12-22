@@ -6,7 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core.state import AgentOrchestrator, ImplementationApprovalError
+from orchestrator.core.errors import ImplementationApprovalError
+from orchestrator.core.state import AgentOrchestrator
 from test_workflow_e2e import git
 
 

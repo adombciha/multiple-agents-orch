@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from orchestrator.core import changelog as changelog_md
 from orchestrator.core import scoring, verification
+from orchestrator.core.errors import DeliveryRepairQueued, ResponseContractError
 from orchestrator.roles.base_agent import (
     BaseAgent,
     extract_json_response,
@@ -238,8 +239,6 @@ def final_report_prompt(
 
 
 def _require_report(text: str) -> bool:
-    from orchestrator.core.state import ResponseContractError
-
     if not text.strip():
         raise ResponseContractError("The Manager returned an empty final report.")
     return True
@@ -464,7 +463,6 @@ class ManagerAgent(BaseAgent):
 
     def step_waiting_for_delivery(self):
         from orchestrator.core.state import (
-            DeliveryRepairQueued,
             log_header,
             log_info,
             log_success,

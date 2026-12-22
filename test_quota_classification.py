@@ -5,7 +5,7 @@ import pytest
 
 from orchestrator import AgentOrchestrator
 from orchestrator.core import backends, telemetry
-from orchestrator.core.state import (
+from orchestrator.core.errors import (
     DeveloperContractRetryExhausted,
     ModelCallCancelled,
     ResponseContractError,

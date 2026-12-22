@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core.state import ModelCallCancelled
+from orchestrator.core.errors import ModelCallCancelled
 from orchestrator.core.status import workflow_decision
 from orchestrator.main import apply_approve
 

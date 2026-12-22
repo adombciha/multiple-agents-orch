@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import main
-from orchestrator.core.state import AgentOrchestrator, ModelCallCancelled
+from orchestrator.core.errors import ModelCallCancelled
+from orchestrator.core.state import AgentOrchestrator
 from tests.helpers.ai_company import write_ai_company
 
 

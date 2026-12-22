@@ -5,9 +5,9 @@ from copy import deepcopy
 import pytest
 
 from orchestrator.core import acceptance
+from orchestrator.core.errors import ImplementationApprovalError
 from orchestrator.core.state import (
     AgentOrchestrator,
-    ImplementationApprovalError,
     delivery_snapshot_id,
 )
 from test_orchestrator import _prepare_gui_delivery_service

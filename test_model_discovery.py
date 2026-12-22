@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends, cloud_routing
-from orchestrator.core.state import ImplementationApprovalError
+from orchestrator.core.errors import ImplementationApprovalError
 from orchestrator.main import apply_continue
 
 

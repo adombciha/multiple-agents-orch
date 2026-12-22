@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core.state import AgentOrchestrator, ImplementationApprovalError
+from orchestrator.core.errors import ImplementationApprovalError
+from orchestrator.core.state import AgentOrchestrator
 from orchestrator.gui import GuiService
 from orchestrator.main import apply_approve, apply_review_decision
 
