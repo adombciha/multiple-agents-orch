@@ -11,7 +11,7 @@ import pytest
 from orchestrator import brain_cli
 from orchestrator import main as orchestrator_main
 from orchestrator.core import brain, memory_inject, memory_report, role_memory
-from orchestrator.core.state import developer_error_key
+from orchestrator.core.errors import developer_error_key
 
 RUN = "run-1"
 KEY = "tests/test_a.py::test_x"
