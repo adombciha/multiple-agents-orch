@@ -3,7 +3,6 @@
 from unittest.mock import Mock
 
 from orchestrator.core import backends
-from orchestrator.core import state as core_state
 
 TEXT = {"capabilities": ["completion"]}
 VISION = {"capabilities": ["completion", "vision"]}
@@ -48,7 +47,7 @@ def test_no_vision_model_returns_empty_and_warns(initialized_orchestrator, monke
     app = initialized_orchestrator
     _arrange(app, monkeypatch, {"text:1": TEXT, "text:2": TEXT})
     warnings = []
-    monkeypatch.setattr(core_state, "log_warning", warnings.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warnings.append)
 
     assert backends.ollama_auto_candidates(app, "uiux_visual_review", images=True) == []
     assert len(warnings) == 1

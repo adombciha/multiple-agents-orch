@@ -36,11 +36,7 @@ def render_architect_review(data: dict) -> str:
 class ArchitectAgent(BaseAgent):
 
     def step_reviewing_plan(self):
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success
 
         log_header("3. REVIEWING PLAN (Architect)")
         with open(self.orchestrator.requirements_path, "r", encoding="utf-8") as f:
@@ -100,7 +96,7 @@ class ArchitectAgent(BaseAgent):
             self._handle_plan_rejection(review)
 
     def _handle_plan_rejection(self, review):
-        from orchestrator.core.state import log_info, log_warning
+        from orchestrator.core.log import log_info, log_warning
 
         role_memory.record_event(self.orchestrator, "manager", "plan_rejected")
         log_warning("Implementation plan REJECTED by Architect.")

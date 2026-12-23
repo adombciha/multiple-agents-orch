@@ -394,7 +394,7 @@ def _uses_default_test_command(test_cmd: str) -> bool:
 
 def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
     """Run the configured test command; returns (command, exit code, output)."""
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     test_cmd = orchestrator.config.get("test_command", "git diff --stat")
     if (
@@ -495,12 +495,7 @@ class QAAgent(BaseAgent):
             return None, error
 
     def step_testing(self):
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-            log_warning,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success, log_warning
 
         log_header("5. TESTING & VERIFICATION (QA Agent)")
         self.orchestrator.state.pop("qa_verdicts", None)

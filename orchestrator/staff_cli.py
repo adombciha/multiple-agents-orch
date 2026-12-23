@@ -6,7 +6,7 @@ import json
 import time
 
 from orchestrator.core import backends, brain, scoring, staff
-from orchestrator.core.state import log_error, log_success, log_warning
+from orchestrator.core.log import log_error, log_success, log_warning
 
 
 def _full_name(installed, model: str) -> str:

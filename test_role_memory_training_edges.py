@@ -145,7 +145,7 @@ def test_usage_log_has_no_content_and_names_the_same_answering_model(app):
 def test_failed_call_keeps_its_own_error_when_training_write_fails(app, monkeypatch):
     app.config["brain_db"] = "missing/brain.db"
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     with pytest.raises(RuntimeError, match="model down"):
         app._call_with_usage(

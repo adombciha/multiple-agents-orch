@@ -7,7 +7,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core import state as state_module
 from orchestrator.core import status as status_module
 from orchestrator.main import _cmd_status, new_run_state
 
@@ -95,7 +94,7 @@ def test_router_stops_waiting_after_consecutive_timeouts_across_processes(
     app, post, monkeypatch
 ):
     warning = Mock()
-    monkeypatch.setattr(state_module, "log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     for number in range(3):
         assert route(app, f"summary {number}") is None
         restart(app)
@@ -222,8 +221,8 @@ def test_router_off_logs_once_per_process_and_does_not_cache_none(
     reach_off_state(app)
     info = Mock()
     warning = Mock()
-    monkeypatch.setattr(state_module, "log_info", info)
-    monkeypatch.setattr(state_module, "log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_info", info)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     assert route(app, "repeated summary") is None
     assert route(app, "repeated summary") is None

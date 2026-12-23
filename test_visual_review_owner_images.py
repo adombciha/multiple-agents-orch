@@ -8,7 +8,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import ollama_endpoint
-from orchestrator.core import state as core_state
 
 
 def _arrange(app, monkeypatch):
@@ -221,7 +220,7 @@ def test_consult_specialists_logs_missing_owner_image_and_continues(
     ]
     app.state["visual_image_paths"] = [str(tmp_path / "deleted.png")]
     warnings = []
-    monkeypatch.setattr(core_state, "log_warning", warnings.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warnings.append)
 
     notes = app.consult_specialists("requirements", "plan", context="diff")
 

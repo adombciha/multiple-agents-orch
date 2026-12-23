@@ -7162,10 +7162,8 @@ def test_route_ollama_model_logs_bounded_http_error_details(
         "post",
         Mock(return_value=Mock(status_code=400, text="bad request " * 100)),
     )
-    from orchestrator.core import state
-
     log = Mock()
-    monkeypatch.setattr(state, "log_warning", log)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", log)
 
     assert (
         backends.route_ollama_model_with_router(
@@ -7459,8 +7457,6 @@ def test_router_caches_ranking_for_same_task_and_candidates(
 def test_router_http_failure_cools_down_endpoint_once(
     initialized_orchestrator, monkeypatch
 ):
-    from orchestrator.core import state
-
     candidates = ["model-a", "model-b", "model-c"]
     monkeypatch.setattr(
         backends,
@@ -7470,7 +7466,7 @@ def test_router_http_failure_cools_down_endpoint_once(
     post = Mock(return_value=Mock(status_code=503, text="router unavailable"))
     monkeypatch.setattr(backends.requests, "post", post)
     warning = Mock()
-    monkeypatch.setattr(state, "log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     assert (
         backends.route_ollama_model_with_router(
@@ -9572,15 +9568,13 @@ def test_test_command_publishes_output_before_exit_without_changing_state(
 ):
     import threading
 
-    from orchestrator.core import state as state_module
-
     app = initialized_orchestrator
     live = tmp_path / "live.txt"
     release = tmp_path / "release"
     notice = threading.Event()
     result = []
     before = app.state_path.read_bytes()
-    monkeypatch.setattr(state_module, "log_info", lambda message: notice.set())
+    monkeypatch.setattr("orchestrator.core.log.log_info", lambda message: notice.set())
     script = (
         "import pathlib,sys,time; "
         "print('test_live.py::test_one PASSED', flush=True); "

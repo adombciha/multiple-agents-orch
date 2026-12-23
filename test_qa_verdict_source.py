@@ -15,7 +15,7 @@ def test_qa_report_names_the_fallback_that_answered(qa_app, monkeypatch):
         Mock(side_effect=RuntimeError("codex crashed")),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app.step_testing()
     report = app.qa_report_path.read_text()
     assert "Answered by: ollama/first:v1 (configured route: codex/auto)" in report
@@ -32,7 +32,7 @@ def test_qa_report_names_the_model_whose_reply_was_kept(qa_app, monkeypatch):
     app = qa_app
     configure_routes(app, monkeypatch, ["not JSON", "{}", result()])
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app.step_testing()
     report = app.qa_report_path.read_text()
     assert "Answered by: ollama/second:v1 (configured route: ollama/auto)" in report

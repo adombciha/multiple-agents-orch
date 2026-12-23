@@ -103,7 +103,7 @@ def _has_line(existing: str, line: str) -> bool:
 
 def write_entry(path: Path, reply: str, marker: str | None = None) -> bool:
     """Write one normalized entry line; return whether the file changed."""
-    from orchestrator.core.state import log_info, log_warning
+    from orchestrator.core.log import log_info, log_warning
 
     line = entry_line(reply)
     if not line:

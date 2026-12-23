@@ -7,7 +7,6 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import backends
-from orchestrator.core import state as state_module
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.main import _cmd_status
 
@@ -56,7 +55,7 @@ def local_post(monkeypatch):
 @pytest.fixture
 def warning(monkeypatch):
     mock = Mock()
-    monkeypatch.setattr(state_module, "log_warning", mock)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", mock)
     return mock
 
 

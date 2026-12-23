@@ -7,7 +7,6 @@ import requests
 
 from orchestrator import main
 from orchestrator.core import backends, ollama_endpoint
-from orchestrator.core import state as core_state
 
 INSTALLED = {"a:1": {}, "b:1": {}, "c:1": {}}
 
@@ -27,7 +26,7 @@ def _arrange(app, monkeypatch, *, role_tiers=None, model_tiers=(), installed=INS
 
 def _warnings(monkeypatch):
     captured = []
-    monkeypatch.setattr(core_state, "log_warning", captured.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", captured.append)
     return captured
 
 

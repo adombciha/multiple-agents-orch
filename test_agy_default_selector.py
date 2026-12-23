@@ -116,7 +116,7 @@ def test_unmatched_agy_selector_warns_with_available_models(
     current_catalog, monkeypatch
 ):
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app = Mock(_get_compact_task_summary=Mock(return_value="task"))
 
     with pytest.raises(cloud_routing.ModelDiscoveryError) as captured:
@@ -272,7 +272,7 @@ def test_select_agy_model_filters_prohibited_models_from_no_match_warning(monkey
         Mock(return_value=Mock(returncode=0, stdout=output)),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app = Mock(_get_compact_task_summary=Mock(return_value="task"))
 
     with pytest.raises(cloud_routing.ModelDiscoveryError) as captured:
@@ -296,7 +296,7 @@ def test_select_agy_model_no_match_reports_none_when_cache_unpopulated(monkeypat
         Mock(side_effect=RuntimeError("unresolved")),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app = Mock(_get_compact_task_summary=Mock(return_value="task"))
 
     with pytest.raises(cloud_routing.ModelDiscoveryError) as captured:
@@ -327,7 +327,7 @@ def test_select_agy_model_propagates_non_no_match_errors_without_warning(
         Mock(return_value=Mock(returncode=0, stdout=stdout)),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     app = Mock(_get_compact_task_summary=Mock(return_value="task"))
 
     with pytest.raises(cloud_routing.ModelDiscoveryError) as captured:
@@ -341,7 +341,7 @@ def test_select_agy_model_resolves_default_selector_without_warning(
     current_catalog, monkeypatch
 ):
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
     monkeypatch.setattr(
         backends,
         "route_ollama_model_with_router",

@@ -75,7 +75,7 @@ def test_reviewer_fallback_is_named_in_review_json_and_preview(tmp_path, monkeyp
     app = _review_app(tmp_path, monkeypatch)
     _backends(monkeypatch, APPROVED)
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_reviewing_code()
 

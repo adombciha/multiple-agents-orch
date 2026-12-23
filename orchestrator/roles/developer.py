@@ -416,12 +416,7 @@ class DeveloperAgent(BaseAgent):
         return []
 
     def step_developing_plan(self):
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-            log_warning,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success, log_warning
 
         log_header("2. DEVELOPING PLAN (Developer)")
         with open(self.orchestrator.requirements_path, "r", encoding="utf-8") as f:
@@ -964,7 +959,7 @@ class DeveloperAgent(BaseAgent):
         allow_markdown_heading_changes: bool = False,
         validation_errors: list[str] | None = None,
     ) -> list[str]:
-        from orchestrator.core.state import log_success, log_warning
+        from orchestrator.core.log import log_success, log_warning
 
         if not dry_run and self.orchestrator.state.get("state") == "IMPLEMENTING":
             self.orchestrator.prepare_implementation()
@@ -1225,11 +1220,8 @@ class DeveloperAgent(BaseAgent):
         return list(dict.fromkeys(written_files))
 
     def retry_task_or_pause(self, task: dict, error: str) -> None:
-        from orchestrator.core.state import (
-            developer_error_signature,
-            log_info,
-            log_warning,
-        )
+        from orchestrator.core.log import log_info, log_warning
+        from orchestrator.core.state import developer_error_signature
 
         task_id = task.get("id")
         signatures = self.orchestrator.state.setdefault(
@@ -1275,7 +1267,7 @@ class DeveloperAgent(BaseAgent):
     def _call_developer_guarded(self, task, role, prompt, system_prompt, validator):
         """One Developer call; files it changed itself instead of returning blocks are reverted."""
         from orchestrator.core import verification
-        from orchestrator.core.state import log_warning
+        from orchestrator.core.log import log_warning
 
         self.orchestrator.prepare_implementation()
         before = verification.direct_write_snapshot(self.orchestrator)
@@ -1304,7 +1296,7 @@ class DeveloperAgent(BaseAgent):
     def _handle_route_failure(self, task: dict, error: RuntimeError) -> None:
         """Every route failed; an input that fit none of them costs no retry."""
         from orchestrator.core import backends
-        from orchestrator.core.state import log_warning
+        from orchestrator.core.log import log_warning
 
         if not isinstance(error, backends.InputContextExceeded):
             self.retry_task_or_pause(task, str(error))
@@ -1361,12 +1353,7 @@ class DeveloperAgent(BaseAgent):
 
     def step_implementing(self):
         from orchestrator.core.cloud_routing import ModelDiscoveryError
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-            log_warning,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success, log_warning
 
         log_header("4. IMPLEMENTING CODE (Developer)")
         if (

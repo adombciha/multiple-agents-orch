@@ -138,7 +138,7 @@ def discover_codex_models() -> dict[str, dict]:
 
 def select_codex_model(orchestrator, role: str, prompt: str) -> tuple[str, str | None]:
     from orchestrator.core import backends
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     fallback_effort = orchestrator.config.get("reasoning_effort", {}).get(role)
     summary = orchestrator._get_compact_task_summary(role, prompt)
@@ -233,7 +233,7 @@ def _agy_fallback_model(by_effort: dict[str, str], wanted: str) -> str:
 
 def select_agy_model(orchestrator, role: str, prompt: str, selector: str) -> str:
     from orchestrator.core import backends
-    from orchestrator.core.state import log_info, log_warning
+    from orchestrator.core.log import log_info, log_warning
 
     if not cloud_model_allowed(selector.removeprefix("auto:")):
         raise RuntimeError(f"AGY model is prohibited or unresolved: {selector!r}")

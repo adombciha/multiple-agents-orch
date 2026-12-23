@@ -232,7 +232,7 @@ def _call(orch, family: str, prompt: str) -> list:
 
 
 def _fail(orch, item: tuple, error: Exception) -> None:
-    from orchestrator.core.state import describe_error, log_warning
+    from orchestrator.core.log import describe_error, log_warning
 
     tries, text = int(item[4] or 0) + 1, describe_error(error)
     log_warning(f"Role memory retrospective for {item[1]} failed: {text}")
@@ -307,7 +307,7 @@ def guard(
     family: str, items, trigger_text: str, existing: list[str], trigger_key: str = ""
 ) -> list[dict]:
     """The code gate between model output and role_memories; returns the accepted items."""
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     accepted: list[dict] = []
     for item in list(items)[:MAX_MEMORIES_PER_RETRO]:
@@ -324,7 +324,7 @@ def guard(
 
 
 def _write(orch, item: tuple, events: list[tuple], memory: dict) -> None:
-    from orchestrator.core.state import log_info
+    from orchestrator.core.log import log_info
 
     if memory["kind"] == "lesson" and brain.read(
         orch, "SELECT 1 FROM role_memories WHERE trigger_key = ?", (item[2],)

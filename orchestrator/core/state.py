@@ -17,7 +17,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import NoReturn
 
-from orchestrator.core import acceptance, role_memory, verification
+from orchestrator.core import acceptance, log, role_memory, verification
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.errors import (
     DeliveryRepairQueued,
@@ -70,34 +70,8 @@ def developer_error_signature(error: str) -> str:
     return hashlib.sha256(developer_error_key(error).encode("utf-8")).hexdigest()
 
 
-class Colors:
-    HEADER = "\033[95m"
-    BLUE = "\033[94m"
-    GREEN = "\033[92m"
-    WARNING = "\033[93m"
-    FAIL = "\033[91m"
-    ENDC = "\033[0m"
-    BOLD = "\033[1m"
-
-
-def log_info(msg: str):
-    print(f"{Colors.BLUE}[*] {msg}{Colors.ENDC}")
-
-
-def log_success(msg: str):
-    print(f"{Colors.GREEN}[+] {msg}{Colors.ENDC}")
-
-
-def log_warning(msg: str):
-    print(f"{Colors.WARNING}[!] {msg}{Colors.ENDC}")
-
-
-def log_error(msg: str):
-    print(f"{Colors.FAIL}[-] {msg}{Colors.ENDC}")
-
-
 def _skip_failed_route(errors: list[str], route: str) -> None:
-    log_info(f"Skipping unavailable model route: {route}")
+    log.log_info(f"Skipping unavailable model route: {route}")
     errors.append(f"{route}: skipped (failed earlier in this run)")
 
 
@@ -107,7 +81,7 @@ def _skip_quota_route(
     until = orchestrator.state.get("quota_exhausted_backends", {}).get(backend)
     if isinstance(until, (int, float)) and not isinstance(until, bool):
         remaining = max(1, int(until - time.time()))
-        log_info(f"Skipping {route}: {backend} quota cooldown ({remaining}s left)")
+        log.log_info(f"Skipping {route}: {backend} quota cooldown ({remaining}s left)")
         errors.append(f"{route}: skipped ({backend} quota cooldown, {remaining}s left)")
     return True
 
@@ -158,8 +132,8 @@ def _fall_back_to_ollama(orchestrator, role: str, reason: str) -> None:
     """Call before every cloud-to-Ollama fallback; refuses it for cloud reviews."""
     if _local_review_refused(orchestrator, role):
         _refuse_local_review(orchestrator, role, reason)
-    log_warning(reason)
-    log_warning("Falling back to Ollama backend.")
+    log.log_warning(reason)
+    log.log_warning("Falling back to Ollama backend.")
 
 
 def _raise_routes_failed(
@@ -208,12 +182,6 @@ def _needs_file_block_hint(role: str, prompt: str) -> bool:
     )
 
 
-def describe_error(error: BaseException) -> str:
-    """Keep the exception type when its message is empty or ambiguous (KeyError('x'))."""
-    message = str(error)
-    return f"{type(error).__name__}: {message}" if message else type(error).__name__
-
-
 SPECIALIST_ROLES = frozenset(
     "sales security ra sre devops uiux uiux_visual_review fae integration".split()
 )
@@ -232,13 +200,9 @@ def _is_readme_only_scope(scope: str) -> bool:
 
 
 def _specialist_failed(failures: list[str] | None, role: str, error: Exception) -> None:
-    log_warning(f"Optional {role} specialist failed: {error}")
+    log.log_warning(f"Optional {role} specialist failed: {error}")
     if failures is not None:
-        failures.append(f"{role}: {describe_error(error)}")
-
-
-def log_header(msg: str):
-    print(f"\n{Colors.HEADER}{Colors.BOLD}=== {msg} ==={Colors.ENDC}")
+        failures.append(f"{role}: {log.describe_error(error)}")
 
 
 def delivery_snapshot_id(snapshot: dict) -> str:
@@ -408,7 +372,7 @@ class AgentOrchestrator:
                         raise RuntimeError(
                             "A completed run still has an undelivered worktree; deliver or preserve it before initializing a new run."
                         )
-                    log_info("Clearing completed or failed workflow artifacts.")
+                    log.log_info("Clearing completed or failed workflow artifacts.")
                     self.clear_run_artifacts()
             except (OSError, json.JSONDecodeError) as error:
                 raise RuntimeError(
@@ -420,18 +384,18 @@ class AgentOrchestrator:
             from orchestrator.core.scoring import _write_atomic
 
             _write_atomic(self.config_path, json.dumps(DEFAULT_CONFIG, indent=2))
-            log_success(f"Created config: {self.config_path}")
+            log.log_success(f"Created config: {self.config_path}")
         else:
-            log_info(f"Config already exists: {self.config_path}")
+            log.log_info(f"Config already exists: {self.config_path}")
 
         # Write initial state if not exists
         if not self.state_path.exists():
             self.save_state()
-            log_success(f"Created state file: {self.state_path}")
+            log.log_success(f"Created state file: {self.state_path}")
         else:
-            log_info(f"State file already exists: {self.state_path}")
+            log.log_info(f"State file already exists: {self.state_path}")
 
-        log_info(
+        log.log_info(
             "Use 'ollama_url': 'auto' to try loopback and detect the current Windows gateway."
         )
 
@@ -663,7 +627,7 @@ class AgentOrchestrator:
 
             write_snapshot(self, skip_if_unchanged=True)
         except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
-            log_warning(f"Could not update status snapshot: {error}")
+            log.log_warning(f"Could not update status snapshot: {error}")
 
     def read_state_snapshot(self) -> dict:
         """Read the committed state without changing worker memory or run artifacts."""
@@ -1403,7 +1367,7 @@ class AgentOrchestrator:
         self.action_items_path.write_text(
             json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8"
         )
-        log_warning(
+        log.log_warning(
             "Delivery content errors returned to RD; QA, review and a new delivery confirmation remain required."
         )
         return True
@@ -1624,7 +1588,7 @@ class AgentOrchestrator:
 
                 write_snapshot(self)
             except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
-                log_warning(f"Could not update status snapshot: {error}")
+                log.log_warning(f"Could not update status snapshot: {error}")
 
     def request_pause(self, *, cancel_model: bool = False):
         """Atomically persist a safe pause request independently of workflow state."""
@@ -1672,7 +1636,7 @@ class AgentOrchestrator:
         self.pause_for_human_review(
             "Owner", "Pause requested by owner.", current_state, current_state
         )
-        log_warning("Safe pause requested; workflow stopped at a step boundary.")
+        log.log_warning("Safe pause requested; workflow stopped at a step boundary.")
         return True
 
     @contextmanager
@@ -1830,7 +1794,7 @@ class AgentOrchestrator:
         used its escalation, or none configured)."""
         max_escalations = self.config.get("max_plan_escalations", 1)
         if self.state.get("plan_escalations", 0) >= max_escalations:
-            log_warning(
+            log.log_warning(
                 f"Reached max plan escalations; pausing for human review after {source} rejection."
             )
             self.pause_for_human_review(
@@ -1860,7 +1824,7 @@ class AgentOrchestrator:
                     f"{feedback[:2000]}\n"
                 )
         self.save_state()
-        log_warning(
+        log.log_warning(
             f"Reached max code revisions after {source} rejection; escalating to the Manager for a plan reconsideration ({self.state['plan_escalations']}/{max_escalations})."
         )
         return True
@@ -1992,7 +1956,7 @@ class AgentOrchestrator:
                             if recent
                             else "waiting for output"
                         )
-                        log_info(
+                        log.log_info(
                             f"Test still running ({int(elapsed)}s / {timeout}s): {latest}"
                         )
                         last_notice = elapsed
@@ -2372,7 +2336,7 @@ class AgentOrchestrator:
         first = routes[0] if routes else [self.get_backend(role)]
         configured = "/".join(map(str, first))
         if backend != first[0]:
-            log_warning(
+            log.log_warning(
                 f"The {role} verdict came from {backend}/{model}, "
                 f"not the configured {configured}."
             )
@@ -2538,7 +2502,7 @@ class AgentOrchestrator:
                         effective_routes.append([backend, model])
             else:
                 non_discovery_failure = True
-                log_warning(
+                log.log_warning(
                     "No installed Ollama chat-capable models were discovered; skipping local routes."
                 )
                 errors.append(
@@ -2639,14 +2603,14 @@ class AgentOrchestrator:
                     "error", "Developer output contract previously failed"
                 )
                 errors.append(f"{route}: {error}")
-                log_info(f"Skipping contract-failed model route: {route}")
+                log.log_info(f"Skipping contract-failed model route: {route}")
                 continue
             if route in failed_routes:
                 non_discovery_failure = True
                 _skip_failed_route(errors, route)
                 continue
             try:
-                log_info(
+                log.log_info(
                     f"Requesting Agent '{role}' (Backend: {backend}, Model: {model})..."
                 )
                 response = request_route(backend, model, prompt)
@@ -2664,7 +2628,7 @@ class AgentOrchestrator:
                             validation_error,
                             response,
                         )
-                        log_warning(f"{route} rejected QA response: {diagnostic}")
+                        log.log_warning(f"{route} rejected QA response: {diagnostic}")
                         if attempt == 2:
                             validation_error = diagnostic
                             break
@@ -2715,7 +2679,7 @@ class AgentOrchestrator:
                                 f"Developer task {task_id} reached its request limit "
                                 f"({used}/{max_developer_calls}); route errors: {route_errors}"
                             )
-                        log_warning(
+                        log.log_warning(
                             f"{route} returned an invalid Developer contract; requesting a correction."
                         )
                         previous_error = validation_error
@@ -2756,7 +2720,7 @@ class AgentOrchestrator:
                     and response_schema is not None
                     and not structured_qa
                 ):
-                    log_warning(
+                    log.log_warning(
                         f"{backend}/{model} violated the strict JSON contract; stopping without a token-consuming fallback."
                     )
                     raise RuntimeError(
@@ -2794,7 +2758,7 @@ class AgentOrchestrator:
                     self.save_state()
                 if exhausted:
                     backends.mark_backend_quota_exhausted(self, backend)
-                log_warning(f"{backend}/{model} failed: {error}; trying next route.")
+                log.log_warning(f"{route} failed: {error}; trying next route.")
         discovery = None if non_discovery_failure else discovery_error
         local_refused = len(routes) < len(configured)
         context_only = 0 < context_errors == len(errors)
@@ -2847,7 +2811,7 @@ class AgentOrchestrator:
         if self.state.get("state") == "IMPLEMENTING" and role.startswith("developer"):
             self.prepare_implementation()
         backend = self._start_agent_call(role)
-        log_info(f"Requesting Agent '{role}' (Backend: {backend})...")
+        log.log_info(f"Requesting Agent '{role}' (Backend: {backend})...")
 
         system_prompt = system_prompt_for(self, role, system_prompt)
 
@@ -2945,7 +2909,7 @@ class AgentOrchestrator:
                 "Git worktree cleanup failed; existing work was preserved."
             )
 
-        log_info(
+        log.log_info(
             f"Setting up isolated Git worktree at {wt_path} on branch 'ai-feature-branch'..."
         )
         wt_path.parent.mkdir(exist_ok=True, parents=True)
@@ -2955,9 +2919,9 @@ class AgentOrchestrator:
             cwd=self.workspace,
         )
         if code != 0:
-            log_error(f"Failed to create git worktree: {output}")
+            log.log_error(f"Failed to create git worktree: {output}")
             raise RuntimeError("Git worktree setup failed.")
-        log_success("Git worktree successfully established.")
+        log.log_success("Git worktree successfully established.")
 
     def _backup_reset_worktree(self, wt_path):
         """Keep committed history and all worktree files before an explicit discard."""
@@ -3081,7 +3045,7 @@ class AgentOrchestrator:
                     )
             else:
                 os.replace(directory, destination)
-            log_info(f"Reset backup preserved at {destination}")
+            log.log_info(f"Reset backup preserved at {destination}")
         return destination
 
     def cleanup_worktree(self, merge=False, *, discard=False):
@@ -3092,7 +3056,7 @@ class AgentOrchestrator:
         if wt_path.is_symlink() or not self.ai_dir.resolve().is_relative_to(
             self.workspace.resolve()
         ):
-            log_error(
+            log.log_error(
                 "Worktree path is outside this project or is a symlink; preserved."
             )
             return False
@@ -3107,7 +3071,7 @@ class AgentOrchestrator:
         if not self.config.get("use_worktree", True) or not self.has_git:
             if not worktree_exists:
                 return True
-            log_error(
+            log.log_error(
                 "Cannot safely clean an existing worktree while worktree mode or Git is unavailable."
             )
             return False
@@ -3116,7 +3080,7 @@ class AgentOrchestrator:
             ["git", "worktree", "list", "--porcelain"], cwd=self.workspace
         )
         if code != 0:
-            log_error(f"Failed to list Git worktrees: {listed}")
+            log.log_error(f"Failed to list Git worktrees: {listed}")
             return False
         listing = listed.partition("stdout:\n")[2].partition("\nstderr:")[0]
         owned = any(
@@ -3138,17 +3102,18 @@ class AgentOrchestrator:
                 ],
                 cwd=self.workspace,
             )
-            branch_exists = code == 0
-            if not branch_exists:
-                log_error("The owned worktree branch no longer exists.")
+            if code != 0:
+                log.log_error("The owned worktree branch no longer exists.")
                 return False
-            if branch_exists:
-                log_info(f"Merging 'ai-feature-branch' back into {self.base_branch}...")
+            else:
+                log.log_info(
+                    f"Merging 'ai-feature-branch' back into {self.base_branch}..."
+                )
                 code, status = self.run_command(
                     ["git", "status", "--porcelain"], cwd=wt_path
                 )
                 if code != 0:
-                    log_error(f"Failed to inspect feature worktree: {status}")
+                    log.log_error(f"Failed to inspect feature worktree: {status}")
                     return False
                 changes = (
                     status.partition("stdout:\n")[2].partition("\nstderr:")[0].strip()
@@ -3156,7 +3121,7 @@ class AgentOrchestrator:
                 if changes:
                     code, output = self.run_command(["git", "add", "."], cwd=wt_path)
                     if code != 0:
-                        log_error(f"Failed to stage feature worktree: {output}")
+                        log.log_error(f"Failed to stage feature worktree: {output}")
                         self.state.update(
                             worktree_failure_stage="stage", worktree_merge_error=output
                         )
@@ -3166,7 +3131,7 @@ class AgentOrchestrator:
                         cwd=wt_path,
                     )
                     if code != 0:
-                        log_error(f"Failed to commit feature worktree: {output}")
+                        log.log_error(f"Failed to commit feature worktree: {output}")
                         self.state.update(
                             worktree_failure_stage="commit", worktree_merge_error=output
                         )
@@ -3176,7 +3141,7 @@ class AgentOrchestrator:
                     ["git", "merge", "ai-feature-branch"], cwd=self.workspace
                 )
                 if code != 0:
-                    log_error(
+                    log.log_error(
                         f"Failed to merge feature branch due to conflict: {output}"
                     )
                     _, conflict_output = self.run_command(
@@ -3197,15 +3162,14 @@ class AgentOrchestrator:
                     self.state["worktree_failure_stage"] = "merge"
                     self.run_command(["git", "merge", "--abort"], cwd=self.workspace)
                     self.save_state()
-                    log_warning(
+                    log.log_warning(
                         "Merge was aborted; the preserved feature worktree will be repaired by RD."
                     )
-                    log_warning(
+                    log.log_warning(
                         "The 'ai-feature-branch' and your worktree are preserved."
                     )
                     return False
-                else:
-                    log_success(f"Successfully merged changes to {self.base_branch}!")
+                log.log_success(f"Successfully merged changes to {self.base_branch}!")
 
         if discard:
             try:
@@ -3222,9 +3186,9 @@ class AgentOrchestrator:
                         "Worktree ownership changed; nothing was removed."
                     )
             except (OSError, RuntimeError, tarfile.TarError) as error:
-                log_error(f"Reset backup failed; worktree preserved: {error}")
+                log.log_error(f"Reset backup failed; worktree preserved: {error}")
                 return False
-        log_info("Removing Git worktree...")
+        log.log_info("Removing Git worktree...")
         code, output = self.run_command(
             [
                 "git",
@@ -3236,7 +3200,7 @@ class AgentOrchestrator:
             cwd=self.workspace,
         )
         if code != 0:
-            log_error(f"Failed to remove git worktree: {output}")
+            log.log_error(f"Failed to remove git worktree: {output}")
             return False
         if discard:
             expected_head = json.loads((backup / "manifest.json").read_text())["head"]
@@ -3246,7 +3210,7 @@ class AgentOrchestrator:
                 ).strip()
                 != expected_head
             ):
-                log_error(
+                log.log_error(
                     "Feature branch moved during reset; branch preserved with reset backup."
                 )
                 return False
@@ -3255,7 +3219,7 @@ class AgentOrchestrator:
             cwd=self.workspace,
         )
         if code != 0:
-            log_error(f"Failed to delete feature branch: {output}")
+            log.log_error(f"Failed to delete feature branch: {output}")
             return False
         return True
 
@@ -3386,7 +3350,7 @@ class AgentOrchestrator:
         if self.state.get("workflow_mode") != "research" and _is_readme_only_scope(
             scope
         ):
-            log_info("README-only task; skipping specialist consultation.")
+            log.log_info("README-only task; skipping specialist consultation.")
             return ""
         reports = []
         visual_context = "\n".join(
@@ -3467,7 +3431,7 @@ class AgentOrchestrator:
         return self.manager.step_waiting_for_delivery()
 
     def step_researching(self):
-        log_header("RESEARCHING (Sales / RA)")
+        log.log_header("RESEARCHING (Sales / RA)")
         requirements = self.requirements_path.read_text(encoding="utf-8")
         request = self.request_path.read_text(encoding="utf-8")
         failures: list[str] = []
@@ -3490,7 +3454,7 @@ class AgentOrchestrator:
         self.meeting_memory_path.write_text(report, encoding="utf-8")
         self.state["state"] = "COMPLETED"
         self.save_state()
-        log_success(f"Research report saved to {self.human_report_path}")
+        log.log_success(f"Research report saved to {self.human_report_path}")
 
     def parse_and_write_files(
         self,
@@ -3526,7 +3490,7 @@ class AgentOrchestrator:
         if self.check_pause_at_step_boundary():
             return False
         current_state = self.state["state"]
-        log_info(f"Current state is: {current_state}")
+        log.log_info(f"Current state is: {current_state}")
 
         if current_state == "PLANNING":
             self.step_planning()
@@ -3551,9 +3515,11 @@ class AgentOrchestrator:
 
             actions = next_actions(self.state)
             choices = ", ".join(action["command"] for action in actions)
-            log_warning(f"Currently waiting for owner review. Next actions: {choices}")
+            log.log_warning(
+                f"Currently waiting for owner review. Next actions: {choices}"
+            )
         elif current_state == "FAILED":
-            log_error("Workflow failed. Please reset or start a new task.")
+            log.log_error("Workflow failed. Please reset or start a new task.")
         else:
             self._require_known_state()
         return True
@@ -3567,7 +3533,7 @@ class AgentOrchestrator:
                 return False
             except LocalReviewRefused as error:
                 current = self.state.get("state", "PLANNING")
-                log_warning(str(error))
+                log.log_warning(str(error))
                 self.pause_for_human_review(
                     "Orchestrator", str(error), current, current
                 )
@@ -3582,10 +3548,12 @@ class AgentOrchestrator:
             current = self.state.get("state", "PLANNING")
             if current in {"COMPLETED", "WAITING_FOR_OWNER", "FAILED"}:
                 # The step already stopped the run; keep its own record.
-                log_error(f"Could not reload workflow state: {describe_error(error)}")
+                log.log_error(
+                    f"Could not reload workflow state: {log.describe_error(error)}"
+                )
                 return False
             self.pause_for_human_review(
-                "Orchestrator", describe_error(error), current, current
+                "Orchestrator", log.describe_error(error), current, current
             )
             return False
 
@@ -3597,7 +3565,7 @@ class AgentOrchestrator:
         memory_retro.drain_if_due(self)
         delivery = self.state.get("delivery", {})
         if self.state.get("state") == "COMPLETED" and delivery.get("delivered"):
-            log_success("Project already delivered; nothing to continue.")
+            log.log_success("Project already delivered; nothing to continue.")
             return
         while self.state["state"] not in ["COMPLETED", "WAITING_FOR_OWNER", "FAILED"]:
             if self.consume_pause_request():
@@ -3613,7 +3581,7 @@ class AgentOrchestrator:
                     failed_state = self.state.get("state", "PLANNING")
                     self.pause_for_human_review(
                         "Orchestrator",
-                        describe_error(error),
+                        log.describe_error(error),
                         failed_state,
                         failed_state,
                     )
@@ -3625,7 +3593,10 @@ class AgentOrchestrator:
             except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause
                 failed_state = self.state.get("state", "PLANNING")
                 self.pause_for_human_review(
-                    "Orchestrator", describe_error(error), failed_state, failed_state
+                    "Orchestrator",
+                    log.describe_error(error),
+                    failed_state,
+                    failed_state,
                 )
                 return
             if not self._reload_after_step():
@@ -3642,6 +3613,6 @@ class AgentOrchestrator:
             raise
         except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
             raise RuntimeError(
-                f"Could not finish the completed run: {describe_error(error)}. "
+                f"Could not finish the completed run: {log.describe_error(error)}. "
                 "Fix the cause, then use `run` to retry."
             ) from error

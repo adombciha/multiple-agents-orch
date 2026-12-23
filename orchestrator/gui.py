@@ -19,12 +19,9 @@ from urllib.parse import urlsplit
 
 from orchestrator.core import acceptance, brain, role_memory, staff
 from orchestrator.core.errors import DeliveryRepairQueued
+from orchestrator.core.log import log_warning
 from orchestrator.core.runlock import RunLock
-from orchestrator.core.state import (
-    AgentOrchestrator,
-    delivery_snapshot_id,
-    log_warning,
-)
+from orchestrator.core.state import AgentOrchestrator, delivery_snapshot_id
 from orchestrator.core.status import (
     STAGE_LABELS,
     workflow_decision,

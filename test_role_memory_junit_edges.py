@@ -261,7 +261,7 @@ def test_unwritable_brain_db_does_not_stop_qa(qa_app, monkeypatch):
     )
     _prepare(qa_app, monkeypatch, xml=xml)
     warnings = []
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warnings.append)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warnings.append)
 
     qa_app.step_testing()
 

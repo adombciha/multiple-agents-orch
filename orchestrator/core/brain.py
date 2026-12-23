@@ -75,7 +75,7 @@ def _connect(orchestrator) -> sqlite3.Connection:
 
 
 def _warn(action: str, error: sqlite3.Error) -> None:
-    from orchestrator.core.state import describe_error, log_warning
+    from orchestrator.core.log import describe_error, log_warning
 
     log_warning(f"Company memory (brain) {action} failed: {describe_error(error)}")
 

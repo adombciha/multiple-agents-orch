@@ -116,10 +116,7 @@ class ReviewerAgent(BaseAgent):
             return None
 
     def step_reviewing_code(self):
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-        )
+        from orchestrator.core.log import log_header, log_info
 
         log_header("6. REVIEWING CODE (Architect / Reviewer)")
         agent_context = json.dumps(
@@ -336,7 +333,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             )
 
     def _approve_code(self, has_criteria: bool, reviewed_files: dict | None) -> None:
-        from orchestrator.core.state import log_success
+        from orchestrator.core.log import log_success
 
         log_success("Code changes APPROVED by Reviewer!")
         requires_delivery = has_criteria or (
@@ -354,7 +351,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
         self.orchestrator.save_state()
 
     def _revise_code(self, review: str):
-        from orchestrator.core.state import log_info, log_warning
+        from orchestrator.core.log import log_info, log_warning
 
         description = (
             f"Fix Code Review Issues. Feedback from Reviewer:\n{review[:2000]}"

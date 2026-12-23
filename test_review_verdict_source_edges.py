@@ -37,7 +37,7 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
         codex=Mock(side_effect=RuntimeError("usage limit reached")),
     )
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_reviewing_code()
 
@@ -68,7 +68,7 @@ def test_first_route_success_emits_no_mismatch_warning_or_fallback_flag(
 
     _backends(monkeypatch, codex=codex)
     warning = Mock()
-    monkeypatch.setattr("orchestrator.core.state.log_warning", warning)
+    monkeypatch.setattr("orchestrator.core.log.log_warning", warning)
 
     app.step_reviewing_code()
 

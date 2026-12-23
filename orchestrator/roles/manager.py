@@ -278,7 +278,7 @@ class ManagerAgent(BaseAgent):
         return "\n\n".join(part for part in parts if part) + "\n", usage
 
     def step_planning(self):
-        from orchestrator.core.state import log_header, log_success
+        from orchestrator.core.log import log_header, log_success
 
         log_header("1. PLANNING (Ollama Manager)")
 
@@ -462,12 +462,7 @@ class ManagerAgent(BaseAgent):
         self.orchestrator.save_state()
 
     def step_waiting_for_delivery(self):
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-            log_warning,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success, log_warning
 
         log_header("WAITING FOR DELIVERY CONFIRMATION (Manager)")
         self._restore_weight_review_report()
@@ -599,7 +594,7 @@ class ManagerAgent(BaseAgent):
         log_success("Final artifacts delivered and merged successfully.")
 
     def _handle_delivery_failure(self):
-        from orchestrator.core.state import log_warning
+        from orchestrator.core.log import log_warning
 
         for key in (
             "presented_delivery_snapshot",
@@ -640,11 +635,7 @@ class ManagerAgent(BaseAgent):
 
     def step_completed(self):
         from orchestrator.core import acceptance
-        from orchestrator.core.state import (
-            log_header,
-            log_info,
-            log_success,
-        )
+        from orchestrator.core.log import log_header, log_info, log_success
 
         log_header("7. COMPLETED (Manager)")
         self._restore_weight_review_report()
@@ -745,7 +736,7 @@ class ManagerAgent(BaseAgent):
             delivery_preview,
             save_preview,
         )
-        from orchestrator.core.state import log_error, log_info
+        from orchestrator.core.log import log_error, log_info
 
         try:
             preview_data = delivery_preview(self.orchestrator)
@@ -762,7 +753,7 @@ class ManagerAgent(BaseAgent):
         )
 
     def _merge_delivery(self, delivery: dict) -> None:
-        from orchestrator.core.state import log_success
+        from orchestrator.core.log import log_success
 
         if self.orchestrator.cleanup_worktree(merge=True) is False:
             self.orchestrator.merge_failure_path.write_text(
@@ -786,7 +777,7 @@ class ManagerAgent(BaseAgent):
         log_success("Multi-agent workflow process has finished successfully!")
 
     def _write_weight_review_report(self, audit: dict) -> None:
-        from orchestrator.core.state import log_warning
+        from orchestrator.core.log import log_warning
 
         marker = f"<!-- worker-weight-review: {audit['run_id']} -->"
         try:
@@ -818,7 +809,7 @@ class ManagerAgent(BaseAgent):
 
     def _review_worker_weights(self, telemetry: str) -> None:
         """Apply one evidence-backed local-staff reliability review per run."""
-        from orchestrator.core.state import log_info, log_warning
+        from orchestrator.core.log import log_info, log_warning
         from orchestrator.core.telemetry import current_run_id, worker_call_evidence
 
         run_id = current_run_id(self.orchestrator)

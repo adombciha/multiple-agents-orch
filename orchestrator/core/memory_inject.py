@@ -230,7 +230,7 @@ def _fit(orch, family: str, decisions: list[str], lessons, expertise):
 
 
 def _report_dropped(orch, family: str, memory_id: int, budget: int) -> None:
-    from orchestrator.core.state import log_warning
+    from orchestrator.core.log import log_warning
 
     log_warning(
         f"Role memory #{memory_id} for {family} did not fit the {budget}-character"
