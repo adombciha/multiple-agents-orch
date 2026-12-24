@@ -353,9 +353,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
     def _revise_code(self, review: str):
         from orchestrator.core.log import log_info, log_warning
 
-        description = (
-            f"Fix Code Review Issues. Feedback from Reviewer:\n{review[:2000]}"
-        )
+        description = f"Fix Code Review Issues. Feedback from Reviewer:\n{review}"
         if any(
             task.get("status") == "pending" and task.get("description") == description
             for task in self.orchestrator.state.get("tasks", [])
