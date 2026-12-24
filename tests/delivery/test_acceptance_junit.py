@@ -226,6 +226,15 @@ def test_a_subdirectory_copy_does_not_pass_a_criterion_at_the_workspace(tmp_path
     assert _status(cases, workspace, check, printed) == "passed"
 
 
+def test_a_directory_named_like_the_workspace_makes_the_report_id_ambiguous(tmp_path):
+    workspace = tmp_path / "app"
+    _tree(workspace, "pytest.ini", "tests/test_b.py", "app/tests/test_b.py")
+
+    _, cases = _run_pytest(tmp_path, workspace, "app/tests")
+
+    assert _status(cases, workspace, "tests/test_b.py::test_b") is None
+
+
 def test_rootdir_above_the_workspace(tmp_path):
     workspace = tmp_path / "ws"
     _tree(tmp_path, "pytest.ini", "ws/tests/test_b.py")

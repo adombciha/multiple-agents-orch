@@ -137,8 +137,7 @@ def _classnames(
         # The report ID may name another file with the same ending, unless it is the
         # whole criterion ID and the output has a PASSED line for exactly that.
         exact = root == workspace and printed_pass
-        inside = root.is_relative_to(workspace)
-        if inside and not exact and _is_ambiguous(workspace, relative):
+        if not exact and _is_ambiguous(workspace, relative):
             continue
         names.add(name)
     return names
