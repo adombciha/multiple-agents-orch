@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import shlex
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -107,22 +108,44 @@ def failed_node_ids(path: Path) -> list[tuple[str, str]] | None:
     return list(failed.items())
 
 
-def _classnames(workspace: Path, path: str, classes: list[str]) -> set[str]:
-    """Classnames pytest may give a workspace file, depending on its rootdir."""
+def _is_ambiguous(workspace: Path, relative: Path) -> bool:
+    """Whether several workspace files end with this path."""
+    parts = relative.parts
+    # ponytail: walks the whole workspace, only for an ID that matched.
+    files = workspace.rglob(glob.escape(relative.name))
+    same = (file for file in files if file.parts[-len(parts) :] == parts)
+    next(same, None)
+    return next(same, None) is not None
+
+
+def _classnames(
+    workspace: Path,
+    path: str,
+    classes: list[str],
+    reported: set[str],
+    printed_pass: bool,
+) -> set[str]:
+    """The reported classnames that name this workspace file, whatever the rootdir."""
     target = workspace / path
     names = set()
     for root in target.parents:
         relative = target.relative_to(root)
-        inside = root != workspace and root.is_relative_to(workspace)
-        if inside and (workspace / relative).is_file():
-            continue  # from the workspace, that report ID names a different file
         module = relative.as_posix().removesuffix(".py").replace("/", ".")
-        names.add(".".join([module, *classes]))
+        name = ".".join([module, *classes])
+        if name not in reported:
+            continue
+        # The report ID may name another file with the same ending, unless it is the
+        # whole criterion ID and the output has a PASSED line for exactly that.
+        exact = root == workspace and printed_pass
+        inside = root.is_relative_to(workspace)
+        if inside and not exact and _is_ambiguous(workspace, relative):
+            continue
+        names.add(name)
     return names
 
 
 def case_outcome(
-    cases: list[ET.Element], workspace: Path, node_id: str, displayed: bool
+    cases: list[ET.Element], workspace: Path, node_id: str, printed_pass: bool
 ) -> tuple[str, str] | None:
     """(status, message) of node_id in the report; None when it has no such test."""
     # Parameters may hold "::", "/" or spaces, so cut them off before splitting.
@@ -132,12 +155,13 @@ def case_outcome(
     named = [case for case in cases if case.get("name") == name + bracket + params]
     workspace = workspace.absolute()
     if (workspace / path).is_file():
-        classnames = _classnames(workspace, path, classes)
+        reported = {case.get("classname", "") for case in named}
+        classnames = _classnames(workspace, path, classes, reported, printed_pass)
         found = [case for case in named if case.get("classname") in classnames]
-    elif displayed:
+    elif printed_pass:
         # The ID is relative to a subdirectory the command changed into. Require
-        # pytest to have printed it: otherwise a criterion for a missing file
-        # would pass through a same-named test elsewhere.
+        # its PASSED line too: otherwise a criterion for a missing file would
+        # pass through a same-named test elsewhere.
         tail = ".".join(["", path.removesuffix(".py").replace("/", "."), *classes])
         found = [c for c in named if f".{c.get('classname', '')}".endswith(tail)]
     else:

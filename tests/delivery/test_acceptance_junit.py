@@ -168,8 +168,8 @@ def _tree(root, *names):
         path.write_text(text, encoding="utf-8")
 
 
-def _status(cases, workspace, node_id, displayed=False):
-    result = junit_report.case_outcome(cases, workspace, node_id, displayed)
+def _status(cases, workspace, node_id, printed_pass=False):
+    result = junit_report.case_outcome(cases, workspace, node_id, printed_pass)
     return result and result[0]
 
 
@@ -201,6 +201,29 @@ def test_same_path_at_the_workspace_makes_the_report_id_ambiguous(tmp_path):
     _, cases = _run_pytest(tmp_path, workspace, "sub")
 
     assert _status(cases, workspace, "sub/tests/test_b.py::test_b") is None
+
+
+def test_same_path_in_a_sibling_directory_makes_the_report_id_ambiguous(tmp_path):
+    workspace = tmp_path / "ws"
+    _tree(workspace, "a/pytest.ini", "a/tests/test_b.py", "b/tests/test_b.py")
+
+    _, cases = _run_pytest(tmp_path, workspace, "a")
+
+    assert _status(cases, workspace, "b/tests/test_b.py::test_b") is None
+
+
+def test_a_subdirectory_copy_does_not_pass_a_criterion_at_the_workspace(tmp_path):
+    workspace = tmp_path / "ws"
+    _tree(workspace, "a/pytest.ini", "a/tests/test_b.py", "tests/test_b.py")
+    check = "tests/test_b.py::test_b"
+
+    output, cases = _run_pytest(tmp_path, workspace, "a")
+    printed = f"\n{check} PASSED" in output
+    assert _status(cases, workspace, check, printed) is None
+
+    output, cases = _run_pytest(tmp_path, workspace, "--rootdir=.", "tests")
+    printed = f"\n{check} PASSED" in output
+    assert _status(cases, workspace, check, printed) == "passed"
 
 
 def test_rootdir_above_the_workspace(tmp_path):

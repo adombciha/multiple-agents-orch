@@ -181,13 +181,14 @@ def test_corrupt_report_falls_back_to_output_text(tmp_path, monkeypatch):
     assert "Judged from the test output text" in record["evidence"]
 
 
-def test_report_wins_over_contradictory_output_text(tmp_path, monkeypatch):
-    pass_app = _make_app(tmp_path / "p", CLEAN)
-    pass_rec = _record_one(
-        pass_app, monkeypatch, output=f"FAILED {CHECK} - printed fake failure", code=0
+def test_a_failure_in_either_the_report_or_the_output_fails(tmp_path, monkeypatch):
+    # The report holds only the last pytest run: an earlier run's failure is only text.
+    text_app = _make_app(tmp_path / "p", CLEAN)
+    text_rec = _record_one(
+        text_app, monkeypatch, output=f"{CHECK} FAILED\n{CHECK} PASSED", code=0
     )
-    assert pass_rec["status"] == "passed"
-    assert f"JUnit report: {CHECK} passed" in pass_rec["evidence"]
+    assert text_rec["status"] == "failed"
+    assert "Judged from the test output text" in text_rec["evidence"]
 
     fail_app = _make_app(tmp_path / "f", _case('<failure message="real fail"/>'))
     fail_rec = _record_one(fail_app, monkeypatch, output=f"{CHECK} PASSED", code=1)
@@ -301,6 +302,19 @@ def test_ansi_output_and_token_boundaries_for_displayed_subdir_check(
         output="other/tests/test_b.py::test_b PASSED\ntests/test_b.py::test_b_extra PASSED",
     )
     assert rec_partial is None
+
+
+def test_an_ambiguous_id_needs_a_passed_line_not_just_a_mention(tmp_path, monkeypatch):
+    app = _make_app(tmp_path, CLEAN)
+    copy = app.agent_workspace() / "a" / CHECK.partition("::")[0]
+    copy.parent.mkdir(parents=True)
+    copy.write_text("", encoding="utf-8")
+
+    skipped = _record_one(app, monkeypatch, output=f"{CHECK} SKIPPED (why) [100%]")
+    assert skipped is None
+
+    passed = _record_one(app, monkeypatch, output=f"{CHECK} PASSED [100%]")
+    assert passed["status"] == "passed"
 
 
 def test_read_cases_is_called_once_per_record_qa_and_manual_records_stay(

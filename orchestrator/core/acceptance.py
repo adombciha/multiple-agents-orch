@@ -246,16 +246,14 @@ def _criterion_result(
             return None
         source = "Judged from the test output text; no readable JUnit report."
         return text[0], f"{source}\n{text[1]}"
-    displayed = re.search(rf"(?<!\S){re.escape(check)}(?!\S)", output) is not None
-    found = junit_report.case_outcome(cases, workspace, check, displayed)
-    if found is None:
+    printed_pass = text is not None and text[0] == "passed"
+    found = junit_report.case_outcome(cases, workspace, check, printed_pass)
+    status, message = found or (None, "")
+    if status != "failed" and text and text[0] == "failed":
         # The report holds only the last pytest run; keep an earlier visible failure.
-        if not text or text[0] != "failed":
-            return None
-        source = "Judged from the test output text; the JUnit report lacks this test."
+        source = "Judged from the test output text; not a failure in the JUnit report."
         return "failed", f"{source}\n{text[1]}"
-    status, message = found
-    if status == "skipped":
+    if status not in ("passed", "failed"):
         return None
     detail = f"JUnit report: {check} {status}"
     return status, f"{detail}: {message}" if status == "failed" else detail
