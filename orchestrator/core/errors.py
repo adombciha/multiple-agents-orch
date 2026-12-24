@@ -1,4 +1,7 @@
-"""Shared exception classes for the orchestrator, independent of other modules."""
+"""Shared exception classes and Developer error key/signature helpers for the orchestrator, independent of other modules."""
+
+import hashlib
+import re
 
 
 class ModelCallCancelled(BaseException):
@@ -27,3 +30,24 @@ class ImplementationApprovalError(RuntimeError):
 
 class LocalReviewRefused(RuntimeError):
     """Only a local model could answer for a role configured to review in the cloud."""
+
+
+_QUOTED_TEXT = re.compile(r"\"[^\"\n]*\"|(?<!\w)'[^'\n]*'|`[^`\n]*`")
+_PATH_TEXT = re.compile(
+    r"(?:[A-Za-z]:)?[\w.~-]*[\\/][\w.~\\/-]*|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{0,4}\b"
+)
+DEVELOPER_ERROR_KEY_CHARS = 120
+
+
+def developer_error_key(text: str) -> str:
+    """Readable trigger key: first line without quoted content, paths and digits."""
+    lines = str(text).splitlines()
+    first = lines[0] if lines else ""
+    first = _QUOTED_TEXT.sub('""', first)
+    first = _PATH_TEXT.sub("", first)
+    first = re.sub(r"\d+", "", first)
+    return " ".join(first.split())[:DEVELOPER_ERROR_KEY_CHARS]
+
+
+def developer_error_signature(error: str) -> str:
+    return hashlib.sha256(developer_error_key(error).encode("utf-8")).hexdigest()

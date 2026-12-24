@@ -1220,8 +1220,8 @@ class DeveloperAgent(BaseAgent):
         return list(dict.fromkeys(written_files))
 
     def retry_task_or_pause(self, task: dict, error: str) -> None:
+        from orchestrator.core.errors import developer_error_signature
         from orchestrator.core.log import log_info, log_warning
-        from orchestrator.core.state import developer_error_signature
 
         task_id = task.get("id")
         signatures = self.orchestrator.state.setdefault(

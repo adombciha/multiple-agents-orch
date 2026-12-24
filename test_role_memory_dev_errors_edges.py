@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator.core import brain, role_memory
-from orchestrator.core.state import developer_error_key, developer_error_signature
+from orchestrator.core.errors import developer_error_key, developer_error_signature
 
 ROW_SQL = (
     "SELECT run_id, attempt, family, event_type, key, files, detail"

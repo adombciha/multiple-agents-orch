@@ -5,8 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, cloud_routing, role_memory
-from orchestrator.core import state as state_mod
+from orchestrator.core import backends, cloud_routing, model_calls, role_memory
 from orchestrator.core.errors import LocalReviewRefused
 from orchestrator.main import apply_continue
 
@@ -294,7 +293,7 @@ def test_raise_routes_failed_preserves_local_refused_and_discovery_precedence(
     ]
 
     with pytest.raises(LocalReviewRefused):
-        state_mod._raise_routes_failed(
+        model_calls._raise_routes_failed(
             app,
             "reviewer",
             ["ollama/m1:8b: Estimated Ollama input (5000 tokens)"],
@@ -305,7 +304,7 @@ def test_raise_routes_failed_preserves_local_refused_and_discovery_precedence(
 
     discovery = cloud_routing.ModelDiscoveryError("codex", "down", "unavailable")
     with pytest.raises(cloud_routing.ModelDiscoveryError):
-        state_mod._raise_routes_failed(
+        model_calls._raise_routes_failed(
             app,
             "developer_junior",
             ["ollama/m1:8b: Estimated Ollama input (5000 tokens)"],
@@ -317,19 +316,21 @@ def test_raise_routes_failed_preserves_local_refused_and_discovery_precedence(
 
 def test_failed_routes_for_preserves_setdefault_for_all_scopes():
     qa_state: dict = {}
-    qa_routes = state_mod._failed_routes_for(qa_state, structured_qa=True, task_id="T1")
+    qa_routes = model_calls._failed_routes_for(
+        qa_state, structured_qa=True, task_id="T1"
+    )
     qa_routes.append("ollama/m1")
     assert qa_state == {"qa_failed_model_routes": ["ollama/m1"]}
 
     task_state: dict = {}
-    task_routes = state_mod._failed_routes_for(
+    task_routes = model_calls._failed_routes_for(
         task_state, structured_qa=False, task_id="T1"
     )
     task_routes.append("codex/auto")
     assert task_state == {"task_failed_model_routes": {"T1": ["codex/auto"]}}
 
     global_state: dict = {}
-    global_routes = state_mod._failed_routes_for(
+    global_routes = model_calls._failed_routes_for(
         global_state, structured_qa=False, task_id=None
     )
     global_routes.append("agy/auto")

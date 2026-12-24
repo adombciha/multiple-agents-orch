@@ -6,6 +6,7 @@ import json
 import time
 
 from orchestrator.core import brain
+from orchestrator.core.errors import developer_error_key
 
 FAMILIES = ("developer", "qa", "manager", "architect", "reviewer")
 _NO_FAMILY = frozenset({"assistant", "router"})
@@ -330,9 +331,6 @@ def record_task_error(orchestrator, task: dict, error: str) -> int | None:
     """Record a Developer failure as a dev_error event; aggregated model-call failures are skipped."""
     if str(error).startswith(ROUTES_FAILED_PREFIX):
         return None
-    # Lazy import: state imports this module's callers, so a top-level import cycles.
-    from orchestrator.core.state import developer_error_key
-
     return record_event(
         orchestrator,
         "developer",
