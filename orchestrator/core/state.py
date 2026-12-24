@@ -1702,7 +1702,7 @@ class AgentOrchestrator:
                     "breakdown -- files that must change together for a single "
                     "fix (e.g. an HTML file and the scripts it loads) should be "
                     "one task, not split across several. Failure feedback:\n\n"
-                    f"{feedback[:2000]}\n"
+                    f"{feedback}\n"
                 )
         self.save_state()
         log.log_warning(

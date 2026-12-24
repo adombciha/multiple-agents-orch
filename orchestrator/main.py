@@ -507,7 +507,7 @@ def _queue_human_review_revision(orchestrator, reset_revisions: bool) -> None:
     orchestrator.state.setdefault("tasks", []).append(
         {
             "id": orchestrator.revision_task_id("HUMAN-REVIEW"),
-            "description": f"Implement human review revisions:\n{orchestrator.state.get('human_review_details', '')[:2000]}",
+            "description": f"Implement human review revisions:\n{orchestrator.state.get('human_review_details', '')}",
             "target_files": orchestrator.relevant_target_files(
                 orchestrator.state.get("human_review_details", "")
             ),
