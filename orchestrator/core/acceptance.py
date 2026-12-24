@@ -6,7 +6,7 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
-from orchestrator.core import role_memory
+from orchestrator.core import junit_report, role_memory
 
 
 class AcceptanceError(RuntimeError):
@@ -214,6 +214,51 @@ def _record(app, revision: str, records: dict) -> None:
     }
 
 
+def _report_cases(app) -> list | None:
+    # record_run has just written test_run: junit is None for a Markdown-only run or
+    # an unreadable report, so a report left over from an earlier run is never read.
+    if (app.state.get("test_run") or {}).get("junit") is None:
+        return None
+    return junit_report.read_cases(junit_report.xml_path(app))
+
+
+def _text_result(lines: list[str], check: str) -> tuple[str, str] | None:
+    """(status, line) from pytest's verbose output text."""
+    check = re.escape(check)
+    failed = re.compile(
+        rf"^(?:{check}\s+(?:FAILED|ERROR)\b|(?:FAILED|ERROR)\s+{check}(?:\s+-|$))"
+    )
+    passed = re.compile(rf"^{check}\s+PASSED(?:\s+\[\s*\d+%\])?$")
+    failure = next((line for line in lines if failed.match(line)), None)
+    if failure:
+        return "failed", failure
+    success = next((line for line in lines if passed.fullmatch(line)), None)
+    return ("passed", success) if success else None
+
+
+def _criterion_result(
+    cases: list | None, workspace: Path, check: str, output: str
+) -> tuple[str, str] | None:
+    """(status, evidence detail) for one pytest criterion, or None without a result."""
+    text = _text_result([line.strip() for line in output.splitlines()], check)
+    if cases is None:
+        if not text:
+            return None
+        source = "Judged from the test output text; no readable JUnit report."
+        return text[0], f"{source}\n{text[1]}"
+    printed_pass = text is not None and text[0] == "passed"
+    found = junit_report.case_outcome(cases, workspace, check, printed_pass)
+    status, message = found or (None, "")
+    if status != "failed" and text and text[0] == "failed":
+        # The report holds only the last pytest run; keep an earlier visible failure.
+        source = "Judged from the test output text; not a failure in the JUnit report."
+        return "failed", f"{source}\n{text[1]}"
+    if status not in ("passed", "failed"):
+        return None
+    detail = f"JUnit report: {check} {status}"
+    return status, f"{detail}: {message}" if status == "failed" else detail
+
+
 def record_qa(
     app, command: str, code: int, output: str, *, before: str | None = None
 ) -> None:
@@ -225,24 +270,20 @@ def record_qa(
     if before is None or before != revision:
         _record(app, revision, _failed_records(records))
         return
-    # Pytest's verbose output names passing tests. A suite exit code alone proves no item.
-    lines = [
-        re.sub(r"\x1b\[[0-9;]*m", "", line).strip() for line in output.splitlines()
-    ]
+    # A suite exit code alone proves no item; each needs its own test result.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    cases, workspace = _report_cases(app), app.agent_workspace()
     for item in criteria:
         if item["kind"] != "pytest":
             continue
-        check = re.escape(item["check"])
-        failed = re.compile(
-            rf"^(?:{check}\s+(?:FAILED|ERROR)\b|(?:FAILED|ERROR)\s+{check}(?:\s+-|$))"
-        )
-        passed = re.compile(rf"^{check}\s+PASSED(?:\s+\[\s*\d+%\])?$")
-        failure = next((line for line in lines if failed.match(line)), None)
-        success = next((line for line in lines if passed.fullmatch(line)), None)
-        if code not in (126, 127) and (failure or (code in (0, 1) and success)):
+        result = _criterion_result(cases, workspace, item["check"], output)
+        status, detail = result or (None, "")
+        if code not in (126, 127) and (
+            status == "failed" or (code in (0, 1) and status == "passed")
+        ):
             records[item["id"]] = {
-                "status": "failed" if failure else "passed",
-                "evidence": f"{command[:500]} (exit {code})\n{(failure or success)[:500]}",
+                "status": status,
+                "evidence": f"{command[:500]} (exit {code})\n{detail[:500]}",
             }
         elif records.get(item["id"], {}).get("status") == "failed":
             records[item["id"]] = {**records[item["id"]], "needs_recheck": True}
