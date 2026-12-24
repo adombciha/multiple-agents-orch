@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any, NoReturn
 
 from orchestrator.core import log
@@ -196,6 +197,35 @@ def _failed_routes_for(state: dict, structured_qa: bool, task_id) -> list:
     if task_id:
         return state.setdefault("task_failed_model_routes", {}).setdefault(task_id, [])
     return state.setdefault("failed_model_routes", [])
+
+
+def _route_selection_inputs(app, role: str) -> list:
+    """The role and settings that decide which routes a call may select."""
+    from orchestrator.core import backends
+
+    return [
+        role,
+        app.config.get("role_model_routes", {}).get(role, []),
+        backends.ollama_allowed_models(app, role),
+        app.config.get("max_ollama_routes_per_call", 2),
+    ]
+
+
+def record_task_routes(app, task_id: str, role: str, routes: list) -> None:
+    """Keep the routes this Developer call selected, so approve need not ask the router again."""
+    app.state.setdefault("task_last_routes", {})[task_id] = deepcopy(
+        {"inputs": _route_selection_inputs(app, role), "routes": routes}
+    )
+
+
+def recorded_task_routes(app, task_id: str, role: str) -> list | None:
+    """The routes the task's last call selected; None without a record for this role and settings."""
+    record = (app.state.get("task_last_routes") or {}).get(task_id)
+    if not isinstance(record, dict):
+        return None
+    if record.get("inputs") != _route_selection_inputs(app, role):
+        return None
+    return record["routes"]
 
 
 def call_role_model_routes(
