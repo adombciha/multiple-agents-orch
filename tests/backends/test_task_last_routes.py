@@ -10,6 +10,7 @@ import pytest
 from orchestrator import main
 from orchestrator.core import backends, model_calls
 from orchestrator.core import state as state_module
+from orchestrator.core.errors import DeveloperCallLimitReached
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.roles import developer
 
@@ -160,4 +161,285 @@ def test_non_developer_calls_record_nothing(initialized_orchestrator, monkeypatc
     monkeypatch.setitem(model_calls.ADAPTERS, "codex", Mock(return_value="ok"))
 
     assert app.call_role_model_routes("manager", "p") == "ok"
+    assert "task_last_routes" not in app.state
+
+
+def test_continue_uses_recorded_routes_without_calling_router(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    app.save_state()
+    fresh = AgentOrchestrator(app.workspace)
+    fresh.load_config_and_state()
+    discover, rank = _router(monkeypatch, MODELS, ["c", "d", "a", "b"])
+
+    assert main.apply_continue(fresh) is False
+    assert fresh.state["state"] == "WAITING_FOR_OWNER"
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+    assert main.apply_continue(fresh, clear_route_failures=True) is True
+    assert fresh.state["state"] == "IMPLEMENTING"
+
+
+def test_approve_resumes_when_call_stopped_by_developer_call_limit(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.config["role_model_routes"]["developer_junior"] = [["ollama", "auto"]]
+    app.config["ollama_router_enabled"] = True
+    app.config["developer_contract_retries_per_route"] = 0
+    app.config["max_developer_calls_per_task"] = 1
+    app.state.update(
+        state="IMPLEMENTING",
+        active_task_id="T1",
+        tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
+    )
+    _router(monkeypatch, MODELS, MODELS)
+    monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
+    monkeypatch.setitem(model_calls.ADAPTERS, "ollama", Mock(return_value=PROSE))
+
+    with pytest.raises(DeveloperCallLimitReached):
+        app.call_role_model_routes("developer_junior", "p")
+
+    assert app.state["task_last_routes"]["T1"]["routes"] == [
+        ["ollama", "a"],
+        ["ollama", "b"],
+    ]
+    assert list(app.state["task_contract_failures"]["T1"]) == ["ollama/a"]
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    discover, rank = _router(monkeypatch, MODELS, ["a"])
+
+    assert main.apply_approve(app) is True
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+def test_backend_override_does_not_invalidate_recorded_routes(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["ollama", "auto"],
+        ["agy", "m"],
+    ]
+    app.config["ollama_router_enabled"] = True
+    app.config["max_ollama_routes_per_call"] = 1
+    app.config["developer_contract_retries_per_route"] = 0
+    app.state.update(
+        state="IMPLEMENTING",
+        active_task_id="T1",
+        tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
+    )
+    _router(monkeypatch, MODELS, MODELS)
+    monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
+    monkeypatch.setitem(model_calls.ADAPTERS, "ollama", Mock(return_value=PROSE))
+    monkeypatch.setitem(model_calls.ADAPTERS, "agy", Mock(return_value=PROSE))
+
+    with pytest.raises(RuntimeError):
+        app.call_role_model_routes("developer_junior", "p")
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+        task_backend_overrides={"T1": "agy"},
+    )
+    discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
+
+    assert main.apply_approve(app) is False
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+def test_second_developer_call_overwrites_last_routes_but_keeps_first_routes(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(
+        initialized_orchestrator, monkeypatch, [PROSE, RuntimeError("timeout")]
+    )
+    first_recorded = list(app.state["task_first_routes"]["T1"])
+    assert first_recorded[2:4] == ["ollama", "a"]
+    assert main.apply_approve(app) is True
+
+    _router(monkeypatch, MODELS, ["c", "d", "a", "b"])
+    monkeypatch.setitem(model_calls.ADAPTERS, "ollama", Mock(return_value=PROSE))
+    with pytest.raises(RuntimeError):
+        app.call_role_model_routes("developer_junior", "p")
+
+    assert app.state["task_last_routes"]["T1"]["routes"] == [
+        ["ollama", "c"],
+        ["ollama", "d"],
+    ]
+    assert app.state["task_first_routes"]["T1"] == first_recorded
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    discover, rank = _router(monkeypatch, MODELS, ["b", "a", "c", "d"])
+
+    assert main.apply_approve(app) is False
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+def test_empty_selected_routes_are_recorded_and_do_not_trigger_fallback(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state["state"] = "IMPLEMENTING"
+    _router(monkeypatch, [], [])
+
+    with pytest.raises(RuntimeError):
+        app.call_role_model_routes("developer_junior", "p")
+
+    assert app.state["task_last_routes"]["T1"]["routes"] == []
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    discover, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is True
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "corrupt_value",
+    ["missing", None, {"T1": "not-a-dict"}, {"T2": {"inputs": [], "routes": []}}],
+    ids=["missing-key", "none", "non-dict-entry", "other-task-only"],
+)
+def test_missing_or_malformed_record_falls_back_to_route_expansion(
+    initialized_orchestrator, monkeypatch, corrupt_value
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    if corrupt_value == "missing":
+        app.state.pop("task_last_routes", None)
+    else:
+        app.state["task_last_routes"] = corrupt_value
+
+    discover, _ = _router(monkeypatch, ["a", "b"], ["a", "b"])
+    assert main.apply_approve(app) is False
+    discover.assert_called_once()
+
+    discover2, _ = _router(monkeypatch, ["c", "d"], ["c", "d"])
+    assert main.apply_approve(app) is True
+    discover2.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("cooling_backend", "expected"),
+    [("agy", False), ("ollama", True)],
+    ids=["untried-backend-cooling", "failed-backend-cooling"],
+)
+def test_partial_backend_cooldown_filters_only_cooling_recorded_routes(
+    initialized_orchestrator, monkeypatch, cooling_backend, expected
+):
+    app = initialized_orchestrator
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["ollama", "auto"],
+        ["agy", "m"],
+    ]
+    app.config["ollama_router_enabled"] = False
+    app.config["max_ollama_routes_per_call"] = 1
+    app.config["developer_contract_retries_per_route"] = 0
+    app.state.update(
+        state="IMPLEMENTING",
+        active_task_id="T1",
+        tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
+    )
+    _router(monkeypatch, MODELS, MODELS)
+    monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
+    monkeypatch.setitem(model_calls.ADAPTERS, "ollama", Mock(return_value=PROSE))
+    monkeypatch.setitem(
+        model_calls.ADAPTERS, "agy", Mock(side_effect=RuntimeError("timeout"))
+    )
+
+    with pytest.raises(RuntimeError):
+        app.call_role_model_routes("developer_junior", "p")
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+        quota_exhausted_backends={cooling_backend: time.time() + 3600},
+    )
+    discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
+
+    assert main.apply_approve(app) is expected
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+def test_in_place_config_mutation_invalidates_recorded_routes(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.config["role_model_routes"]["developer_junior"].append(["agy", "m"])
+
+    assert main.apply_approve(app) is True
+
+
+def test_role_model_tiers_change_invalidates_recorded_routes(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.config.setdefault("role_model_backends", {})["developer_junior"] = "ollama"
+    app.config.setdefault("role_model_tiers", {})["developer_junior"] = ["a", "b"]
+    app = _paused_after_developer_call(app, monkeypatch)
+    app.config["role_model_tiers"]["developer_junior"] = ["c", "d"]
+    _router(monkeypatch, ["c", "d"], ["c", "d"])
+
+    assert main.apply_approve(app) is True
+
+
+def test_replan_preserves_last_routes_for_unchanged_task(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    t2_task = {"id": "T2", "description": "keep me", "rd_level": "junior"}
+    app.state["tasks"].append(dict(t2_task))
+    app.state["task_last_routes"]["T2"] = {
+        "inputs": ["developer_junior"],
+        "routes": [["ollama", "c"]],
+    }
+    replanned = dict(app.state)
+    developer._carry_over_task_state(
+        replanned,
+        [{"id": "T1", "description": "changed"}, dict(t2_task)],
+        json.dumps,
+    )
+
+    assert "T1" not in replanned["task_last_routes"]
+    assert replanned["task_last_routes"]["T2"] == {
+        "inputs": ["developer_junior"],
+        "routes": [["ollama", "c"]],
+    }
+
+
+def test_developer_call_outside_implementing_records_nothing(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["developer_junior"] = [["codex", "auto"]]
+    app.state.update(state="REVIEWING_CODE", active_task_id="T1")
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", Mock(return_value="ok"))
+
+    assert app.call_role_model_routes("developer_junior", "p") == "ok"
     assert "task_last_routes" not in app.state
