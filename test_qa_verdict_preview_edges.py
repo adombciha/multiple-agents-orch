@@ -10,7 +10,7 @@ from orchestrator import main
 from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.core.state import AgentOrchestrator
 from test_delivery_preview_baseline import _project, _task_commit
-from test_qa_json_contract import allow_any_ollama_model, configure_routes, result
+from test_qa_json_contract import configure_routes, result
 
 
 def _setup_git_qa_project(tmp_path, monkeypatch, files=None):
@@ -271,19 +271,22 @@ def test_qa_verdict_records_the_kept_model_after_earlier_rejections(
 
 
 def test_correction_exhaustion_drops_first_attempt_source(qa_app, monkeypatch):
+    from orchestrator.core import backends
+
     app = qa_app
-    allow_any_ollama_model(app)
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     calls = {"count": 0}
 
-    def fake_call_agent(*_args, **_kwargs):
+    def fake_codex(orchestrator, *_args, **_kwargs):
         calls["count"] += 1
         if calls["count"] == 1:
-            app._last_delivery = ("qa_senior", "ollama", "first:v1")
-            app._last_first_route = "codex/auto"
-            return "QA_STATUS: FAILED\n"
+            orchestrator._resolved_cloud_model = "first:v1"
+            return result(status="FAILED", summary="Ungrounded failure.")
         raise RuntimeError("All configured routes failed")
 
-    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+    monkeypatch.setattr(backends, "call_codex", fake_codex)
 
     app.step_testing()
 

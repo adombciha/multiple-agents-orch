@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import AgentOrchestrator, main
-from orchestrator.core import role_memory, verification
+from orchestrator.core import backends, model_calls, role_memory, verification
 from test_untracked_symlink_dir_evidence import require_symlinks
 from test_workflow_e2e import git
 from tests.helpers.ai_company import write_ai_company
@@ -423,15 +423,22 @@ def test_interrupted_review_drops_older_record(git_app, monkeypatch, mode):
         }
         _model(git_app, monkeypatch, verdict=verdict)
     elif mode == "invalid_json":
-        _model(git_app, monkeypatch)
-        monkeypatch.setattr(git_app.reviewer, "call_agent", Mock(return_value="bad"))
+        git_app.config["ollama_router_enabled"] = False
+        git_app.config["role_model_routes"]["reviewer"] = [["codex", "auto"]]
+        git_app.config_path.write_text(json.dumps(git_app.config), encoding="utf-8")
+        monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+        monkeypatch.setattr(git_app, "consult_specialists", Mock(return_value=""))
+        monkeypatch.setitem(model_calls.ADAPTERS, "codex", Mock(return_value="bad"))
     else:
         _model(git_app, monkeypatch)
         monkeypatch.setattr(
             verification, "reviewed_files", Mock(side_effect=RuntimeError("git failed"))
         )
 
-    git_app.step_reviewing_code()
+    if mode == "invalid_json":
+        git_app.run_to_end()
+    else:
+        git_app.step_reviewing_code()
 
     assert git_app.state["state"] == "WAITING_FOR_OWNER"
     assert "reviewed_files" not in git_app.state

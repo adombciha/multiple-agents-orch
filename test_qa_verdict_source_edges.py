@@ -119,28 +119,30 @@ def test_same_level_worker_exhaustion_keeps_other_workers_source(qa_app, monkeyp
 
 def test_exhausted_correction_clears_the_first_calls_source(qa_app, monkeypatch):
     app = qa_app
-    app.config["role_model_routes"]["qa_senior"] = [
-        ["codex", "auto"],
-        ["ollama", "auto"],
-    ]
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     calls = 0
 
-    def fake_call_agent(*args, **kwargs):
+    def fake_codex(orchestrator, *args, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
-            app._last_delivery = ("qa_senior", "codex", "gpt-5")
-            return UNGROUNDED_FAILURE
+            orchestrator._resolved_cloud_model = "gpt-5"
+            return result(
+                status="FAILED",
+                summary="Files exist so initial approval must have been violated.",
+            )
         raise RuntimeError("all QA routes failed")
 
-    monkeypatch.setattr(app, "call_agent", fake_call_agent)
+    monkeypatch.setattr(backends, "call_codex", fake_codex)
 
     app.step_testing()
 
     assert calls == 2
     assert "qa-1" not in app.qa.qa_sources
     report = app.qa_report_path.read_text(encoding="utf-8")
-    assert "QA correction routes exhausted" in report
+    assert "QA routes exhausted" in report
     assert "Answered by" not in report
     assert "gpt-5" not in report
     assert app.state["human_review_source"] == "QA_RESPONSE"

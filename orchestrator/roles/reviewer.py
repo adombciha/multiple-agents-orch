@@ -269,14 +269,6 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             response_validator=is_code_review,
             response_schema=REVIEW_SCHEMA,
         )
-        if not is_code_review(review_json):
-            self.orchestrator.pause_for_human_review(
-                "Orchestrator",
-                "Invalid Reviewer response; retry code review without creating code repair tasks.",
-                "REVIEWING_CODE",
-                "REVIEWING_CODE",
-            )
-            return
         review_data = json.loads(review_json)
         try:
             acceptance_changed = (

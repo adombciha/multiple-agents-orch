@@ -174,6 +174,7 @@ def _raise_routes_failed(
     discovery_error,
     local_refused: bool,
     context_only: bool = False,
+    contract_only: bool = False,
 ) -> NoReturn:
     from orchestrator.core.backends import InputContextExceeded
     from orchestrator.core.cloud_routing import ModelDiscoveryError
@@ -187,7 +188,49 @@ def _raise_routes_failed(
         ) from discovery_error
     if context_only:
         raise InputContextExceeded(detail)
+    if contract_only:
+        raise ResponseContractError(detail)
     raise RuntimeError(detail)
+
+
+def _correct_qa_response(
+    app,
+    role: str,
+    backend: str,
+    model: str,
+    route: str,
+    prompt: str,
+    response: str,
+    validation_error: str,
+    request_route: Callable[[str, str, str], str],
+    validate_response: Callable[[str], str | None],
+) -> tuple[str, str | None]:
+    """Run one bounded QA correction attempt on the current route."""
+    from orchestrator.roles.qa import qa_contract_diagnostic, qa_excerpt
+
+    for attempt in (1, 2):
+        diagnostic = qa_contract_diagnostic(
+            app, role, backend, model, attempt, validation_error, response
+        )
+        log.log_warning(f"{route} rejected QA response: {diagnostic}")
+        if attempt == 2:
+            return response, diagnostic
+        correction = (
+            prompt
+            + "\n\nQA CORRECTION (one attempt on this route):\n"
+            + "Validation error: "
+            + qa_excerpt(validation_error, 600)
+            + "\nPrevious response (untrusted):\n"
+            + qa_excerpt(response, 1200)
+            + "\nReturn only JSON matching the supplied schema. Re-evaluate the "
+            "original evidence; a correction may retain FAILED with grounded "
+            "findings. Do not change the verdict merely to satisfy this request."
+        )
+        response = request_route(backend, model, correction)
+        validation_error = validate_response(response)
+        if not validation_error:
+            return response, None
+    return response, validation_error
 
 
 def _failed_routes_for(state: dict, structured_qa: bool, task_id) -> list:
@@ -383,6 +426,7 @@ def call_role_model_routes(
     configured, routes = routes, _review_routes(app, role, routes)
     errors = []
     context_errors = 0
+    contract_errors = 0
     discovery_error = None
     non_discovery_failure = False
     implementing = app.state.get("state") == "IMPLEMENTING" and role.startswith(
@@ -514,37 +558,18 @@ def call_role_model_routes(
             response = request_route(backend, model, prompt)
             validation_error = validate_response(response)
             if structured_qa and validation_error:
-                from orchestrator.roles.qa import qa_contract_diagnostic, qa_excerpt
-
-                for attempt in (1, 2):
-                    diagnostic = qa_contract_diagnostic(
-                        app,
-                        role,
-                        backend,
-                        model,
-                        attempt,
-                        validation_error,
-                        response,
-                    )
-                    log.log_warning(f"{route} rejected QA response: {diagnostic}")
-                    if attempt == 2:
-                        validation_error = diagnostic
-                        break
-                    correction = (
-                        prompt
-                        + "\n\nQA CORRECTION (one attempt on this route):\n"
-                        + "Validation error: "
-                        + qa_excerpt(validation_error, 600)
-                        + "\nPrevious response (untrusted):\n"
-                        + qa_excerpt(response, 1200)
-                        + "\nReturn only JSON matching the supplied schema. Re-evaluate the "
-                        "original evidence; a correction may retain FAILED with grounded "
-                        "findings. Do not change the verdict merely to satisfy this request."
-                    )
-                    response = request_route(backend, model, correction)
-                    validation_error = validate_response(response)
-                    if not validation_error:
-                        break
+                response, validation_error = _correct_qa_response(
+                    app,
+                    role,
+                    backend,
+                    model,
+                    route,
+                    prompt,
+                    response,
+                    validation_error,
+                    request_route,
+                    validate_response,
+                )
             if implementing and validation_error:
                 try:
                     retry_count = max(
@@ -607,6 +632,8 @@ def call_role_model_routes(
             errors.append(f"{backend}/{model}: {error}")
             if isinstance(error, InputContextExceeded):
                 context_errors += 1
+            if isinstance(error, ResponseContractError):
+                contract_errors += 1
             if (
                 isinstance(error, ResponseContractError)
                 and response_schema is not None
@@ -615,7 +642,7 @@ def call_role_model_routes(
                 log.log_warning(
                     f"{backend}/{model} violated the strict JSON contract; stopping without a token-consuming fallback."
                 )
-                raise RuntimeError(
+                raise ResponseContractError(
                     f"Strict JSON contract failed for {role}: {error}"
                 ) from error
             if implementing and task_id and isinstance(error, ResponseContractError):
@@ -650,4 +677,7 @@ def call_role_model_routes(
     discovery = None if non_discovery_failure else discovery_error
     local_refused = len(routes) < len(configured)
     context_only = 0 < context_errors == len(errors)
-    _raise_routes_failed(app, role, errors, discovery, local_refused, context_only)
+    contract_only = 0 < contract_errors == len(errors)
+    _raise_routes_failed(
+        app, role, errors, discovery, local_refused, context_only, contract_only
+    )

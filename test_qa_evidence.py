@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from orchestrator.core import backends, model_calls
 from orchestrator.main import apply_approve, apply_review_decision, clear_run_state
 from orchestrator.roles.qa import qa_code_findings
 from tests.helpers.ai_company import QA_REQUEST as REQUEST
@@ -50,35 +51,64 @@ def test_unsupported_rejection_gets_one_correction_without_rd_work(
     qa_app, monkeypatch, claim
 ):
     app = qa_app
-    call = Mock(return_value="QA_STATUS: FAILED\n" + claim)
-    monkeypatch.setattr(app, "call_agent", call)
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    ungrounded = json.dumps(
+        {
+            "status": "FAILED",
+            "summary": claim,
+            "findings": [],
+            "dependency_install_needed": None,
+            "test_command_suggestion": None,
+        }
+    )
+    call = Mock(return_value=ungrounded)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", call)
     app.step_testing()
     assert call.call_count == 2
-    assert claim in call.call_args_list[1].args[1]
+    assert claim in call.call_args_list[1].kwargs["prompt"]
     assert app.state["state"] == "WAITING_FOR_OWNER"
     assert app.state["human_review_source"] == "QA_RESPONSE"
     assert app.state["resume_state"] == "TESTING"
     assert len(app.state["tasks"]) == 1
     assert app.state["code_revisions"] == 0
     app.escalate_developer_backend.assert_not_called()
-    prompt = call.call_args_list[0].args[1]
+    prompt = call.call_args_list[0].kwargs["prompt"]
     assert REQUEST in prompt and "Actual Test Command: python3 -m pytest -q" in prompt
     assert "719 passed" in prompt and "Owner Approval Evidence:" in prompt
 
 
 def test_false_rejection_can_correct_automatically(qa_app, monkeypatch):
     app = qa_app
-    monkeypatch.setattr(
-        app,
-        "call_agent",
-        Mock(
-            side_effect=[
-                "QA_STATUS: FAILED\nObtain approval in source code",
-                "QA_STATUS: PASSED\nThe requested offline tests passed.",
-            ]
-        ),
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    call = Mock(
+        side_effect=[
+            json.dumps(
+                {
+                    "status": "FAILED",
+                    "summary": "Obtain approval in source code",
+                    "findings": [],
+                    "dependency_install_needed": None,
+                    "test_command_suggestion": None,
+                }
+            ),
+            json.dumps(
+                {
+                    "status": "PASSED",
+                    "summary": "The requested offline tests passed.",
+                    "findings": [],
+                    "dependency_install_needed": None,
+                    "test_command_suggestion": None,
+                }
+            ),
+        ]
     )
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", call)
     app.step_testing()
+    assert call.call_count == 2
     assert app.state["state"] == "REVIEWING_CODE"
     assert len(app.state["tasks"]) == 1
 
@@ -317,13 +347,17 @@ def test_qa_correction_is_bounded_and_does_not_turn_missing_evidence_into_pass(
 ):
     from orchestrator.core.backends import ollama_request_options
 
+    qa_app.config["ollama_router_enabled"] = False
+    qa_app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     call = Mock(return_value="無效回覆" * 100000)
-    monkeypatch.setattr(qa_app, "call_agent", call)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", call)
     qa_app.config["ollama_num_ctx"] = 8192
     qa_app.step_testing()
     assert call.call_count == 2
     for invocation in call.call_args_list:
-        _, prompt, system, *_ = invocation.args
+        prompt = invocation.kwargs["prompt"]
+        system = invocation.kwargs["system_prompt"]
         options, _ = ollama_request_options(
             qa_app,
             "local",
@@ -333,7 +367,7 @@ def test_qa_correction_is_bounded_and_does_not_turn_missing_evidence_into_pass(
             ],
         )
         assert options["num_predict"] >= 1500
-    assert "TRUNCATED" in call.call_args_list[1].args[1]
+    assert "TRUNCATED" in call.call_args_list[1].kwargs["prompt"]
     assert qa_app.state["state"] == "WAITING_FOR_OWNER"
     assert qa_app.state["human_review_source"] == "QA_RESPONSE"
 

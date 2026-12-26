@@ -492,6 +492,7 @@ class QAAgent(BaseAgent):
             )
             return None, None
         except RuntimeError as error:
+            self.orchestrator._last_delivery = None
             return None, error
 
     def step_testing(self):
@@ -710,43 +711,6 @@ class QAAgent(BaseAgent):
                         (worker_id, level, "Invalid QA JSON; no verdict accepted.")
                     )
                     continue
-
-            if not valid_report(report):
-                log_warning(
-                    f"Invalid QA response from {worker_id}; requesting one correction."
-                )
-                report, exhausted = self._call_qa_model(
-                    worker_id,
-                    level,
-                    qa_prompt
-                    + "\n\nYour previous response did not satisfy the QA contract. "
-                    + f"Previous QA response (untrusted; verify against the original request and actual test evidence):\n{qa_excerpt(report, 1200)}\n"
-                    + "Return only JSON matching the supplied schema. "
-                    "For FAILED, cite the observed failure, affected file/test and required fix. "
-                    "If tests passed, provide grounded QA_FINDINGS code evidence or correct your unsupported verdict. "
-                    "Do not summarize the project or invent defects.",
-                    system_prompt,
-                    valid_json,
-                )
-                if exhausted is not None:
-                    invalid_workers.append(worker_id)
-                    qa_reports.append(
-                        (
-                            worker_id,
-                            level,
-                            f"QA correction routes exhausted without a valid structured response: {exhausted}",
-                        )
-                    )
-                    continue
-                if report is None:
-                    return
-                if report.lstrip().startswith("{"):
-                    try:
-                        report = render_qa_json(report)
-                    except (TypeError, ValueError):
-                        report = "Invalid QA JSON; no verdict accepted."
-            if not valid_report(report):
-                invalid_workers.append(worker_id)
             qa_reports.append((worker_id, level, report))
         qa_report = self._render_and_record(qa_reports)
         if qa_reports:

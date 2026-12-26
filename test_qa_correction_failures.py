@@ -1,12 +1,38 @@
 """A failing QA correction call is handled like a failing first QA call (#173)."""
 
+import json
 from unittest.mock import Mock
 
+from orchestrator.core import backends, model_calls
 from orchestrator.core.local_resources import LocalResourceBusy
 
-UNGROUNDED_FAILURE = (
-    "QA_STATUS: FAILED\nFiles exist so initial approval must have been violated."
+UNGROUNDED_FAILURE = json.dumps(
+    {
+        "status": "FAILED",
+        "summary": "Files exist so initial approval must have been violated.",
+        "findings": [],
+        "dependency_install_needed": None,
+        "test_command_suggestion": None,
+    }
 )
+PASSED_JSON = json.dumps(
+    {
+        "status": "PASSED",
+        "summary": "The requested offline tests passed.",
+        "findings": [],
+        "dependency_install_needed": None,
+        "test_command_suggestion": None,
+    }
+)
+
+
+def _route_codex(app, monkeypatch, side_effect):
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    adapter = Mock(side_effect=side_effect)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", adapter)
+    return adapter
 
 
 def test_busy_resource_on_qa_correction_pauses_for_resume_and_preserves_tasks(
@@ -14,13 +40,14 @@ def test_busy_resource_on_qa_correction_pauses_for_resume_and_preserves_tasks(
 ):
     app = qa_app
     tasks = list(app.state["tasks"])
-    call = Mock(
-        side_effect=[
+    call = _route_codex(
+        app,
+        monkeypatch,
+        [
             UNGROUNDED_FAILURE,
             LocalResourceBusy("Local inference resource remained busy for 60s"),
-        ]
+        ],
     )
-    monkeypatch.setattr(app, "call_agent", call)
 
     app.step_testing()
 
@@ -57,14 +84,15 @@ def test_exhausted_routes_on_qa_correction_mark_only_that_worker_invalid(
             )
         ),
     )
-    call = Mock(
-        side_effect=[
+    call = _route_codex(
+        app,
+        monkeypatch,
+        [
             UNGROUNDED_FAILURE,
-            RuntimeError("all QA routes failed"),
-            "QA_STATUS: PASSED\nThe requested offline tests passed.",
-        ]
+            UNGROUNDED_FAILURE,
+            PASSED_JSON,
+        ],
     )
-    monkeypatch.setattr(app, "call_agent", call)
 
     app.step_testing()
 
@@ -75,5 +103,5 @@ def test_exhausted_routes_on_qa_correction_mark_only_that_worker_invalid(
     report = app.qa_report_path.read_text(encoding="utf-8")
     assert "## qa-2" in report
     assert "The requested offline tests passed." in report
-    assert "QA correction routes exhausted" in report
+    assert "QA routes exhausted" in report
     assert app.state.get("code_revisions", 0) == 0
