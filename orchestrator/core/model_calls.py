@@ -211,21 +211,86 @@ def _route_selection_inputs(app, role: str) -> list:
     ]
 
 
-def record_task_routes(app, task_id: str, role: str, routes: list) -> None:
+def record_task_routes(
+    app,
+    task_id: str,
+    role: str,
+    routes: list,
+    ollama_candidates: list[str] | None = None,
+) -> None:
     """Keep the routes this Developer call selected, so approve need not ask the router again."""
     app.state.setdefault("task_last_routes", {})[task_id] = deepcopy(
-        {"inputs": _route_selection_inputs(app, role), "routes": routes}
+        {
+            "inputs": _route_selection_inputs(app, role),
+            "ollama_candidates": (
+                list(ollama_candidates) if ollama_candidates is not None else None
+            ),
+            "routes": routes,
+        }
     )
 
 
 def recorded_task_routes(app, task_id: str, role: str) -> list | None:
-    """The routes the task's last call selected; None without a record for this role and settings."""
+    """The routes the task's last call selected; None without a matching record."""
+    from orchestrator.core import backends
+
     record = (app.state.get("task_last_routes") or {}).get(task_id)
     if not isinstance(record, dict):
         return None
     if record.get("inputs") != _route_selection_inputs(app, role):
         return None
+    configured = app.config.get("role_model_routes", {}).get(role, [])
+    if any(
+        backend == "ollama" for backend, _ in configured
+    ) and backends.backend_available(app, "ollama"):
+        recorded_candidates = record.get("ollama_candidates")
+        if not isinstance(recorded_candidates, list):
+            return None
+        current_candidates = backends.ollama_auto_candidates(
+            app, role, force_refresh=True
+        )
+        if list(current_candidates) != recorded_candidates:
+            return None
     return record["routes"]
+
+
+def _expand_ollama_routes(
+    app, role: str, routes: list, prompt: str, implementing: bool, image_paths
+) -> tuple[list | None, list[str] | None, str | None]:
+    """Expand Ollama routes once; returns (expanded_routes, candidates, warning)."""
+    from orchestrator.core import backends
+
+    if not any(backend == "ollama" for backend, _ in routes):
+        return None, None, None
+    candidates = list(
+        backends.ollama_auto_candidates(
+            app, role, force_refresh=not implementing, images=bool(image_paths)
+        )
+    )
+    if not candidates:
+        warning = "No installed Ollama chat-capable models were discovered."
+        log.log_warning(
+            "No installed Ollama chat-capable models were discovered; skipping local routes."
+        )
+        return [route for route in routes if route[0] != "ollama"], [], warning
+    ranked_models = None
+    if app.config.get("ollama_router_enabled", True):
+        task_summary = app._get_compact_task_summary(role, prompt)
+        ranked_models = backends.route_ollama_model_with_router(
+            app, role, candidates, task_summary
+        )
+    limit = max(0, int(app.config.get("max_ollama_routes_per_call", 2)))
+    ordered_models = (ranked_models or candidates)[:limit]
+    expanded = []
+    inserted = False
+    for backend, model in routes:
+        if backend == "ollama":
+            if not inserted:
+                expanded.extend(["ollama", candidate] for candidate in ordered_models)
+                inserted = True
+        else:
+            expanded.append([backend, model])
+    return expanded, candidates, None
 
 
 def call_role_model_routes(
@@ -313,40 +378,14 @@ def call_role_model_routes(
     )
     if backend_override:
         effective_routes.sort(key=lambda route: route[0] != backend_override)
-    if any(backend == "ollama" for backend, _ in routes):
-        ollama_candidates = backends.ollama_auto_candidates(
-            app, role, force_refresh=not implementing, images=bool(image_paths)
-        )
-        if ollama_candidates:
-            ranked_models = None
-            if app.config.get("ollama_router_enabled", True):
-                task_summary = app._get_compact_task_summary(role, prompt)
-                ranked_models = backends.route_ollama_model_with_router(
-                    app, role, ollama_candidates, task_summary
-                )
-            ordered_models = ranked_models or ollama_candidates
-            max_ollama_routes = max(
-                0, int(app.config.get("max_ollama_routes_per_call", 2))
-            )
-            ordered_models = ordered_models[:max_ollama_routes]
-            effective_routes = []
-            ollama_inserted = False
-            for backend, model in routes:
-                if backend == "ollama":
-                    if not ollama_inserted:
-                        effective_routes.extend(
-                            ["ollama", candidate] for candidate in ordered_models
-                        )
-                        ollama_inserted = True
-                else:
-                    effective_routes.append([backend, model])
-        else:
-            non_discovery_failure = True
-            log.log_warning(
-                "No installed Ollama chat-capable models were discovered; skipping local routes."
-            )
-            errors.append("No installed Ollama chat-capable models were discovered.")
-            effective_routes = [route for route in routes if route[0] != "ollama"]
+    expanded_routes, ollama_candidates, ollama_warning = _expand_ollama_routes(
+        app, role, routes, prompt, implementing, image_paths
+    )
+    if expanded_routes is not None:
+        effective_routes = expanded_routes
+    if ollama_warning:
+        non_discovery_failure = True
+        errors.append(ollama_warning)
 
     if structured_qa:
         effective_routes = effective_routes[:2]
@@ -371,7 +410,9 @@ def call_role_model_routes(
     if backend_override:
         effective_routes.sort(key=lambda route: route[0] != backend_override)
 
-    contract_failures = app._start_task_routes(task_id, role, effective_routes)
+    contract_failures = app._start_task_routes(
+        task_id, role, effective_routes, ollama_candidates
+    )
     try:
         max_developer_calls = max(
             0, int(app.config.get("max_developer_calls_per_task", 6))

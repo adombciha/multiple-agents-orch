@@ -2251,14 +2251,20 @@ class AgentOrchestrator:
         return f"{role} task execution"
 
     def _start_task_routes(
-        self, task_id: str | None, role: str, effective_routes: list
+        self,
+        task_id: str | None,
+        role: str,
+        effective_routes: list,
+        ollama_candidates: list[str] | None = None,
     ) -> dict:
         """Return the task's contract failures, keep the first route planned for it
         in this run (retries, escalation and firefighting count against it) and
         record the routes this call selected."""
         if not task_id:
             return {}
-        model_calls.record_task_routes(self, task_id, role, effective_routes)
+        model_calls.record_task_routes(
+            self, task_id, role, effective_routes, ollama_candidates
+        )
         if role.startswith("developer_") and effective_routes:
             run_id = self.state.get("run_id")
             firsts = self.state.setdefault("task_first_routes", {})

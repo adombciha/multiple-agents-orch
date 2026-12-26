@@ -65,7 +65,7 @@ def test_approve_answer_does_not_depend_on_a_new_router_order(
 
     assert main.apply_approve(fresh) is False
     assert fresh.state["state"] == "WAITING_FOR_OWNER"
-    discover.assert_not_called()
+    discover.assert_called_once_with(fresh, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
 
@@ -176,7 +176,7 @@ def test_continue_uses_recorded_routes_without_calling_router(
 
     assert main.apply_continue(fresh) is False
     assert fresh.state["state"] == "WAITING_FOR_OWNER"
-    discover.assert_not_called()
+    discover.assert_called_once_with(fresh, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
     assert main.apply_continue(fresh, clear_route_failures=True) is True
@@ -218,7 +218,7 @@ def test_approve_resumes_when_call_stopped_by_developer_call_limit(
     discover, rank = _router(monkeypatch, MODELS, ["a"])
 
     assert main.apply_approve(app) is True
-    discover.assert_not_called()
+    discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
 
@@ -256,7 +256,7 @@ def test_backend_override_does_not_invalidate_recorded_routes(
     discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
 
     assert main.apply_approve(app) is False
-    discover.assert_not_called()
+    discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
 
@@ -290,11 +290,11 @@ def test_second_developer_call_overwrites_last_routes_but_keeps_first_routes(
     discover, rank = _router(monkeypatch, MODELS, ["b", "a", "c", "d"])
 
     assert main.apply_approve(app) is False
-    discover.assert_not_called()
+    discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
 
-def test_empty_selected_routes_are_recorded_and_do_not_trigger_fallback(
+def test_empty_selected_routes_fall_back_only_when_ollama_candidates_change(
     initialized_orchestrator, monkeypatch
 ):
     app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
@@ -305,17 +305,27 @@ def test_empty_selected_routes_are_recorded_and_do_not_trigger_fallback(
         app.call_role_model_routes("developer_junior", "p")
 
     assert app.state["task_last_routes"]["T1"]["routes"] == []
+    assert app.state["task_last_routes"]["T1"]["ollama_candidates"] == []
     app.state.update(
         state="WAITING_FOR_OWNER",
         human_review_source="Developer",
         resume_state="IMPLEMENTING",
         pass_state="IMPLEMENTING",
     )
-    discover, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
-
+    discover_down, rank_down = _router(monkeypatch, [], [])
     assert main.apply_approve(app) is True
-    discover.assert_not_called()
-    rank.assert_not_called()
+    discover_down.assert_called_once_with(app, "developer_junior", force_refresh=True)
+    rank_down.assert_not_called()
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    discover_up, _ = _router(monkeypatch, ["c", "d"], ["c", "d"])
+    assert main.apply_approve(app) is True
+    assert discover_up.call_count >= 1
 
 
 @pytest.mark.parametrize(
@@ -382,7 +392,10 @@ def test_partial_backend_cooldown_filters_only_cooling_recorded_routes(
     discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
 
     assert main.apply_approve(app) is expected
-    discover.assert_not_called()
+    if cooling_backend == "ollama":
+        discover.assert_not_called()
+    else:
+        discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
     rank.assert_not_called()
 
 
@@ -443,3 +456,73 @@ def test_developer_call_outside_implementing_records_nothing(
 
     assert app.call_role_model_routes("developer_junior", "p") == "ok"
     assert "task_last_routes" not in app.state
+
+
+def _paused_with_mixed_routes(app, monkeypatch, initial_models):
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["codex", "auto"],
+        ["agy", "m"],
+        ["ollama", "auto"],
+    ]
+    app.config["ollama_router_enabled"] = True
+    app.config["developer_contract_retries_per_route"] = 0
+    app.state.update(
+        state="IMPLEMENTING",
+        active_task_id="T1",
+        tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
+    )
+    discover, _ = _router(monkeypatch, initial_models, initial_models)
+    monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
+    for backend in ("codex", "agy", "ollama"):
+        monkeypatch.setitem(model_calls.ADAPTERS, backend, Mock(return_value=PROSE))
+    with pytest.raises(RuntimeError):
+        app.call_role_model_routes("developer_junior", "p")
+    assert discover.call_count == 1
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    return app
+
+
+@pytest.mark.parametrize(
+    ("before_models", "after_models", "expected", "router_called"),
+    [
+        ([], ["a"], True, None),
+        (["a"], ["a", "b"], True, None),
+        ([], [], False, False),
+    ],
+    ids=["ollama-recovered", "allowed-model-added", "ollama-still-down"],
+)
+def test_mixed_routes_recheck_ollama_candidates(
+    initialized_orchestrator,
+    monkeypatch,
+    before_models,
+    after_models,
+    expected,
+    router_called,
+):
+    app = _paused_with_mixed_routes(
+        initialized_orchestrator, monkeypatch, before_models
+    )
+    discover, rank = _router(monkeypatch, after_models, after_models)
+
+    assert main.apply_approve(app) is expected
+    if router_called is False:
+        discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
+        rank.assert_not_called()
+    else:
+        assert discover.call_count >= 1
+
+
+def test_legacy_record_without_ollama_candidates_falls_back_to_expansion(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_with_mixed_routes(initialized_orchestrator, monkeypatch, [])
+    app.state["task_last_routes"]["T1"].pop("ollama_candidates", None)
+    discover, _ = _router(monkeypatch, ["a"], ["a"])
+
+    assert main.apply_approve(app) is True
+    assert discover.call_count >= 1
