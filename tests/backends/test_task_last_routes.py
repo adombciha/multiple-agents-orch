@@ -695,3 +695,95 @@ def test_without_a_record_cooling_cloud_backend_is_skipped_in_fallback(
     assert main.apply_approve(app) is True
     discover2.assert_not_called()
     rank2.assert_not_called()
+
+
+def _pause_via_call_agent_with_empty_routes(app, monkeypatch, backend):
+    app.config["role_model_routes"]["developer_junior"] = []
+    app.config["backends"]["developer_junior"] = backend
+    app.config["ollama_router_enabled"] = False
+    app.config["developer_contract_retries_per_route"] = 0
+    app.state.update(
+        state="IMPLEMENTING",
+        active_task_id="T1",
+        tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
+    )
+    monkeypatch.setattr(AgentOrchestrator, "prepare_implementation", Mock())
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
+    monkeypatch.setitem(model_calls.ADAPTERS, backend, Mock(return_value=PROSE))
+    with pytest.raises(RuntimeError, match="All configured routes failed"):
+        app.call_agent("developer_junior", "p")
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    return app
+
+
+def test_empty_routes_switching_backend_invalidates_record_and_allows_retry(
+    initialized_orchestrator, monkeypatch
+):
+    app = _pause_via_call_agent_with_empty_routes(
+        initialized_orchestrator, monkeypatch, "codex"
+    )
+    assert "T1" in app.state["task_last_routes"]
+    assert main.apply_approve(app) is False
+    assert main.apply_continue(app) is False
+
+    app.config["backends"]["developer_junior"] = "agy"
+    assert model_calls.recorded_task_routes(app, "T1", "developer_junior") is None
+    assert main.apply_approve(app) is True
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    assert main.apply_continue(app) is True
+
+
+def test_empty_routes_ollama_new_candidate_invalidates_record_and_allows_retry(
+    initialized_orchestrator, monkeypatch
+):
+    app = initialized_orchestrator
+    app.config["max_ollama_routes_per_call"] = 2
+    _router(monkeypatch, ["a", "b"], ["a", "b"])
+    _pause_via_call_agent_with_empty_routes(app, monkeypatch, "ollama")
+    discover_same, rank_same = _router(monkeypatch, ["a", "b"], ["a", "b"])
+    assert main.apply_approve(app) is False
+    discover_same.assert_called_once_with(app, "developer_junior", force_refresh=True)
+    rank_same.assert_not_called()
+
+    discover_new, rank_new = _router(monkeypatch, ["a", "b", "c"], ["a", "b", "c"])
+    assert model_calls.recorded_task_routes(app, "T1", "developer_junior") is None
+    discover_new.assert_called_once_with(app, "developer_junior", force_refresh=True)
+    assert main.apply_approve(app) is True
+    rank_new.assert_not_called()
+
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    _, rank_cont = _router(monkeypatch, ["a", "b", "c"], ["a", "b", "c"])
+    assert main.apply_continue(app) is True
+    rank_cont.assert_not_called()
+
+
+def test_empty_routes_without_record_checks_configured_backend_routes(
+    initialized_orchestrator, monkeypatch
+):
+    app = _pause_via_call_agent_with_empty_routes(
+        initialized_orchestrator, monkeypatch, "codex"
+    )
+    app.state.pop("task_last_routes")
+
+    assert main.apply_approve(app) is False
+    assert main.apply_continue(app) is False
+
+    app.config["backends"]["developer_junior"] = "agy"
+    assert main.apply_approve(app) is True

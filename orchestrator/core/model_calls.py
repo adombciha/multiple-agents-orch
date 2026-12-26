@@ -205,7 +205,7 @@ def _route_selection_inputs(app, role: str) -> list:
 
     return [
         role,
-        app.config.get("role_model_routes", {}).get(role, []),
+        configured_role_routes(app, role),
         backends.ollama_allowed_models(app, role),
         app.config.get("max_ollama_routes_per_call", 2),
     ]
@@ -239,7 +239,7 @@ def recorded_task_routes(app, task_id: str, role: str) -> list | None:
         return None
     if record.get("inputs") != _route_selection_inputs(app, role):
         return None
-    configured = app.config.get("role_model_routes", {}).get(role, [])
+    configured = configured_role_routes(app, role)
     if any(
         backend == "ollama" for backend, _ in configured
     ) and backends.backend_available(app, "ollama"):
@@ -293,6 +293,32 @@ def _expand_ollama_routes(
     return expanded, candidates, None
 
 
+def configured_backend_routes(
+    app, role: str, backend: str | None = None
+) -> list[list[str | None]]:
+    """Build a single-route list for `role`'s configured backend when it has no routes."""
+    chosen = backend if backend is not None else app.get_backend(role)
+    if chosen not in ADAPTERS:
+        raise ValueError(f"Unsupported backend: {chosen}")
+    model = (
+        "auto"
+        if chosen in {"ollama", "codex"}
+        else app.get_active_model_for_role(role, chosen)
+    )
+    return [[chosen, model]]
+
+
+def configured_role_routes(app, role: str) -> list:
+    """Return configured routes for `role`, or its single configured backend route."""
+    routes = app.config.get("role_model_routes", {}).get(role, [])
+    if routes:
+        return routes
+    try:
+        return configured_backend_routes(app, role)
+    except ValueError:
+        return []
+
+
 def call_role_model_routes(
     app,
     role: str,
@@ -301,6 +327,8 @@ def call_role_model_routes(
     image_paths: list[str] | None = None,
     response_validator=None,
     response_schema: dict | None = None,
+    *,
+    routes: list | None = None,
 ) -> str | None:
     from orchestrator.core import backends
     from orchestrator.core.backends import InputContextExceeded
@@ -341,24 +369,15 @@ def call_role_model_routes(
             + response_excerpt
         )
 
-    routes = app.config.get("role_model_routes", {}).get(role, [])
+    if routes is None:
+        routes = app.config.get("role_model_routes", {}).get(role, [])
     if app.config.get("qa_local_only", False) and (
         role == "qa" or role.startswith("qa_")
     ):
         routes = [["ollama", "auto"]]
     structured_qa = role.startswith("qa_") and response_schema is not None
     if not routes and structured_qa:
-        backend = app.get_backend(role)
-        routes = [
-            [
-                backend,
-                (
-                    "auto"
-                    if backend in {"ollama", "codex"}
-                    else app.get_active_model_for_role(role, backend)
-                ),
-            ]
-        ]
+        routes = configured_backend_routes(app, role)
     if not routes:
         return None
     configured, routes = routes, _review_routes(app, role, routes)

@@ -281,21 +281,32 @@ def test_approval_errors_stop_fallback_without_model_penalties(
     app.record_implementation_approval("approve")
     app.state["active_task_id"] = "T1"
     app.config["backends"]["developer_senior"] = "agy"
-    app.config["role_model_routes"] = (
-        {"developer_senior": [["agy", "first"], ["agy", "second"]]}
-        if entry == "routes"
-        else {}
-    )
-    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    if entry == "quota_fallback":
+        app.config["ollama_router_enabled"] = False
+        app.config["role_model_routes"] = {
+            "developer_senior": [
+                ["codex", "auto"],
+                ["agy", "first"],
+                ["ollama", "auto"],
+            ]
+        }
+        monkeypatch.setattr(backends, "backend_available", lambda _app, b: b != "codex")
+        monkeypatch.setattr(
+            backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+        )
+    else:
+        app.config["role_model_routes"] = (
+            {"developer_senior": [["agy", "first"], ["agy", "second"]]}
+            if entry == "routes"
+            else {}
+        )
+        monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     call = Mock(side_effect=ImplementationApprovalError("Scope changed"))
     fallback = Mock(side_effect=AssertionError("Must not fall back"))
     monkeypatch.setattr(app, "call_agy", call)
     monkeypatch.setattr(app, "call_agent_ollama_fallback", fallback)
     with pytest.raises(ImplementationApprovalError, match="Scope changed"):
-        if entry == "quota_fallback":
-            app.call_agy_quota_fallback("developer_senior", "prompt")
-        else:
-            app.call_agent("developer_senior", "prompt")
+        app.call_agent("developer_senior", "prompt")
     call.assert_called_once()
     fallback.assert_not_called()
     assert not app.state.get("failed_model_routes")

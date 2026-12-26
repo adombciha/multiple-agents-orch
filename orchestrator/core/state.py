@@ -42,14 +42,6 @@ PER_TASK_STATE_KEYS = (
 )
 
 
-def _fall_back_to_ollama(orchestrator, role: str, reason: str) -> None:
-    """Call before every cloud-to-Ollama fallback; refuses it for cloud reviews."""
-    if model_calls._local_review_refused(orchestrator, role):
-        model_calls._refuse_local_review(orchestrator, role, reason)
-    log.log_warning(reason)
-    log.log_warning("Falling back to Ollama backend.")
-
-
 _DEVELOPER_BLOCK_MARKERS = (
     "[FILE_START:",
     "[FILE_EDIT_START:",
@@ -1988,24 +1980,6 @@ class AgentOrchestrator:
             )
         return response
 
-    def call_agy_quota_fallback(
-        self, role: str, prompt: str, system_prompt: str | None = None
-    ) -> str:
-        from orchestrator.core import backends
-
-        if not backends.backend_available(self, "agy"):
-            _fall_back_to_ollama(self, role, "AGY quota exhausted")
-            return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-        try:
-            return self.call_agy(prompt, system_prompt, role=role)
-        except (ImplementationApprovalError, LocalResourceBusy):
-            raise
-        except Exception as e:  # noqa: BLE001 - any agy failure falls back to Ollama; logged
-            if backends.quota_exhausted(e):
-                backends.mark_backend_quota_exhausted(self, "agy")
-            _fall_back_to_ollama(self, role, f"agy backend failed: {e}")
-            return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-
     def call_agent_ollama_fallback(
         self,
         role: str,
@@ -2337,8 +2311,6 @@ class AgentOrchestrator:
         response_validator=None,
         response_schema: dict | None = None,
     ) -> str:
-        from orchestrator.core import backends
-
         if self.state.get("state") == "IMPLEMENTING" and role.startswith("developer"):
             self.prepare_implementation()
         backend = self._start_agent_call(role)
@@ -2356,77 +2328,16 @@ class AgentOrchestrator:
         )
         if routed is not None:
             return routed
-
-        if backend == "codex":
-            if not backends.backend_available(self, "codex"):
-                return self.call_agy_quota_fallback(role, prompt, system_prompt)
-            try:
-                return self.call_codex(prompt, system_prompt, role=role)
-            except Exception as e:
-                if isinstance(e, LocalResourceBusy):
-                    raise
-                if backends.quota_exhausted(e):
-                    backends.mark_backend_quota_exhausted(self, "codex")
-                    return self.call_agy_quota_fallback(role, prompt, system_prompt)
-                fallback_model = self.token_fallback_model(role, e)
-                if fallback_model:
-                    try:
-                        return self.call_codex(
-                            prompt, system_prompt, role=role, model=fallback_model
-                        )
-                    except LocalResourceBusy:
-                        raise
-                    except Exception as retry_error:  # noqa: BLE001 - replaces e; logged below
-                        e = retry_error
-                _fall_back_to_ollama(self, role, f"Codex backend failed: {e}")
-                return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-        elif backend == "agy":
-            if not backends.backend_available(self, "agy"):
-                _fall_back_to_ollama(self, role, "AGY quota cooldown is active")
-                return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-            try:
-                return self.call_agy(
-                    prompt,
-                    system_prompt,
-                    role=role,
-                    **(
-                        {"response_schema": response_schema}
-                        if response_schema is not None
-                        else {}
-                    ),
-                )
-            except (ImplementationApprovalError, LocalResourceBusy):
-                raise
-            except Exception as e:
-                if response_schema is not None and isinstance(e, ResponseContractError):
-                    raise RuntimeError(
-                        f"Strict JSON contract failed for {role}: {e}"
-                    ) from e
-                fallback_model = self.token_fallback_model(role, e)
-                if fallback_model:
-                    try:
-                        return self.call_agy(
-                            prompt,
-                            system_prompt,
-                            role=role,
-                            model=fallback_model,
-                            **(
-                                {"response_schema": response_schema}
-                                if response_schema is not None
-                                else {}
-                            ),
-                        )
-                    except (ImplementationApprovalError, LocalResourceBusy):
-                        raise
-                    except Exception as retry_error:  # noqa: BLE001 - replaces e; logged below
-                        e = retry_error
-                if backends.quota_exhausted(e):
-                    backends.mark_backend_quota_exhausted(self, "agy")
-                _fall_back_to_ollama(self, role, f"agy backend failed: {e}")
-                return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-        elif backend == "ollama":
-            return self.call_agent_ollama_fallback(role, prompt, system_prompt)
-        raise ValueError(f"Unsupported backend: {backend}")
+        return model_calls.call_role_model_routes(
+            self,
+            role,
+            prompt,
+            system_prompt,
+            image_paths,
+            response_validator,
+            response_schema,
+            routes=model_calls.configured_backend_routes(self, role, backend),
+        )
 
     # Git & Worktree Isolation
     def setup_worktree(self):

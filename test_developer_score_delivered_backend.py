@@ -124,7 +124,7 @@ def test_completion_credits_agy_when_codex_is_in_quota_cooldown(
 def test_legacy_codex_quota_fallback_credits_agy(scored_app, monkeypatch):
     app = scored_app
     app.config["backends"]["developer_senior"] = "codex"
-    _staff_task_at(app, "senior", monkeypatch, [])
+    _staff_task_at(app, "senior", monkeypatch, [["codex", "auto"], ["agy", "auto"]])
     monkeypatch.setattr(
         backends,
         "call_codex",
@@ -144,7 +144,12 @@ def test_legacy_codex_quota_fallback_credits_agy(scored_app, monkeypatch):
 def test_legacy_codex_and_agy_fallback_credits_ollama_staff(scored_app, monkeypatch):
     app = scored_app
     app.config["backends"]["developer_senior"] = "codex"
-    _staff_task_at(app, "senior", monkeypatch, [])
+    _staff_task_at(
+        app,
+        "senior",
+        monkeypatch,
+        [["codex", "auto"], ["agy", "auto"], ["ollama", "auto"]],
+    )
     monkeypatch.setattr(
         backends,
         "call_codex",
