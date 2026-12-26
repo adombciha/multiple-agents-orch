@@ -355,43 +355,29 @@ def _archive_run_files(orchestrator: AgentOrchestrator, existing: list[Path]) ->
         return False
 
 
-def _expand_developer_routes(orchestrator, task_id: str, task: dict, role: str) -> list:
-    """The routes a Developer call would select now; asks Ollama and the router."""
+def _usable_developer_routes(orchestrator, role: str) -> list:
+    """Every route a Developer call could select, in no particular order, without
+    asking the router."""
     from orchestrator.core import backends
 
-    configured = list(orchestrator.config.get("role_model_routes", {}).get(role, []))
-    override = orchestrator.state.get("task_backend_overrides", {}).get(task_id)
-    if override:
-        configured.sort(key=lambda route: route[0] != override)
-
+    try:
+        limit = max(0, int(orchestrator.config.get("max_ollama_routes_per_call", 2)))
+    except (TypeError, ValueError):
+        limit = 2
     routes = []
     ollama_added = False
-    for backend, model in configured:
+    for backend, model in orchestrator.config.get("role_model_routes", {}).get(
+        role, []
+    ):
         if not backends.backend_available(orchestrator, backend):
             continue
-        if backend == "ollama":
-            if ollama_added:
-                continue
-            ollama_added = True
-            candidates = backends.ollama_auto_candidates(orchestrator, role)
-            if orchestrator.config.get("ollama_router_enabled", True):
-                ranked = backends.route_ollama_model_with_router(
-                    orchestrator,
-                    role,
-                    candidates,
-                    task.get("implementation_scope") or task.get("description", ""),
-                )
-            else:
-                ranked = None
-            try:
-                limit = max(
-                    0, int(orchestrator.config.get("max_ollama_routes_per_call", 2))
-                )
-            except (TypeError, ValueError):
-                limit = 2
-            routes.extend(["ollama", item] for item in (ranked or candidates)[:limit])
-        else:
+        if backend != "ollama":
             routes.append([backend, model])
+        elif not ollama_added:
+            ollama_added = True
+            if limit > 0:
+                candidates = backends.ollama_auto_candidates(orchestrator, role)
+                routes.extend(["ollama", item] for item in candidates)
     return routes
 
 
@@ -425,8 +411,8 @@ def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) 
     )
     recorded = model_calls.recorded_task_routes(orchestrator, task_id, role)
     if recorded is None:
-        # No call has selected routes for this role and these settings yet.
-        routes = _expand_developer_routes(orchestrator, task_id, task, role)
+        # Without a matching record, any usable route not yet failed allows a retry.
+        routes = _usable_developer_routes(orchestrator, role)
     else:
         routes = [r for r in recorded if backends.backend_available(orchestrator, r[0])]
     available = [f"{backend}/{model}" for backend, model in routes]

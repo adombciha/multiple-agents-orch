@@ -189,7 +189,7 @@ def test_developer_contract_check_uses_only_allowed_models(
     app.state["task_failed_model_routes"] = {"T1": ["ollama/b:1"]}
 
     assert main._all_available_developer_routes_failed_contract(app, "T1") is True
-    assert router.call_args.args[2] == ["b:1"]
+    router.assert_not_called()
 
 
 def test_router_still_ranks_restricted_candidates_after_discovery(
