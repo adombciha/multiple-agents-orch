@@ -239,7 +239,7 @@ def test_approve_with_partial_ollama_contract_failure_checks_routes_and_resumes(
     assert app.state["tasks"][0]["revisions"] == 0
     assert "T-1" in app.state["task_contract_failures"]
     discover.assert_called_once()
-    router.assert_called_once()
+    router.assert_not_called()
 
 
 @pytest.mark.parametrize(

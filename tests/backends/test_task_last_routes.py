@@ -526,3 +526,172 @@ def test_legacy_record_without_ollama_candidates_falls_back_to_expansion(
 
     assert main.apply_approve(app) is True
     assert discover.call_count >= 1
+
+
+@pytest.mark.parametrize("new_order", [MODELS, ["c", "a", "b", "d"]])
+def test_without_a_record_approve_does_not_depend_on_router_order(
+    initialized_orchestrator, monkeypatch, new_order
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    _, rank = _router(monkeypatch, MODELS, new_order)
+
+    assert main.apply_approve(app) is True
+    rank.assert_not_called()
+
+
+def test_without_a_record_approve_refuses_when_every_candidate_failed(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    _, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is False
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    rank.assert_not_called()
+
+
+def test_without_a_record_an_untried_cloud_route_allows_retry(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["role_model_routes"]["developer_junior"].append(["agy", "m"])
+    _, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is True
+
+    app.state["task_contract_failures"]["T1"]["agy/m"] = "bad"
+    app.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    assert main.apply_approve(app) is False
+    rank.assert_not_called()
+
+
+def test_without_a_record_a_zero_ollama_limit_ignores_local_models(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["max_ollama_routes_per_call"] = 0
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["agy", "m"],
+        ["ollama", "auto"],
+    ]
+    app.state["task_contract_failures"] = {"T1": {"agy/m": "bad"}}
+    _, rank = _router(monkeypatch, MODELS, MODELS)
+
+    assert main.apply_approve(app) is False
+    rank.assert_not_called()
+
+
+def test_without_a_record_continue_checks_all_usable_candidates_without_router(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    _, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_continue(app) is False
+    assert app.state["state"] == "WAITING_FOR_OWNER"
+    rank.assert_not_called()
+
+    _, rank2 = _router(monkeypatch, MODELS, MODELS)
+    assert main.apply_continue(app) is True
+    assert app.state["state"] == "IMPLEMENTING"
+    rank2.assert_not_called()
+
+
+def test_without_a_record_duplicate_ollama_entries_discover_only_once(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["ollama", "auto"],
+        ["ollama", "auto"],
+    ]
+    discover, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is False
+    discover.assert_called_once()
+    rank.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_limit", [None, "not-a-number"])
+def test_without_a_record_invalid_ollama_limit_falls_back_to_including_local_models(
+    initialized_orchestrator, monkeypatch, bad_limit
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["max_ollama_routes_per_call"] = bad_limit
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["agy", "m"],
+        ["ollama", "auto"],
+    ]
+    app.state["task_contract_failures"] = {"T1": {"agy/m": "bad"}}
+    discover, rank = _router(monkeypatch, MODELS, MODELS)
+
+    assert main.apply_approve(app) is True
+    discover.assert_called_once()
+    rank.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [0, -3])
+def test_without_a_record_non_positive_ollama_limit_skips_discovery(
+    initialized_orchestrator, monkeypatch, limit
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["max_ollama_routes_per_call"] = limit
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["agy", "m"],
+        ["ollama", "auto"],
+    ]
+    app.state["task_contract_failures"] = {"T1": {"agy/m": "bad"}}
+    discover, rank = _router(monkeypatch, MODELS, MODELS)
+
+    assert main.apply_approve(app) is False
+    discover.assert_not_called()
+    rank.assert_not_called()
+
+
+def test_stale_record_with_new_candidate_beyond_limit_allows_retry_without_router(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state["task_last_routes"]["T1"]["ollama_candidates"] = ["a", "b"]
+    discover, rank = _router(monkeypatch, ["a", "b", "c"], ["a", "b", "c"])
+
+    assert main.apply_approve(app) is True
+    assert discover.call_count >= 1
+    rank.assert_not_called()
+
+
+def test_without_a_record_cooling_cloud_backend_is_skipped_in_fallback(
+    initialized_orchestrator, monkeypatch
+):
+    app = _paused_after_developer_call(initialized_orchestrator, monkeypatch)
+    app.state.pop("task_last_routes")
+    app.config["role_model_routes"]["developer_junior"] = [
+        ["agy", "m"],
+        ["ollama", "auto"],
+    ]
+    app.state["quota_exhausted_backends"] = {"agy": time.time() + 3600}
+    discover, rank = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is False
+    discover.assert_called_once()
+    rank.assert_not_called()
+
+    app.state["quota_exhausted_backends"]["ollama"] = time.time() + 3600
+    discover2, rank2 = _router(monkeypatch, ["a", "b"], ["a", "b"])
+
+    assert main.apply_approve(app) is True
+    discover2.assert_not_called()
+    rank2.assert_not_called()
