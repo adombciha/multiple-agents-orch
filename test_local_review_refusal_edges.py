@@ -196,7 +196,11 @@ def test_architect_without_routes_pauses_in_reviewing_plan(
     tmp_path, monkeypatch, backend
 ):
     app = _app(tmp_path, monkeypatch, "REVIEWING_PLAN", "architect")
-    app.config["role_model_routes"]["architect"] = []
+    model = "auto" if backend == "codex" else "agy-x"
+    app.config["role_model_routes"]["architect"] = [
+        [backend, model],
+        ["ollama", "auto"],
+    ]
     app.config["backends"]["architect"] = backend
     _, ollama = _models(monkeypatch)
     monkeypatch.setattr(
@@ -233,7 +237,11 @@ def test_without_routes_ollama_backend_still_reviews_and_codex_quota_uses_agy(
     cloud_dir = tmp_path / "cloud"
     cloud_dir.mkdir()
     cloud_app = _app(cloud_dir, monkeypatch)
-    cloud_app.config["role_model_routes"]["reviewer"] = []
+    cloud_app.config["role_model_routes"]["reviewer"] = [
+        ["codex", "auto"],
+        ["agy", "agy-x"],
+        ["ollama", "auto"],
+    ]
     cloud_app.config["backends"]["reviewer"] = "codex"
     _, ollama2 = _models(monkeypatch)
     agy = Mock(return_value=json.dumps(APPROVED))

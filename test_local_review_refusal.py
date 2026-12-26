@@ -11,6 +11,7 @@ import pytest
 
 from orchestrator import main as orchestrator_main
 from orchestrator.core.backends import backend_available as real_backend_available
+from orchestrator.core.errors import LocalReviewRefused
 from orchestrator.core.state import AgentOrchestrator
 from test_review_verdict_source import APPROVED, _review_app
 
@@ -123,20 +124,51 @@ def test_router_ranking_ollama_first_pauses_when_codex_fails(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize(
-    "backend, cooling, reason",
+    "backend, routes, cooling, details",
     [
-        ("codex", (), "Codex backend failed: codex crashed"),
-        ("codex", ("codex",), "agy backend failed: agy crashed"),
-        ("codex", ("codex", "agy"), "AGY quota exhausted"),
-        ("agy", (), "agy backend failed: agy crashed"),
-        ("agy", ("agy",), "AGY quota cooldown is active"),
+        (
+            "codex",
+            [["codex", "auto"], ["ollama", "auto"]],
+            (),
+            ("codex/auto: codex crashed",),
+        ),
+        (
+            "codex",
+            [["codex", "auto"], ["agy", "agy-x"], ["ollama", "auto"]],
+            ("codex",),
+            (
+                "codex/auto: skipped (codex quota cooldown",
+                "agy/agy-x: agy crashed",
+            ),
+        ),
+        (
+            "codex",
+            [["codex", "auto"], ["agy", "agy-x"], ["ollama", "auto"]],
+            ("codex", "agy"),
+            (
+                "codex/auto: skipped (codex quota cooldown",
+                "agy/agy-x: skipped (agy quota cooldown",
+            ),
+        ),
+        (
+            "agy",
+            [["agy", "agy-x"], ["ollama", "auto"]],
+            (),
+            ("agy/agy-x: agy crashed",),
+        ),
+        (
+            "agy",
+            [["agy", "agy-x"], ["ollama", "auto"]],
+            ("agy",),
+            ("agy/agy-x: skipped (agy quota cooldown",),
+        ),
     ],
 )
 def test_without_routes_every_local_fallback_is_refused(
-    tmp_path, monkeypatch, backend, cooling, reason
+    tmp_path, monkeypatch, backend, routes, cooling, details
 ):
     app = _app(tmp_path, monkeypatch)
-    app.config["role_model_routes"]["reviewer"] = []
+    app.config["role_model_routes"]["reviewer"] = routes
     app.config["backends"]["reviewer"] = backend
     _, ollama = _models(monkeypatch)
     monkeypatch.setattr(
@@ -145,12 +177,13 @@ def test_without_routes_every_local_fallback_is_refused(
     )
     _cool_down(app, monkeypatch, *cooling)
 
-    with pytest.raises(RuntimeError) as refused:
+    with pytest.raises(LocalReviewRefused) as refused:
         app.call_agent("reviewer", "Review.")
 
     ollama.assert_not_called()
     assert f"first configured backend is {backend}" in str(refused.value)
-    assert str(refused.value).endswith(f"Details: {reason}")
+    for fragment in details:
+        assert fragment in str(refused.value)
 
 
 def test_role_configured_for_ollama_first_still_reviews_locally(tmp_path, monkeypatch):

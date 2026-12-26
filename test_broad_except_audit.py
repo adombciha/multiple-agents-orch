@@ -14,16 +14,21 @@ def test_agy_fallback_logs_the_agy_failure(
     initialized_orchestrator, monkeypatch, capsys
 ):
     app = initialized_orchestrator
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa"] = [["agy", "agy-m"], ["ollama", "auto"]]
     monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(
+        backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+    )
     monkeypatch.setattr(app, "call_agy", Mock(side_effect=RuntimeError("agy exploded")))
     fallback = Mock(return_value="ollama answer")
     monkeypatch.setattr(app, "call_agent_ollama_fallback", fallback)
 
-    assert app.call_agy_quota_fallback("qa", "prompt") == "ollama answer"
+    assert app.call_agent("qa", "prompt") == "ollama answer"
 
     out = capsys.readouterr().out
-    assert "agy backend failed: agy exploded" in out
-    assert "Falling back to Ollama backend." in out
+    assert "agy/agy-m failed: agy exploded" in out
+    assert "trying next route" in out
     fallback.assert_called_once()
 
 

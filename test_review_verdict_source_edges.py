@@ -28,9 +28,11 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
     tmp_path, monkeypatch
 ):
     app = _review_app(tmp_path, monkeypatch)
-    app.config["role_model_routes"].pop("reviewer", None)
+    app.config["role_model_routes"]["reviewer"] = [
+        ["codex", "auto"],
+        ["agy", "auto:gemini-neon-medium"],
+    ]
     app.config.setdefault("role_backends", {})["reviewer"] = "codex"
-    # Without routes, only a quota error moves codex on to agy.
     _backends(
         monkeypatch,
         APPROVED,
@@ -44,7 +46,7 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
     expected = {
         "backend": "agy",
         "model": "auto:gemini-neon-medium",
-        "configured_route": "codex",
+        "configured_route": "codex/auto",
     }
     assert _saved(app.reviewer_output_json_path)["reviewed_by"] == expected
     assert app._build_delivery_preview("merge")["review_verdicts"]["reviewer"] == {
@@ -52,8 +54,28 @@ def test_role_without_routes_uses_configured_backend_and_warns_on_fallback(
         **expected,
     }
     assert any(
-        "agy/auto:gemini-neon-medium" in call.args[0] and "codex" in call.args[0]
+        "agy/auto:gemini-neon-medium" in call.args[0] and "codex/auto" in call.args[0]
         for call in warning.call_args_list
+    )
+
+    no_routes_dir = tmp_path / "no_routes"
+    no_routes_dir.mkdir()
+    no_routes_app = _review_app(no_routes_dir, monkeypatch)
+    no_routes_app.config["role_model_routes"].pop("reviewer", None)
+    no_routes_app.config.setdefault("backends", {})["reviewer"] = "codex"
+    no_routes_app.config.setdefault("role_backends", {})["reviewer"] = "codex"
+    codex_ok = Mock(return_value=json.dumps(APPROVED))
+    _, agy_unused = _backends(monkeypatch, APPROVED, codex=codex_ok)
+
+    no_routes_app.step_reviewing_code()
+
+    codex_ok.assert_called_once()
+    agy_unused.assert_not_called()
+    assert (
+        _saved(no_routes_app.reviewer_output_json_path)["reviewed_by"][
+            "configured_route"
+        ]
+        == "codex"
     )
 
 

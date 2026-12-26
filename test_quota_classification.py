@@ -252,10 +252,17 @@ def test_codex_429_path_failure_does_not_disable_backend_or_trigger_quota_fallba
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
-    app.config["role_model_routes"]["manager"] = []
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["manager"] = [
+        ["codex", "gpt-5.6-sol"],
+        ["ollama", "auto"],
+    ]
     app.config["backends"]["manager"] = "codex"
     app.config["role_model_backends"]["manager"] = "codex"
     app.config["role_model_tiers"]["manager"] = ["gpt-5.6-sol"]
+    monkeypatch.setattr(
+        backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+    )
 
     monkeypatch.setattr(
         backends,
@@ -268,15 +275,15 @@ def test_codex_429_path_failure_does_not_disable_backend_or_trigger_quota_fallba
             )
         ),
     )
-    agy_quota_fallback = Mock(return_value="unexpected agy")
+    agy = Mock(return_value="unexpected agy")
     ollama_fallback = Mock(return_value="ollama fallback")
-    monkeypatch.setattr(app, "call_agy_quota_fallback", agy_quota_fallback)
+    monkeypatch.setattr(app, "call_agy", agy)
     monkeypatch.setattr(app, "call_agent_ollama_fallback", ollama_fallback)
 
     result = app.call_agent("manager", "Review prompt")
 
     assert result == "ollama fallback"
-    agy_quota_fallback.assert_not_called()
+    agy.assert_not_called()
     ollama_fallback.assert_called_once()
     assert app.state["quota_exhausted_backends"] == {}
     assert backends.backend_available(app, "codex") is True
@@ -302,6 +309,11 @@ def test_agy_quota_fallback_does_not_disable_agy_on_contract_error(
     initialized_orchestrator, monkeypatch
 ):
     app = initialized_orchestrator
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa"] = [["agy", "agy-m"], ["ollama", "auto"]]
+    monkeypatch.setattr(
+        backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+    )
     monkeypatch.setattr(
         app,
         "call_agy",
@@ -315,6 +327,6 @@ def test_agy_quota_fallback_does_not_disable_agy_on_contract_error(
         app, "call_agent_ollama_fallback", Mock(return_value="ollama ok")
     )
 
-    assert app.call_agy_quota_fallback("qa", "prompt") == "ollama ok"
+    assert app.call_agent("qa", "prompt") == "ollama ok"
     assert app.state["quota_exhausted_backends"] == {}
     assert backends.backend_available(app, "agy") is True
