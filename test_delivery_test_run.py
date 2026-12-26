@@ -8,7 +8,13 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import AgentOrchestrator
-from orchestrator.core import acceptance, backends, junit_report, verification
+from orchestrator.core import (
+    acceptance,
+    backends,
+    junit_report,
+    model_calls,
+    verification,
+)
 from orchestrator.core.errors import ResponseContractError
 from orchestrator.main import _deliver_waiting_workflow, apply_continue, clear_run_state
 from orchestrator.roles.manager import _require_report
@@ -109,20 +115,26 @@ def _app(root, **state):
 
 
 def _model(app, monkeypatch, report):
-    """Patch below call_manager, so the real report validation runs."""
+    """Route through real model_calls with a fake codex adapter."""
+    app.config["ollama_router_enabled"] = False
+    for role in ("reviewer", "manager", "assistant"):
+        app.config["role_model_routes"][role] = [["codex", "auto"]]
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     prompts = []
 
-    def reply(role, prompt, *args, **kwargs):
+    def reply(*args, **kwargs):
+        role = kwargs["role"]
         if role == "reviewer":
             return json.dumps(
                 {"status": "APPROVED", "feedback": [], "process_feedback": []}
             )
         if role == "manager":
-            prompts.append(prompt)
+            prompts.append(kwargs["prompt"])
             return report["text"]
         return "- Change"
 
-    monkeypatch.setattr(app, "call_role_model_routes", reply)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", reply)
     return prompts
 
 

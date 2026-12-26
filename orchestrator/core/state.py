@@ -1967,18 +1967,13 @@ class AgentOrchestrator:
         response_validator=None,
         response_schema: dict | None = None,
     ) -> str:
-        response = self.call_agent(
+        return self.call_agent(
             "manager",
             prompt,
             system_prompt,
             response_validator=response_validator,
             response_schema=response_schema,
         )
-        if response_validator is not None and not response_validator(response):
-            raise ResponseContractError(
-                "Manager response failed the task output contract."
-            )
-        return response
 
     def call_agent_ollama_fallback(
         self,

@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import gui
+from orchestrator.core import backends, model_calls
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_review_decision, clear_run_state
 from orchestrator.roles.qa import qa_verdict
@@ -47,8 +48,11 @@ def test_invalid_qa_pauses_without_fix_tasks_or_developer_penalties(
         "allocate_workers",
         Mock(return_value=([("qa-1", "senior")], {"T1": "qa-1"})),
     )
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     call = Mock(return_value="This platform manages AI projects.")
-    monkeypatch.setattr(app, "call_agent", call)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", call)
     penalty = Mock()
     monkeypatch.setattr("orchestrator.roles.qa.scoring.record_event", penalty)
     app.step_testing()
@@ -71,17 +75,22 @@ def test_qa_one_correction_can_recover(initialized_orchestrator, monkeypatch):
         "allocate_workers",
         Mock(return_value=([("qa-1", "senior")], {"T1": "qa-1"})),
     )
-    monkeypatch.setattr(
-        app,
-        "call_agent",
-        Mock(
-            side_effect=[
-                "overview",
-                "QA_STATUS: PASSED\nVerified app.py against tests.",
-            ]
-        ),
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    passed_json = json.dumps(
+        {
+            "status": "PASSED",
+            "summary": "Verified app.py against tests.",
+            "findings": [],
+            "dependency_install_needed": None,
+            "test_command_suggestion": None,
+        }
     )
+    call = Mock(side_effect=["overview", passed_json])
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", call)
     app.step_testing()
+    assert call.call_count == 2
     assert app.state["state"] == "REVIEWING_CODE"
 
 

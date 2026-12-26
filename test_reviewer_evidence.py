@@ -5,6 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from orchestrator.core import backends, model_calls
+from orchestrator.core.errors import ResponseContractError
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.main import apply_approve, apply_review_decision
 from orchestrator.roles.reviewer import (
@@ -310,10 +312,26 @@ def test_review_contract_separates_code_and_process_findings(response, valid):
     assert is_code_review(json.dumps(response)) is valid
 
 
-def test_invalid_review_cannot_generate_repairs_or_allow_delivery(review_app):
+def test_invalid_review_cannot_generate_repairs_or_allow_delivery(
+    review_app, monkeypatch
+):
     app = review_app
-    app.call_agent.return_value = '{"status":"REJECTED","feedback":["Get approval"]}'
-    app.step_reviewing_code()
+    monkeypatch.delattr(app, "call_agent")
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["reviewer"] = [["codex", "auto"]]
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    app.save_state()
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setitem(
+        model_calls.ADAPTERS,
+        "codex",
+        Mock(return_value='{"status":"REJECTED","feedback":["Get approval"]}'),
+    )
+    with pytest.raises(
+        ResponseContractError, match="Strict JSON contract failed for reviewer"
+    ):
+        app.step_reviewing_code()
+    app.run_to_end()
     assert app.state["state"] == "WAITING_FOR_OWNER"
     assert app.state["resume_state"] == app.state["pass_state"] == "REVIEWING_CODE"
     assert len(app.state["tasks"]) == 1

@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from orchestrator.core import backends, model_calls
 from orchestrator.roles import manager
 
 REQUIREMENTS = {
@@ -88,14 +89,20 @@ def test_research_planning_pauses_on_contract_for_non_object_manager_json(
         "orchestrator.core.state.subprocess.run",
         Mock(return_value=Mock(returncode=1, stdout="", stderr="")),
     )
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["manager"] = [["codex", "auto"]]
+    app.config["role_model_routes"]["sales"] = [["codex", "auto"]]
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
     replies = [sales_reply, json.dumps(REQUIREMENTS), tracks_reply]
     roles = []
 
-    def call_agent(role, *args, **kwargs):
+    def fake_codex(*args, **kwargs):
+        role = kwargs["role"]
         roles.append(role)
         return replies.pop(0) if role == "manager" else "notes"
 
-    monkeypatch.setattr(app, "call_agent", call_agent)
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", fake_codex)
 
     app.run_to_end()
 

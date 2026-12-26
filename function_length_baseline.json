@@ -15,7 +15,7 @@
   "orchestrator/core/delivery.py::delivery_preview": 54,
   "orchestrator/core/gpt.py::call": 126,
   "orchestrator/core/local_resources.py::supervise_worker": 92,
-  "orchestrator/core/model_calls.py::call_role_model_routes": 332,
+  "orchestrator/core/model_calls.py::call_role_model_routes": 319,
   "orchestrator/core/state.py::AgentOrchestrator.__init__": 118,
   "orchestrator/core/state.py::AgentOrchestrator._backup_reset_worktree": 124,
   "orchestrator/core/state.py::AgentOrchestrator._build_delivery_preview": 92,
@@ -56,6 +56,6 @@
   "orchestrator/roles/manager.py::ManagerAgent.step_completed": 96,
   "orchestrator/roles/manager.py::ManagerAgent.step_planning": 108,
   "orchestrator/roles/manager.py::ManagerAgent.step_waiting_for_delivery": 131,
-  "orchestrator/roles/qa.py::QAAgent.step_testing": 382,
-  "orchestrator/roles/reviewer.py::ReviewerAgent.step_reviewing_code": 216
+  "orchestrator/roles/qa.py::QAAgent.step_testing": 345,
+  "orchestrator/roles/reviewer.py::ReviewerAgent.step_reviewing_code": 208
 }

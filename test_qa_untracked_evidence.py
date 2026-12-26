@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from orchestrator import AgentOrchestrator
+from orchestrator.core import backends, model_calls
 from orchestrator.main import apply_continue
 from test_run_command_encoding import _git, _init_git_project_with_worktree
 
@@ -499,9 +500,18 @@ def test_qa_cannot_ground_finding_on_later_target_branch_commit(tmp_path, monkey
         "evidence": "OWNER_LINE = 99",
         "fix": "Remove OWNER_LINE.",
     }
-    app, worktree, prompts = _setup(
-        tmp_path, monkeypatch, _qa_json("FAILED", [finding])
-    )
+    response = _qa_json("FAILED", [finding])
+    app, worktree, prompts = _setup(tmp_path, monkeypatch, response)
+    monkeypatch.delattr(app, "call_agent")
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["qa_senior"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+
+    def fake_codex(*args, **kwargs):
+        prompts.append(kwargs["prompt"])
+        return response
+
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", fake_codex)
     app.request_path.write_text("Only modify app.py.", encoding="utf-8")
     app.requirements_path.write_text("Only modify app.py.", encoding="utf-8")
     app.state["tasks"][0]["target_files"] = ["app.py"]

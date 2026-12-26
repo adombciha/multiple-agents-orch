@@ -3,7 +3,7 @@ from unittest.mock import ANY, Mock
 
 import pytest
 
-from orchestrator.core import acceptance
+from orchestrator.core import acceptance, backends, model_calls
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.state import AgentOrchestrator
 
@@ -25,8 +25,13 @@ def test_planner_pauses_for_missing_criteria(app, monkeypatch):
             {"id": "T1", "description": "Add answer", "target_files": ["answer.py"]}
         ]
     }
-    monkeypatch.setattr(
-        app, "call_agent", Mock(return_value=json.dumps(manager_response))
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["manager"] = [["codex", "auto"]]
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setitem(
+        model_calls.ADAPTERS,
+        "codex",
+        Mock(return_value=json.dumps(manager_response)),
     )
 
     app.step_developing_plan()

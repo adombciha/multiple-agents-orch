@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from orchestrator.core import backends, model_calls
 from orchestrator.core.state import AgentOrchestrator
 from orchestrator.roles import manager
 from tests.helpers.ai_company import write_ai_company
@@ -115,13 +116,25 @@ def test_backend_receives_schema_specific_validators(planning):
     assert not tracks_validator('[{"role": "ra", "focus": "m"}]')
 
 
-def test_tracks_contract_failure_after_sales_consultation_does_not_advance(planning):
-    app, calls, install = planning
-    install(
+def test_tracks_contract_failure_after_sales_consultation_does_not_advance(
+    planning, monkeypatch
+):
+    app, _, _ = planning
+    app.config["ollama_router_enabled"] = False
+    app.config["role_model_routes"]["manager"] = [["codex", "auto"]]
+    app.config["role_model_routes"]["sales"] = [["codex", "auto"]]
+    app.config_path.write_text(json.dumps(app.config), encoding="utf-8")
+    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    replies = [
         '{"use_sales": true}',
         REQUIREMENTS,
         '{"tracks": [{"role": "pm", "focus": "x"}]}',
-    )
+    ]
+
+    def fake_codex(*args, **kwargs):
+        return replies.pop(0) if kwargs["role"] == "manager" else "sales notes"
+
+    monkeypatch.setitem(model_calls.ADAPTERS, "codex", fake_codex)
 
     app.run_to_end()
 
