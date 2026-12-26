@@ -18,6 +18,7 @@ from orchestrator.core import (
     doctor,
     memory_inject,
     memory_report,
+    model_calls,
     ollama_endpoint,
     role_memory,
     scoring,
@@ -102,6 +103,7 @@ RESET_DROPPED_STATE_KEYS = (
     "delivered_backends",
     "task_deliveries",
     "task_first_routes",
+    "task_last_routes",
     "review_verdicts",
     "qa_verdicts",
     "delivery_artifacts_prepared",
@@ -353,34 +355,10 @@ def _archive_run_files(orchestrator: AgentOrchestrator, existing: list[Path]) ->
         return False
 
 
-def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) -> bool:
+def _expand_developer_routes(orchestrator, task_id: str, task: dict, role: str) -> list:
+    """The routes a Developer call would select now; asks Ollama and the router."""
     from orchestrator.core import backends
 
-    failed = orchestrator.state.get("task_contract_failures", {}).get(task_id, {})
-    if not failed:
-        return False
-    task = next(
-        (
-            task
-            for task in orchestrator.state.get("tasks", [])
-            if task.get("id") == task_id
-        ),
-        {},
-    )
-    assignment = (
-        orchestrator.state.get("worker_assignments", {}).get("rd", {}).get(task_id, "")
-    )
-    level = (
-        assignment.split("-")[1]
-        if assignment.count("-") >= 2
-        else task.get("rd_level", task.get("assignee_level", "senior"))
-    )
-    role = f"developer_{level}"
-    role = (
-        orchestrator.state.get("task_developer_promotions", {})
-        .get(task_id, {})
-        .get(role, role)
-    )
     configured = list(orchestrator.config.get("role_model_routes", {}).get(role, []))
     override = orchestrator.state.get("task_backend_overrides", {}).get(task_id)
     if override:
@@ -414,6 +392,43 @@ def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) 
             routes.extend(["ollama", item] for item in (ranked or candidates)[:limit])
         else:
             routes.append([backend, model])
+    return routes
+
+
+def _all_available_developer_routes_failed_contract(orchestrator, task_id: str) -> bool:
+    from orchestrator.core import backends
+
+    failed = orchestrator.state.get("task_contract_failures", {}).get(task_id, {})
+    if not failed:
+        return False
+    task = next(
+        (
+            task
+            for task in orchestrator.state.get("tasks", [])
+            if task.get("id") == task_id
+        ),
+        {},
+    )
+    assignment = (
+        orchestrator.state.get("worker_assignments", {}).get("rd", {}).get(task_id, "")
+    )
+    level = (
+        assignment.split("-")[1]
+        if assignment.count("-") >= 2
+        else task.get("rd_level", task.get("assignee_level", "senior"))
+    )
+    role = f"developer_{level}"
+    role = (
+        orchestrator.state.get("task_developer_promotions", {})
+        .get(task_id, {})
+        .get(role, role)
+    )
+    recorded = model_calls.recorded_task_routes(orchestrator, task_id, role)
+    if recorded is None:
+        # No call has selected routes for this role and these settings yet.
+        routes = _expand_developer_routes(orchestrator, task_id, task, role)
+    else:
+        routes = [r for r in recorded if backends.backend_available(orchestrator, r[0])]
     available = [f"{backend}/{model}" for backend, model in routes]
     return bool(available) and all(route in failed for route in available)
 
