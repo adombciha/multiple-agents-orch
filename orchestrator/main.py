@@ -366,9 +366,7 @@ def _usable_developer_routes(orchestrator, role: str) -> list:
         limit = 2
     routes = []
     ollama_added = False
-    for backend, model in orchestrator.config.get("role_model_routes", {}).get(
-        role, []
-    ):
+    for backend, model in model_calls.configured_role_routes(orchestrator, role):
         if not backends.backend_available(orchestrator, backend):
             continue
         if backend != "ollama":

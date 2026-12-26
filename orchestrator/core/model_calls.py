@@ -205,7 +205,7 @@ def _route_selection_inputs(app, role: str) -> list:
 
     return [
         role,
-        app.config.get("role_model_routes", {}).get(role, []),
+        configured_role_routes(app, role),
         backends.ollama_allowed_models(app, role),
         app.config.get("max_ollama_routes_per_call", 2),
     ]
@@ -239,7 +239,7 @@ def recorded_task_routes(app, task_id: str, role: str) -> list | None:
         return None
     if record.get("inputs") != _route_selection_inputs(app, role):
         return None
-    configured = app.config.get("role_model_routes", {}).get(role, [])
+    configured = configured_role_routes(app, role)
     if any(
         backend == "ollama" for backend, _ in configured
     ) and backends.backend_available(app, "ollama"):
@@ -306,6 +306,17 @@ def configured_backend_routes(
         else app.get_active_model_for_role(role, chosen)
     )
     return [[chosen, model]]
+
+
+def configured_role_routes(app, role: str) -> list:
+    """Return configured routes for `role`, or its single configured backend route."""
+    routes = app.config.get("role_model_routes", {}).get(role, [])
+    if routes:
+        return routes
+    try:
+        return configured_backend_routes(app, role)
+    except ValueError:
+        return []
 
 
 def call_role_model_routes(
