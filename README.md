@@ -287,3 +287,7 @@ Real workflow execution still needs the selected backend CLI and login, an acces
 ## Future Direction
 
 This project aims to evolve from a deterministic multi-agent orchestration framework into an AI organization simulator capable of dynamically forming engineering teams, allocating responsibilities, and governing autonomous collaboration.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

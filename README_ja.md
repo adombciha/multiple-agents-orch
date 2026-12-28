@@ -276,3 +276,7 @@ tests は mocks、fixtures、temporary directories を使用し、外部 AI 認�
 ## Future Direction
 
 This project aims to evolve from a deterministic multi-agent orchestration framework into an AI organization simulator capable of dynamically forming engineering teams, allocating responsibilities, and governing autonomous collaboration.
+
+## ライセンス
+
+このプロジェクトは [Apache License 2.0](LICENSE) の下でライセンスされています。

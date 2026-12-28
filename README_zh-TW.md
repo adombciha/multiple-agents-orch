@@ -325,3 +325,7 @@ git diff --check
 ## Future Direction
 
 This project aims to evolve from a deterministic multi-agent orchestration framework into an AI organization simulator capable of dynamically forming engineering teams, allocating responsibilities, and governing autonomous collaboration.
+
+## 授權條款
+
+本專案採用 [Apache License 2.0](LICENSE) 授權。
