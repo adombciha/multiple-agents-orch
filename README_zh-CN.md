@@ -56,7 +56,7 @@ python3 orchestrator.py set-ollama-url auto
 
 ## 自动选择模型
 
-Codex 的 `auto` 使用 CLI 当前推荐模型；AGY 的 `auto:gemini-neon-medium` 会通过 `agy models` 选择列表中最新的 Gemini Neon Medium，并缓存 5 分钟。每次调用时，D3 路由器可能会对该系列的 low、medium、high 版本排序并选择其他 effort；若路由器未给出排序，则使用选择器指定的 effort；列表中没有时退到最接近的较低 effort，没有更低的才用最接近的较高 effort。也可使用 `auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium` 或 `auto:claude-opus-medium`。`agy models` 列出的任意 AGY 型号 ID 都可直接指定，包括 Gemini Neon、Gemini Hydrogen、Claude Sonnet 和 Opus。明确指定的 ID 保持固定。Claude 型号可通过 AGY 使用；独立的 Claude Code 和 Grok backend 已移除。
+Codex 的 `auto` 会读取 `codex debug models`（缓存 5 分钟），筛选出允许的目录条目（`visibility: "list"` 且 `supported_in_api`，排除禁用系列如 `fable`、`carbon`、`xhigh`、`argon`、`astra` 和 `gemini-pro-orchestrator`，并将 Developer 限定为 senior/middle 的 `-luna`/`-sol` 或其他角色的 `-luna`），再由已配置的 router（本地 Ollama 或可选的 Gemini Decisions API）排序；router 未给出排序时，退回第一个允许的模型。若发现失败或没有可用模型，该路由直接失败并改试下一路由，不会退回 CLI 的隐含默认模型。对于选定模型支持的推理强度（仅 `low`、`medium`、`high`），支持两种及以上时由 router 排序并取首位；`config.json` 的 `reasoning_effort` 仅在 router 未给出有效排序时作为备用（若受支持，否则退回模型的 `default_reasoning_level`，再退回第一个支持的强度）。仅支持一种强度时直接使用（不调用 router）；无支持强度时不传 `model_reasoning_effort`。明确指定的 Codex 模型 ID 会跳过目录探索与 router 评分（仍遵守允许策略），直接传递 `reasoning_effort`。AGY 的 `auto:gemini-neon-medium` 会通过 `agy models` 选择列表中最新的 Gemini Neon Medium，并缓存 5 分钟。每次调用时，D3 路由器可能会对该系列的 low、medium、high 版本排序并选择其他 effort；若路由器未给出排序，则使用选择器指定的 effort；列表中没有时退到最接近的较低 effort，没有更低的才用最接近的较高 effort。也可使用 `auto:gemini-neon-low`、`auto:gemini-hydrogen-medium`、`auto:claude-sonnet-medium` 或 `auto:claude-opus-medium`。`agy models` 列出的任意 AGY 型号 ID 都可直接指定，包括 Gemini Neon、Gemini Hydrogen、Claude Sonnet 和 Opus。明确指定的 ID 保持固定。Claude 型号可通过 AGY 使用；独立的 Claude Code 和 Grok backend 已移除。
 
 ```bash
 agy models
@@ -71,7 +71,7 @@ agy models
 - **验证与回退**：验证所选模型、confidence 和每个已安装候选模型的概率，并按概率从高到低尝试本地模型。低 confidence 会被记录，但有效排序仍可使用；endpoint 或路由器不可用、结果无效时，使用本地模型的固定顺序。连续 3 次路由器超时且其间没有成功排序时（跨命令累计），本次请求剩余部分将跳过路由器。开始新请求，或更改 Ollama 地址、`ollama_router_model` 或 `ollama_router_timeout`，会再次尝试。
 - **可选的 Gemini 路由器**：在 `config.json` 设置 `"router_backend": "gemini"`，会把同一份精简请求（角色、任务摘要和候选模型说明）改发到 Google 的 Decisions API，而不是本地路由器（`gemini_router_model`，默认 `gemini-decision-1`）。API key 只从环境变量 `GEMINI_API_KEY` 读取。请使用付费层级的 key，因为免费层级的数据会被用于改进 Google 的产品；并在 AI Studio 设置预算上限或提醒。没有 key 时，路由器只记录一次警告并使用固定顺序。worker 子进程会继承环境变量，因此能看到该 key。已安装模型仍通过 Ollama endpoint 发现，找不到任何模型时会跳过路由。
 - **云端审查保留在云端**：当 `architect` 或 `reviewer` 配置的第一个 backend 不是 `ollama` 时，即使路由器把本地模型排在首位，本地模型也不会给出结论。若没有任何云端路由能应答，运行会在 `WAITING_FOR_OWNER` 状态暂停：`continue` 会重试云端路由；或执行 `set-backend <role> ollama` 后再执行 `continue`，接受本地审查（这会移除该角色的云端路由）。
-- **运行时云端选型**：D3 也会按任务排序已配置的后端，但 `fixed_route_order` 中列出的角色除外。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。路由器只接收精简任务摘要；明确指定的模型保持不变。发现或评分失败时，保留原路由顺序及 auto 行为。
+- **运行时云端选型**：D3 也会按任务排序已配置的后端，但 `fixed_route_order` 中列出的角色除外。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。路由器只接收精简任务摘要；明确指定的模型保持不变。评分失败时，保留原路由顺序与备用选型（Codex `auto` 使用首个允许的目录模型与 `reasoning_effort`／模型默认；AGY `auto:*` 使用选择器的备用 effort）；发现失败或允许目录为空时，该路由会失败，不会退回 CLI 的隐含默认模型。
 
 ## Automatic 与 human review
 
