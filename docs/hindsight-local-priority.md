@@ -23,7 +23,7 @@
 python3 scripts/deploy_hindsight_local.py
 ```
 
-核准後，以可使用 Docker socket 的原使用者執行：
+核准後，以可使用容器 API socket（rootless Podman 的 `$XDG_RUNTIME_DIR/podman/podman.sock`，或 Docker 的 `/var/run/docker.sock`）的原使用者執行。Podman 需先 `systemctl --user enable --now podman.socket`；也可用 `CONTAINER_HOST=unix:///path/to.sock` 指定：
 
 ```bash
 python3 scripts/deploy_hindsight_local.py --apply
@@ -52,4 +52,4 @@ python3 scripts/deploy_hindsight_local.py --apply
 
 明確呼叫 Hindsight `reflect` 或同步 retain 的其他客戶端仍可直接從 API 發起推論，未經此共用鎖；它們可能與前景競爭。此方案協調自動背景 worker 和已接入鎖的 Orchestrator 本機請求，不能保證其他 Ollama 客戶端的全域優先序。
 
-若需回復，先 `docker stop -t 360 hindsight`，將替代容器改名保留，再把原備份容器改回 `hindsight` 並啟動。原容器的 `unless-stopped` restart policy 在備份停止後不會自行啟動。兩個容器共用同一資料 volume，禁止同時啟動兩個 API。原生 worker 的 requeue 語意是可重試，工作可能重做；不保證每次推論恰好執行一次。
+若需回復，先 `podman stop -t 360 hindsight`（Docker 則 `docker stop -t 360 hindsight`），將替代容器改名保留，再把原備份容器改回 `hindsight` 並啟動。原容器的 `unless-stopped` restart policy 在備份停止後不會自行啟動。兩個容器共用同一資料 volume，禁止同時啟動兩個 API。原生 worker 的 requeue 語意是可重試，工作可能重做；不保證每次推論恰好執行一次。

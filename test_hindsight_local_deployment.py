@@ -64,6 +64,31 @@ def test_payload_keeps_private_settings_and_limits_local_worker():
     assert "Mounts" not in original["HostConfig"]
 
 
+def test_container_socket_prefers_env_then_podman_then_docker(monkeypatch, tmp_path):
+    module = load_script("deploy_hindsight_local")
+    monkeypatch.delenv("CONTAINER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        module.os.path, "exists", lambda path: path == "/var/run/docker.sock"
+    )
+    assert module.container_socket() == "/var/run/docker.sock"
+
+    podman_dir = tmp_path / "podman"
+    podman_dir.mkdir()
+    (podman_dir / "podman.sock").touch()
+    monkeypatch.setattr(module.os.path, "exists", lambda path: True)
+    assert module.container_socket() == str(podman_dir / "podman.sock")
+
+    monkeypatch.setenv("CONTAINER_HOST", "unix:///custom/engine.sock")
+    assert module.container_socket() == "/custom/engine.sock"
+
+    monkeypatch.delenv("CONTAINER_HOST")
+    monkeypatch.setattr(module.os.path, "exists", lambda path: False)
+    with pytest.raises(RuntimeError, match="podman.socket"):
+        module.container_socket()
+
+
 def test_deployment_restores_original_name_when_start_fails(monkeypatch, tmp_path):
     module = load_script("deploy_hindsight_local")
     calls = []

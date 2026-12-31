@@ -12,6 +12,21 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 
+def container_socket():
+    """Pick the container API socket: CONTAINER_HOST, rootless Podman, then Docker."""
+    for variable in ("CONTAINER_HOST", "DOCKER_HOST"):
+        value = os.environ.get(variable, "")
+        if value.startswith("unix://"):
+            return value[len("unix://") :]
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    for candidate in (f"{runtime_dir}/podman/podman.sock", "/var/run/docker.sock"):
+        if os.path.exists(candidate):
+            return candidate
+    raise RuntimeError(
+        "No container API socket found; run `systemctl --user enable --now podman.socket`"
+    )
+
+
 class DockerConnection(http.client.HTTPConnection):
 
     def __init__(self):
@@ -20,10 +35,11 @@ class DockerConnection(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.connect("/var/run/docker.sock")
+        self.sock.connect(container_socket())
 
 
 def docker(method, path, body=None):
+    """Call the Docker-compatible API (served by Podman or Docker)."""
     connection = DockerConnection()
     try:
         payload = None if body is None else json.dumps(body)
@@ -31,7 +47,9 @@ def docker(method, path, body=None):
         response = connection.getresponse()
         data = response.read()
         if response.status >= 400:
-            raise RuntimeError(f"Docker {method} failed with HTTP {response.status}")
+            raise RuntimeError(
+                f"Container API {method} failed with HTTP {response.status}"
+            )
         return json.loads(data) if data else None
     finally:
         connection.close()
@@ -52,7 +70,7 @@ def replacement_payload(original, source, resource_dir):
     networks = original.get("NetworkSettings", {}).get("Networks", {})
     if len(networks) > 1:
         raise ValueError(
-            "Multiple Docker networks require a separately reviewed deployment"
+            "Multiple container networks require a separately reviewed deployment"
         )
     config["Image"] = original["Image"]
     config["Entrypoint"] = [
@@ -65,7 +83,11 @@ def replacement_payload(original, source, resource_dir):
     base_url = environment.get("HINDSIGHT_API_LLM_BASE_URL", "")
     model = environment.get("HINDSIGHT_API_LLM_MODEL", "")
     address = urlsplit(base_url)
-    local_address = address.hostname in ("localhost", "host.docker.internal")
+    local_address = address.hostname in (
+        "localhost",
+        "host.docker.internal",
+        "host.containers.internal",
+    )
     if address.hostname:
         try:
             local_address = (
