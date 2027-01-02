@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from orchestrator.core import backends, ollama_endpoint
+from orchestrator.backends import ollama_client, ollama_endpoint
 from orchestrator.core.config import DEFAULT_CONFIG
 
 
@@ -193,13 +193,15 @@ def diagnose(url):
         return report
 
     context = SimpleNamespace(config=config)
-    transport = _Transport(base, backends.requests, report["errors"])
+    transport = _Transport(base, ollama_client.requests, report["errors"])
     captured = io.StringIO()
 
     # shortcut: these patches are process-global; use a dedicated CLI process.
-    with redirect_stdout(captured), patch.object(backends, "requests", transport):
+    with redirect_stdout(captured), patch.object(ollama_client, "requests", transport):
         try:
-            catalog = backends.discover_ollama_chat_models(context, force_refresh=True)
+            catalog = ollama_client.discover_ollama_chat_models(
+                context, force_refresh=True
+            )
             if not isinstance(catalog, dict):
                 raise TypeError("既有探索未回傳模型字典")
         except Exception as exc:
@@ -208,7 +210,7 @@ def diagnose(url):
 
         if transport.tags_valid:
             for name in sorted(transport.installed):
-                router = backends._ollama_model_matches(selector, {name})
+                router = ollama_client._ollama_model_matches(selector, {name})
                 row = {
                     "name": name,
                     "classification": "router" if router else "error",
@@ -254,7 +256,7 @@ def diagnose(url):
                     row["classification"] = "completion"
                     row["metadata"] = catalog[name]
                     try:
-                        options, think = backends.ollama_request_options(
+                        options, think = ollama_client.ollama_request_options(
                             context,
                             name,
                             [{"role": "user", "content": "Hello."}],

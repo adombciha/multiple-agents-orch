@@ -11,23 +11,23 @@ class Colors:
     BOLD = "\033[1m"
 
 
-def log_info(msg: str):
+def log_info(msg: str) -> None:
     print(f"{Colors.BLUE}[*] {msg}{Colors.ENDC}")
 
 
-def log_success(msg: str):
+def log_success(msg: str) -> None:
     print(f"{Colors.GREEN}[+] {msg}{Colors.ENDC}")
 
 
-def log_warning(msg: str):
+def log_warning(msg: str) -> None:
     print(f"{Colors.WARNING}[!] {msg}{Colors.ENDC}")
 
 
-def log_error(msg: str):
+def log_error(msg: str) -> None:
     print(f"{Colors.FAIL}[-] {msg}{Colors.ENDC}")
 
 
-def log_header(msg: str):
+def log_header(msg: str) -> None:
     print(f"\n{Colors.HEADER}{Colors.BOLD}=== {msg} ==={Colors.ENDC}")
 
 

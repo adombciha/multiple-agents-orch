@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import requests
 
-from orchestrator.core import backends, ollama_endpoint
+from orchestrator.backends import ollama_client, ollama_endpoint
 from orchestrator.core.config import (
     DEFAULT_CONFIG,
     merge_defaults,
@@ -26,7 +28,7 @@ def installed_guard_dir() -> Path:
     return Path.home() / ".gemini" / "config" / "plugins" / GUARD_PLUGIN
 
 
-def agy_guard_findings(config: dict) -> list[str]:
+def agy_guard_findings(config: Mapping[str, Any]) -> list[str]:
     """Warn when agy roles are configured, agy is on PATH, and the guard plugin is absent."""
     roles = backend_roles(config).get("agy")
     if not roles or shutil.which("agy") is None:
@@ -46,7 +48,7 @@ def agy_guard_findings(config: dict) -> list[str]:
     ]
 
 
-def load_config(config_path: Path | str) -> dict:
+def load_config(config_path: Path | str) -> dict[str, Any]:
     """Read and migrate config.json in memory without writing anything."""
     loaded = json.loads(Path(config_path).read_text(encoding="utf-8"))
     if not isinstance(loaded, dict):
@@ -54,7 +56,7 @@ def load_config(config_path: Path | str) -> dict:
     return merge_defaults(DEFAULT_CONFIG, migrate_legacy_config(loaded))
 
 
-def _iter_routes(config: dict):
+def _iter_routes(config: Mapping[str, Any]) -> Iterator[tuple[str, Any, Any]]:
     role_routes = config.get("role_model_routes")
     if not isinstance(role_routes, dict):
         return
@@ -66,7 +68,7 @@ def _iter_routes(config: dict):
                 yield role, entry[0], entry[1]
 
 
-def configured_ollama_models(config: dict) -> set[str]:
+def configured_ollama_models(config: Mapping[str, Any]) -> set[str]:
     """Pinned Ollama model names referenced anywhere in config."""
     raw: list[object] = []
     tiers_map = config.get("model_tiers")
@@ -95,10 +97,10 @@ def configured_ollama_models(config: dict) -> set[str]:
         and config.get("router_backend", "ollama") == "ollama"
     ):
         raw.append(config.get("ollama_router_model", "d3:4b"))
-    return set(backends._pinned_model_names(raw))
+    return set(ollama_client._pinned_model_names(raw))
 
 
-def backend_roles(config: dict) -> dict[str, list[str]]:
+def backend_roles(config: Mapping[str, Any]) -> dict[str, list[str]]:
     """Non-Ollama backends mapped to the sorted roles that reference them."""
     roles_by_backend: dict[str, set[str]] = {}
     for role, backend, _ in _iter_routes(config):
@@ -119,7 +121,7 @@ def backend_roles(config: dict) -> dict[str, list[str]]:
     }
 
 
-def installed_ollama_models(config: dict) -> tuple[set[str] | None, str]:
+def installed_ollama_models(config: Mapping[str, Any]) -> tuple[set[str] | None, str]:
     """Query Ollama /api/tags without calling a model; return (models, reason)."""
     probe = SimpleNamespace(config=config)
     response = None
@@ -202,7 +204,7 @@ def _pth_paths(venv: Path) -> list[tuple[Path, Path]]:
 
 
 def editable_install_findings(
-    config: dict,
+    config: Mapping[str, Any],
     workspace: Path | str,
     config_path: Path | str = ".ai-company/config.json",
 ) -> list[str]:
@@ -237,7 +239,7 @@ def editable_install_findings(
 
 
 def check(
-    config: dict,
+    config: Mapping[str, Any],
     config_path: Path | str = ".ai-company/config.json",
     workspace: Path | None = None,
 ) -> list[str]:
@@ -265,6 +267,6 @@ def check(
         f"Ollama model `{model}` is configured but not installed. "
         f"Run `ollama pull {model}` or remove it from {config_path}."
         for model in sorted(models)
-        if not backends._ollama_model_matches(model, installed)
+        if not ollama_client._ollama_model_matches(model, installed)
     )
     return findings

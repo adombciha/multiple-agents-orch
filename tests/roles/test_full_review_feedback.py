@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import Mock
 
-from orchestrator import main as orchestrator_main
+from orchestrator.cli import main as orchestrator_main
 from orchestrator.roles.reviewer import render_code_review
 
 

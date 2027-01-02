@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 PRETTIER_SUFFIXES = {
@@ -20,12 +21,12 @@ PRETTIER_SUFFIXES = {
 }
 
 
-def git_paths(*args):
+def git_paths(*args: str) -> list[Path]:
     output = subprocess.check_output(["git", "diff", "--name-only", "-z", *args])
     return [Path(os.fsdecode(path)) for path in output.split(b"\0") if path]
 
 
-def format_files(root, paths):
+def format_files(root: Path, paths: Iterable[Path]) -> int:
     """Format working files without staging them or changing process cwd."""
     files = [
         path
@@ -87,7 +88,7 @@ def format_files(root, paths):
     return 0
 
 
-def main():
+def main() -> int:
     root = Path(
         subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"], text=True

@@ -5,11 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, model_calls
+from orchestrator.backends import backends, model_calls, vendor_quota
 from orchestrator.core.errors import ResponseContractError
 from orchestrator.roles import reviewer as reviewer_mod
-from orchestrator.roles.developer import TASK_PLAN_SCHEMA, is_task_plan_response
 from orchestrator.roles.manager import SALES_SELECTION_SCHEMA, _require_report
+from orchestrator.roles.task_planning import TASK_PLAN_SCHEMA, is_task_plan_response
 
 UNGROUNDED_FAILURE_JSON = json.dumps(
     {
@@ -37,7 +37,7 @@ APPROVED_JSON = json.dumps(
 def _configure_codex(app, monkeypatch, role, routes=None):
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"][role] = routes or [["codex", "auto"]]
-    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(vendor_quota, "backend_available", Mock(return_value=True))
 
 
 def test_call_manager_validates_response_only_once(

@@ -13,7 +13,6 @@ NAMES = (
     "DeveloperContractRetryExhausted",
     "DeveloperCallLimitReached",
     "ImplementationApprovalError",
-    "LocalReviewRefused",
 )
 
 
@@ -104,7 +103,6 @@ def test_no_file_takes_the_exceptions_from_state():
         ("DeveloperContractRetryExhausted", "ResponseContractError"),
         ("DeveloperCallLimitReached", "RuntimeError"),
         ("ImplementationApprovalError", "RuntimeError"),
-        ("LocalReviewRefused", "RuntimeError"),
     ],
 )
 def test_move_keeps_each_exception_direct_base(name: str, base: str) -> None:
@@ -150,7 +148,7 @@ def _reads_through_state(source: str) -> list[int]:
     patch_targets = {f"orchestrator.core.state.{name}" for name in NAMES}
     lines = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):  # state_mod.LocalReviewRefused
+        if isinstance(node, ast.Attribute):  # state_mod.ImplementationApprovalError
             if node.attr in NAMES and ast.unparse(node.value) in aliases:
                 lines.append(node.lineno)
         elif isinstance(node, ast.Call) and len(node.args) >= 2:
@@ -172,7 +170,7 @@ def test_state_access_detector_catches_every_form() -> None:
         [
             "from orchestrator.core import state as state_mod",
             "import orchestrator.core.state",
-            "state_mod.LocalReviewRefused",
+            "state_mod.ImplementationApprovalError",
             "orchestrator.core.state.ModelCallCancelled",
             "patch.object(state_mod, 'ResponseContractError')",
             "patch('orchestrator.core.state.DeliveryRepairQueued')",

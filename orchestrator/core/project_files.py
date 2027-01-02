@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 SKIP_DIRS = {
     "__pycache__",
@@ -95,7 +96,7 @@ def project_file_inventory(root: Path, request_text: str) -> str:
 
 
 def missing_target_files(
-    tasks: list[dict], bases: list[Path], allowed: set[str]
+    tasks: list[dict[str, Any]], bases: list[Path], allowed: set[str]
 ) -> list[str]:
     """Target paths that exist under no base and that nothing declares as new."""
     allowed = {Path(path).as_posix() for path in allowed}

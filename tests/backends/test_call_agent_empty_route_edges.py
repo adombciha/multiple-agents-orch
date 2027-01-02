@@ -5,10 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, model_calls
-from orchestrator.core.backends import InputContextExceeded
-from orchestrator.core.errors import ImplementationApprovalError, LocalReviewRefused
-from orchestrator.core.local_resources import LocalResourceBusy
+from orchestrator.backends import model_calls, ollama_client, vendor_quota
+from orchestrator.backends.local_resources import LocalResourceBusy
+from orchestrator.backends.ollama_client import InputContextExceeded
+from orchestrator.core.errors import ImplementationApprovalError
 
 
 def _forbidden(label: str) -> Mock:
@@ -63,10 +63,9 @@ def test_empty_routes_backend_in_quota_cooldown_raises_without_fallback(
     monkeypatch.setattr(app, "call_agy", call_agy)
     monkeypatch.setattr(app, "call_agent_ollama_fallback", call_ollama)
 
-    with pytest.raises(RuntimeError, match=f"{backend} quota cooldown") as exc_info:
+    with pytest.raises(RuntimeError, match=f"{backend} quota cooldown"):
         app.call_agent(role, "prompt")
 
-    assert not isinstance(exc_info.value, LocalReviewRefused)
     call_codex.assert_not_called()
     call_agy.assert_not_called()
     call_ollama.assert_not_called()
@@ -90,7 +89,7 @@ def test_empty_routes_agy_quota_error_records_cooldown_and_skips_ollama(
 
     call_agy.assert_called_once()
     call_ollama.assert_not_called()
-    assert backends.backend_available(app, "agy") is False
+    assert vendor_quota.backend_available(app, "agy") is False
 
 
 def test_empty_routes_forwards_arguments_and_validates_response(
@@ -208,7 +207,7 @@ def test_empty_routes_ollama_without_candidates_raises_without_calling_adapter(
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"]["manager"] = []
     app.config["backends"]["manager"] = "ollama"
-    monkeypatch.setattr(backends, "ollama_auto_candidates", Mock(return_value=[]))
+    monkeypatch.setattr(ollama_client, "ollama_auto_candidates", Mock(return_value=[]))
     forbidden_ollama = _forbidden("ollama")
     monkeypatch.setitem(model_calls.ADAPTERS, "ollama", forbidden_ollama)
     monkeypatch.setitem(model_calls.ADAPTERS, "codex", _forbidden("codex"))
@@ -237,7 +236,7 @@ def test_qa_local_only_overrides_explicit_routes_argument(
     app.config["qa_local_only"] = True
     app.config["ollama_router_enabled"] = False
     monkeypatch.setattr(
-        backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+        ollama_client, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
     )
     fake_ollama = Mock(return_value="local-ok")
     fake_codex = _forbidden("codex")

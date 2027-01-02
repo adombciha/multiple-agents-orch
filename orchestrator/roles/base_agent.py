@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from orchestrator.core.state import AgentOrchestrator
 
 # Segments after a "/" may be non-ASCII (docs/zh-TW/操作說明.md); the lazy segment stops at the
 # first extension so CJK prose glued after a path is not swallowed.
@@ -140,7 +145,7 @@ def inject_ponytail_prompt(
 
 class BaseAgent:
 
-    def __init__(self, orchestrator):
+    def __init__(self, orchestrator: AgentOrchestrator) -> None:
         self.orchestrator = orchestrator
 
     def call_agent(
@@ -149,8 +154,8 @@ class BaseAgent:
         prompt: str,
         system_prompt: str | None = None,
         image_paths: list[str] | None = None,
-        response_validator=None,
-        response_schema: dict | None = None,
+        response_validator: Callable[[str], bool] | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
         return self.orchestrator.call_agent(
             role,
@@ -170,8 +175,8 @@ class BaseAgent:
         self,
         prompt: str,
         system_prompt: str | None = None,
-        response_validator=None,
-        response_schema: dict | None = None,
+        response_validator: Callable[[str], bool] | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
         return self.orchestrator.call_manager(
             prompt, system_prompt, response_validator, response_schema

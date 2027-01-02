@@ -1,3 +1,4 @@
 requests>=2.34,<3
 pytest>=9.1,<10
 litellm>=1.92,<2
+mypy>=2.0,<3

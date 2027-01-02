@@ -117,12 +117,13 @@ def test_no_file_takes_the_log_names_from_state() -> None:
 def test_patching_core_log_reaches_state_and_lazy_importers(
     initialized_orchestrator, monkeypatch
 ) -> None:
-    from orchestrator.core import backends, state
+    from orchestrator.backends import ollama_client
+    from orchestrator.core import workflow_control
 
     captured: list[str] = []
     monkeypatch.setattr("orchestrator.core.log.log_warning", captured.append)
 
-    state._specialist_failed(None, "ra", RuntimeError("boom"))
+    workflow_control._specialist_failed(None, "ra", RuntimeError("boom"))
     assert captured == ["Optional ra specialist failed: boom"]
 
     app = initialized_orchestrator
@@ -130,8 +131,8 @@ def test_patching_core_log_reaches_state_and_lazy_importers(
     app.config["role_model_tiers"]["qa_middle"] = ["x:1"]
     app.config["model_tiers"]["ollama"] = []
     monkeypatch.setattr(
-        backends, "discover_ollama_chat_models", Mock(return_value={"a:1": {}})
+        ollama_client, "discover_ollama_chat_models", Mock(return_value={"a:1": {}})
     )
 
-    assert backends.ollama_auto_candidates(app, "qa_middle") == []
+    assert ollama_client.ollama_auto_candidates(app, "qa_middle") == []
     assert any("x:1" in text for text in captured[1:])

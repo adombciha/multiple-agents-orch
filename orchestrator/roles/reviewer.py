@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import codecs
 import json
+from typing import Any, cast
 
-from orchestrator.core import scoring, verification
-from orchestrator.core.acceptance import rows as acceptance_rows
+from orchestrator.core.status import OwnerPauseKind
+from orchestrator.core.types import CodeReviewResponse
+from orchestrator.delivery import verification
+from orchestrator.delivery.acceptance import rows as acceptance_rows
 from orchestrator.roles.base_agent import BaseAgent
 
-REVIEW_SCHEMA = {
+REVIEW_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["APPROVED", "REJECTED"]},
@@ -41,7 +44,7 @@ def is_code_review(response: str) -> bool:
         return False
 
 
-def render_code_review(data: dict) -> str:
+def render_code_review(data: CodeReviewResponse) -> str:
     feedback = "\n".join(f"- {item}" for item in data["feedback"])
     if data["process_feedback"]:
         feedback += "\n\nProcess blockers (owner decision required):\n" + "\n".join(
@@ -104,18 +107,53 @@ class ReviewerAgent(BaseAgent):
             diffs.append(stdout)
         return diffs
 
-    def _saved_review(self) -> dict | None:
+    def _saved_review(self) -> CodeReviewResponse | None:
         """The verdict on disk without its source, or None when it is unusable."""
         try:
             data = json.loads(
                 self.orchestrator.reviewer_output_json_path.read_text(encoding="utf-8")
             )
             data.pop("reviewed_by", None)
-            return data if is_code_review(json.dumps(data)) else None
+            return (
+                cast(CodeReviewResponse, data)
+                if is_code_review(json.dumps(data))
+                else None
+            )
         except (OSError, ValueError, AttributeError, TypeError):
             return None
 
-    def step_reviewing_code(self):
+    def _collect_git_review_evidence(
+        self,
+    ) -> tuple[str, dict[str, Any], str, str, str, list[str]]:
+        from orchestrator.delivery import delivery
+
+        workspace = self.orchestrator.agent_workspace()
+        baseline = self.orchestrator._checked_git_output(
+            ["merge-base", "HEAD", self.orchestrator.base_branch], workspace
+        ).strip()
+        if not baseline:
+            raise RuntimeError("Git returned an empty shared baseline")
+        # Hashed before the diff, so an edit in between is listed, not hidden.
+        reviewed_files = verification.reviewed_files(self.orchestrator, baseline)
+        evidence = delivery.collect_diff_evidence(
+            self.orchestrator,
+            workspace,
+            baseline=baseline,
+            include_diff=True,
+            include_status=True,
+            include_untracked_diffs=True,
+            include_target_drift=True,
+        )
+        return (
+            baseline,
+            reviewed_files,
+            evidence["diff"],
+            evidence["target_drift"],
+            evidence["status"],
+            evidence["untracked_diffs"],
+        )
+
+    def step_reviewing_code(self) -> None:
         from orchestrator.core.log import log_header, log_info
 
         log_header("6. REVIEWING CODE (Architect / Reviewer)")
@@ -168,7 +206,11 @@ class ReviewerAgent(BaseAgent):
                 .endswith(render_code_review(saved))
             ):
                 # Acceptance resolves the owner gate; only code findings go to RD.
-                self._revise_code(render_code_review({**saved, "process_feedback": []}))
+                self._revise_code(
+                    render_code_review(
+                        cast(CodeReviewResponse, {**saved, "process_feedback": []})
+                    )
+                )
                 return
         evidence = f"""Original Owner Request (authoritative over derived review/task prose):
 {request}
@@ -197,27 +239,14 @@ Owner Acceptance of Existing Changes:
         # Separate task changes from commits added to the target branch later.
         if self.orchestrator.has_git:
             try:
-                workspace = self.orchestrator.agent_workspace()
-                baseline = self.orchestrator._checked_git_output(
-                    ["merge-base", "HEAD", self.orchestrator.base_branch], workspace
-                ).strip()
-                if not baseline:
-                    raise RuntimeError("Git returned an empty shared baseline")
-                # Hashed before the diff, so an edit in between is listed, not hidden.
-                reviewed_files = verification.reviewed_files(
-                    self.orchestrator, baseline
-                )
-                git_diff = self.orchestrator._checked_git_output(
-                    ["diff", baseline], workspace
-                )
-                target_drift = self.orchestrator._checked_git_output(
-                    ["diff", "--stat", baseline, self.orchestrator.base_branch],
-                    workspace,
-                )
-                git_status = self.orchestrator._checked_git_output(
-                    ["status", "--short", "--untracked-files=all"], workspace
-                )
-                untracked_diffs = self._untracked_diffs(git_status)
+                (
+                    baseline,
+                    reviewed_files,
+                    git_diff,
+                    target_drift,
+                    git_status,
+                    untracked_diffs,
+                ) = self._collect_git_review_evidence()
             except (OSError, RuntimeError) as error:
                 self.orchestrator.pause_for_human_review(
                     "Orchestrator",
@@ -269,7 +298,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             response_validator=is_code_review,
             response_schema=REVIEW_SCHEMA,
         )
-        review_data = json.loads(review_json)
+        review_data: CodeReviewResponse = json.loads(review_json)
         try:
             acceptance_changed = (
                 acceptance["matches_current_changes"]
@@ -295,7 +324,9 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             return
         review = render_code_review(review_data)
         self.orchestrator.save_verdict(
-            "reviewer", self.orchestrator.reviewer_output_json_path, review_data
+            "reviewer",
+            self.orchestrator.reviewer_output_json_path,
+            cast(dict[str, Any], review_data),
         )
 
         with open(self.orchestrator.reviewer_output_path, "w", encoding="utf-8") as f:
@@ -311,7 +342,7 @@ Return the verdict and concise feedback using the supplied JSON schema."""
                 + review,
                 "REVIEWING_CODE",
                 "REVIEWING_CODE",
-                decision_kind="accept_existing",
+                decision_kind=OwnerPauseKind.ACCEPT_EXISTING,
             )
             return
 
@@ -321,10 +352,14 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             self._approve_code(bool(criteria), reviewed_files)
         else:
             self._revise_code(
-                render_code_review({**review_data, "process_feedback": []})
+                render_code_review(
+                    cast(CodeReviewResponse, {**review_data, "process_feedback": []})
+                )
             )
 
-    def _approve_code(self, has_criteria: bool, reviewed_files: dict | None) -> None:
+    def _approve_code(
+        self, has_criteria: bool, reviewed_files: dict[str, Any] | None
+    ) -> None:
         from orchestrator.core.log import log_success
 
         log_success("Code changes APPROVED by Reviewer!")
@@ -339,11 +374,11 @@ Return the verdict and concise feedback using the supplied JSON schema."""
                 "delivered": False,
                 "report_done": False,
             }
-        self.orchestrator.state["reviewed_files"] = reviewed_files
+        cast(dict[str, Any], self.orchestrator.state)["reviewed_files"] = reviewed_files
         self.orchestrator.save_state()
 
-    def _revise_code(self, review: str):
-        from orchestrator.core.log import log_info, log_warning
+    def _revise_code(self, review: str) -> None:
+        from orchestrator.core.log import log_warning
 
         description = f"Fix Code Review Issues. Feedback from Reviewer:\n{review}"
         if any(
@@ -354,39 +389,17 @@ Return the verdict and concise feedback using the supplied JSON schema."""
             self.orchestrator.save_state()
             return
         log_warning("Code changes REJECTED by Reviewer.")
-        self.orchestrator.escalate_developer_backend()
         rd_role = self.orchestrator.state.get("last_developer_role", "developer_senior")
         rd_level = rd_role.rsplit("_", 1)[-1]
-        rd_backend = self.orchestrator.delivered_backend(
-            rd_role, self.orchestrator.get_backend(rd_role)
+        self.orchestrator.request_revision(
+            source="Reviewer",
+            feedback=review,
+            description=description,
+            prefix="FIX-REV",
+            target_files=self.orchestrator.relevant_target_files(review),
+            resume_state="IMPLEMENTING",
+            pass_state="IMPLEMENTING",
+            escalate_backend=True,
+            penalty_levels=(rd_level,),
+            log_label="implementation",
         )
-        scoring.record_worker_event(
-            self.orchestrator, "rd", rd_level, rd_backend, rd_role, -0.5
-        )
-        max_rev = self.orchestrator.config.get("max_revisions", 2)
-        if self.orchestrator.state["code_revisions"] < max_rev:
-            self.orchestrator.state["code_revisions"] += 1
-            self.orchestrator.state["state"] = "IMPLEMENTING"
-            fix_task_id = self.orchestrator.revision_task_id("FIX-REV")
-            self.orchestrator.state["tasks"].append(
-                {
-                    "id": fix_task_id,
-                    "description": description,
-                    "target_files": self.orchestrator.relevant_target_files(review),
-                    "output_contract": {
-                        "format": "file_blocks",
-                        "response_must_start_with": "[FILE_START:",
-                        "allow_prose": False,
-                    },
-                    "status": "pending",
-                    **self.orchestrator.fix_task_levels(),
-                }
-            )
-            self.orchestrator.save_state()
-            log_info(
-                f"Revising implementation (Revision {self.orchestrator.state['code_revisions']}/{max_rev})..."
-            )
-        else:
-            self.orchestrator.escalate_to_replan_or_pause(
-                "Reviewer", review, "IMPLEMENTING", "IMPLEMENTING"
-            )

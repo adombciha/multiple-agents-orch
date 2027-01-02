@@ -2,10 +2,46 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from orchestrator.roles.base_agent import BaseAgent
 
 MAX_CHANGELOG_LINES = 40
+MAX_CHANGELOG_DIFF_CHARS = 5000
+
+
+def _diff_changed_files(diff_patch: str) -> list[str]:
+    """Return every changed path mentioned in a unified diff, preserving order."""
+    files: list[str] = []
+    seen: set[str] = set()
+    for line in diff_patch.splitlines():
+        match = re.match(r"^diff --git a/.+ b/(.+)$", line)
+        path = match.group(1) if match else ""
+        if not path and line.startswith("+++ b/"):
+            path = line[6:]
+        elif not path and line.startswith("--- a/"):
+            path = line[6:]
+        if path and path != "/dev/null" and path not in seen:
+            seen.add(path)
+            files.append(path)
+    return files
+
+
+def _format_diff_for_changelog(diff_patch: str) -> str:
+    if len(diff_patch) <= MAX_CHANGELOG_DIFF_CHARS:
+        return f"Diff:\n{diff_patch}"
+    changed = _diff_changed_files(diff_patch)
+    file_block = (
+        "\nChanged files (complete list):\n"
+        + "\n".join(f"- {path}" for path in changed)
+        if changed
+        else ""
+    )
+    return (
+        f"Diff (truncated to first {MAX_CHANGELOG_DIFF_CHARS} of {len(diff_patch)} "
+        f"characters; inspect the complete changed files list below):\n"
+        f"{diff_patch[:MAX_CHANGELOG_DIFF_CHARS]}{file_block}"
+    )
 
 
 def _relativize_paths(text: str, roots: list[Path]) -> str:
@@ -59,7 +95,8 @@ def _trim_to_entry(text: str) -> str:
 class AssistantAgent(BaseAgent):
 
     def generate_changelog(self, summary: str, diff_patch: str) -> str:
-        changelog_prompt = f"""Please generate a CHANGELOG entry for the following completed task.\n\nSummary:\n{summary}\n\nDiff:\n{diff_patch[:5000]}"""
+        diff_section = _format_diff_for_changelog(diff_patch)
+        changelog_prompt = f"""Please generate a CHANGELOG entry for the following completed task.\n\nSummary:\n{summary}\n\n{diff_section}"""
         changelog_system = (
             "You are the project Assistant. You write concise, professional "
             "markdown CHANGELOG entries. Reply with a single short CHANGELOG "
@@ -90,7 +127,7 @@ class AssistantAgent(BaseAgent):
         self,
         request: str,
         summary: str,
-        tasks: list[dict],
+        tasks: list[dict[str, Any]],
         qa_report: str,
         review: str,
         diff_stat: str,

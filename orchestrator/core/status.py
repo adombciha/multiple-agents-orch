@@ -4,8 +4,11 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
+from typing import Any
 
 STAGE_LABELS = {
     "PLANNING": "需求規劃",
@@ -22,96 +25,135 @@ STAGE_LABELS = {
 }
 
 
-def owner_review_kind(state: dict) -> str:
-    """Read explicit decisions, with a compatibility path for older saved runs."""
-    if state.get("state") != "WAITING_FOR_OWNER":
-        return ""
+class OwnerPauseKind(str, Enum):
+    """Structured reason a workflow paused in WAITING_FOR_OWNER (#85)."""
+
+    APPROVE_PLAN = "approve_plan"
+    REVISE = "revise"
+    REVIEW = "review"
+    RETRY_TESTING = "retry_testing"
+    RESUME = "resume"
+    ACCEPT_EXISTING = "accept_existing"
+    INVALID = "invalid"
+
+
+OWNER_PAUSE_COPY: dict[OwnerPauseKind, tuple[str, str]] = {
+    OwnerPauseKind.INVALID: (
+        "決策資料不一致，已停止執行",
+        "儲存的決策類型與恢復階段不一致。請檢查狀態資料；目前只能拒絕本次結果或明確重置。",
+    ),
+    OwnerPauseKind.ACCEPT_EXISTING: (
+        "等待擁有者處置現有變更",
+        "請先展示接受範圍。接受會記錄你對現有變更及首次核准時序疑義的處置，然後繼續審查流程；若有已記錄的程式缺陷，會先在修訂次數限制內交回 RD。交付仍需另行確認。",
+    ),
+    OwnerPauseKind.APPROVE_PLAN: (
+        "計畫已通過，等待擁有者核准實作",
+        "Architect 已通過目前計畫。核准後將進入實作，不會重新修訂計畫。",
+    ),
+    OwnerPauseKind.REVISE: (
+        "審核未通過，等待修訂",
+        "提交修訂後會建立既有人工修訂任務，回到實作流程。",
+    ),
+    OwnerPauseKind.RETRY_TESTING: (
+        "測試環境待處理，尚未完成驗證",
+        "請先處理報告中的測試啟動或依賴問題，再重試 QA 驗證；此操作重跑 TESTING，不建立修復任務。",
+    ),
+    OwnerPauseKind.REVIEW: (
+        "等待擁有者檢視，目前資料不足以判定審核結果",
+        "請先閱讀目前原因與完整報告。下列次要操作的效果不同，請明確選擇。",
+    ),
+    OwnerPauseKind.RESUME: (
+        "已暫停，等待擁有者決策",
+        "繼續後會依已保存的恢復階段執行，既有路由限制仍然適用。",
+    ),
+}
+
+
+def pause_display_text(kind: OwnerPauseKind | str, source: str = "") -> tuple[str, str]:
+    """Single source of truth for owner-pause title and explanation (GUI + CLI)."""
+    try:
+        enum_kind = OwnerPauseKind(kind)
+    except ValueError:
+        enum_kind = OwnerPauseKind.INVALID
+    title, explanation = OWNER_PAUSE_COPY[enum_kind]
+    if enum_kind is OwnerPauseKind.REVISE and source in {"Architect", "Manager"}:
+        return title, "提交修訂後會重新撰寫計畫，再進行審核。"
+    if enum_kind is OwnerPauseKind.RESUME:
+        if source == "Requirements":
+            return title, "將重新產生需求並回到規劃階段。"
+        if source == "QA_RESPONSE":
+            return title, "QA 回覆未符合契約，重試將回到 TESTING，不代表測試通過。"
+    return title, explanation
+
+
+def _legacy_owner_pause_kind(state: Mapping[str, Any]) -> OwnerPauseKind:
+    """Fallback classifier only for pre-enum states saved without human_review_kind."""
     source = state.get("human_review_source", "")
-    resume = state.get("resume_state")
-    pass_state = state.get("pass_state")
+    resume, passed = state.get("resume_state"), state.get("pass_state")
     reason = str(state.get("human_review_details", "")).strip()
-    recorded = state.get("human_review_kind")
-    if recorded is not None:
-        expected = classify_owner_pause(state)
-        compatible = (
-            recorded == expected
-            or recorded == "review"
-            and source in {"Architect", "Manager", "Reviewer", "QA"}
-        )
-        return recorded if compatible else "invalid"
+    first_line = reason.splitlines()[0] if reason else ""
     if (
         source == "Orchestrator"
-        and resume == pass_state == "REVIEWING_CODE"
+        and resume == passed == "REVIEWING_CODE"
         and (
             state.get("owner_acceptance_pending") is True
             or reason.startswith("Reviewer requires an owner decision.")
         )
     ):
-        return "accept_existing"
-    # Only the current verdict prefix and its recorded transition are evidence.
+        return OwnerPauseKind.ACCEPT_EXISTING
     approval_prefix = (
         "Architect approved the plan. The original request requires "
         "owner approval before implementation."
     )
-    first_line = reason.splitlines()[0] if reason else ""
-    approved = (
+    if (
         source == "Architect"
         and state.get("plan_requires_owner_approval") is True
         and first_line == approval_prefix
-        and resume == pass_state == "IMPLEMENTING"
+        and resume == passed == "IMPLEMENTING"
+    ):
+        return OwnerPauseKind.APPROVE_PLAN
+    qa_fail = first_line == "QA_STATUS: FAILED" or bool(
+        re.match(r"\A## [^\n]+ \([^\n()]+\)\nQA_STATUS: FAILED(?:\n|$)", reason)
     )
-    rejected = (
+    if (
         (
             source in {"Architect", "Manager"}
             and first_line == "PLAN_STATUS: REJECTED"
             and resume == "DEVELOPING_PLAN"
-            and pass_state == "IMPLEMENTING"
+            and passed == "IMPLEMENTING"
         )
         or (
             source == "Reviewer"
             and first_line == "REJECTED"
-            and resume == "IMPLEMENTING"
-            and pass_state == "IMPLEMENTING"
+            and resume == passed == "IMPLEMENTING"
         )
         or (
             source == "QA"
             and resume == "IMPLEMENTING"
-            and pass_state == "REVIEWING_CODE"
-            and (
-                first_line == "QA_STATUS: FAILED"
-                or re.match(
-                    r"\A## [^\n]+ \([^\n()]+\)\nQA_STATUS: FAILED(?:\n|$)", reason
-                )
-            )
+            and passed == "REVIEWING_CODE"
+            and qa_fail
         )
-    )
-    qa_environment = (
-        source == "QA"
-        and resume == pass_state == "TESTING"
-        and (
-            re.match(
-                r"\ATest command failed to launch \(exit (?:126|127)\), so no tests were executed\.",
-                reason,
-            )
-            or reason.startswith(
-                "QA reports that test failures/skips are caused by a missing "
-                "environment dependency, not a code bug."
-            )
+    ):
+        return OwnerPauseKind.REVISE
+    qa_env = bool(
+        re.match(
+            r"\ATest command failed to launch \(exit (?:126|127)\), so no tests were executed\.",
+            reason,
         )
+    ) or reason.startswith(
+        "QA reports that test failures/skips are caused by a missing environment dependency, not a code bug."
     )
-    if approved:
-        return "approve_plan"
-    if rejected:
-        return "revise"
-    if qa_environment:
-        return "retry_testing"
+    if source == "QA" and resume == passed == "TESTING" and qa_env:
+        return OwnerPauseKind.RETRY_TESTING
     return (
-        "review" if source in {"Architect", "Manager", "Reviewer", "QA"} else "resume"
+        OwnerPauseKind.REVIEW
+        if source in {"Architect", "Manager", "Reviewer", "QA"}
+        else OwnerPauseKind.RESUME
     )
 
 
-def classify_owner_pause(state: dict) -> str:
-    """Validate recorded decision kinds against structured transitions."""
+def classify_owner_pause(state: Mapping[str, Any]) -> OwnerPauseKind:
+    """Validate structured transitions and return the OwnerPauseKind enum."""
     source = state.get("human_review_source")
     resume, passed = state.get("resume_state"), state.get("pass_state")
     if (
@@ -119,28 +161,50 @@ def classify_owner_pause(state: dict) -> str:
         and resume == passed == "REVIEWING_CODE"
         and state.get("owner_acceptance_pending") is True
     ):
-        return "accept_existing"
+        return OwnerPauseKind.ACCEPT_EXISTING
     if source in {"Architect", "Manager"}:
-        if (
-            resume == passed == "IMPLEMENTING"
-            and state.get("plan_requires_owner_approval") is True
+        if resume == passed == "IMPLEMENTING" and (
+            state.get("plan_requires_owner_approval") is True
+            or bool(state.get("acceptance_criteria"))
         ):
-            return "approve_plan"
+            return OwnerPauseKind.APPROVE_PLAN
         if resume == "DEVELOPING_PLAN" and passed == "IMPLEMENTING":
-            return "revise"
+            return OwnerPauseKind.REVISE
     if source == "Reviewer" and resume == passed == "IMPLEMENTING":
-        return "revise"
+        return OwnerPauseKind.REVISE
     if source == "QA":
         if resume == passed == "TESTING":
-            return "retry_testing"
+            return OwnerPauseKind.RETRY_TESTING
         if resume == "IMPLEMENTING" and passed == "REVIEWING_CODE":
-            return "revise"
+            return OwnerPauseKind.REVISE
     return (
-        "review" if source in {"Architect", "Manager", "Reviewer", "QA"} else "resume"
+        OwnerPauseKind.REVIEW
+        if source in {"Architect", "Manager", "Reviewer", "QA"}
+        else OwnerPauseKind.RESUME
     )
 
 
-def owner_action_target(state: dict, action: str) -> str:
+def owner_review_kind(state: Mapping[str, Any]) -> OwnerPauseKind | str:
+    """Return the OwnerPauseKind for WAITING_FOR_OWNER, or '' outside owner pauses."""
+    if state.get("state") != "WAITING_FOR_OWNER":
+        return ""
+    recorded = state.get("human_review_kind")
+    if recorded is None:
+        return _legacy_owner_pause_kind(state)
+    try:
+        kind = OwnerPauseKind(recorded)
+    except ValueError:
+        return OwnerPauseKind.INVALID
+    expected = classify_owner_pause(state)
+    source = state.get("human_review_source", "")
+    compatible = kind is expected or (
+        kind is OwnerPauseKind.REVIEW
+        and source in {"Architect", "Manager", "Reviewer", "QA"}
+    )
+    return kind if compatible else OwnerPauseKind.INVALID
+
+
+def owner_action_target(state: Mapping[str, Any], action: str) -> str:
     """Validate an owner operation before changing state or granting approval."""
     if state.get("state") != "WAITING_FOR_OWNER":
         raise RuntimeError("Workflow is not waiting for owner review.")
@@ -180,9 +244,9 @@ def owner_action_target(state: dict, action: str) -> str:
             else "IMPLEMENTING"
         )
     default = {"QA_RESPONSE": "TESTING", "Requirements": "PLANNING"}.get(
-        state.get("human_review_source"), "REVIEWING_CODE"
+        str(state.get("human_review_source") or ""), "REVIEWING_CODE"
     )
-    target = state.get("pass_state", state.get("resume_state", default))
+    target = str(state.get("pass_state", state.get("resume_state", default)))
     if target == "FAILED" and state.get("human_review_source") in {
         "Developer",
         "Orchestrator",
@@ -206,25 +270,27 @@ def owner_action_target(state: dict, action: str) -> str:
     return target
 
 
-def continue_decision(state: dict, max_revisions: int = 2) -> tuple[str, bool]:
+def continue_decision(
+    state: Mapping[str, Any], max_revisions: int = 2
+) -> tuple[str, bool]:
     """Keep explicit approvals separate from repair and environment retries."""
     kind = owner_review_kind(state)
     if kind in {"revise", "review"}:
-        return "revise", state.get("code_revisions", 0) >= max_revisions
+        return "revise", int(state.get("code_revisions", 0)) >= max_revisions
     return "approve", False
 
 
 def workflow_decision(
-    state: dict,
+    state: Mapping[str, Any],
     *,
     busy: bool = False,
     can_cancel_model: bool = False,
     pause_requested: bool = False,
     external_lock: bool = False,
     can_submit: bool = False,
-    git: dict | None = None,
+    git: Mapping[str, Any] | None = None,
     snapshot_id: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """Describe the next owner decision for every interface; never mutate state."""
     current = state.get("state", "PLANNING")
     source = state.get("human_review_source", "")
@@ -245,20 +311,23 @@ def workflow_decision(
     }
     stage = state.get("stage", current)
     stage_labels = STAGE_LABELS
-    buttons, delivery_buttons, display_buttons, reset_buttons = [], [], [], []
-    destinations = {}
+    buttons: list[dict[str, Any]] = []
+    delivery_buttons: list[dict[str, Any]] = []
+    display_buttons: list[dict[str, Any]] = []
+    reset_buttons: list[dict[str, Any]] = []
+    destinations: dict[str, str] = {}
 
     def button(
-        label,
-        action,
-        body=None,
-        confirmation=None,
+        label: str,
+        action: str,
+        body: dict[str, Any] | None = None,
+        confirmation: str | None = None,
         *,
-        primary=False,
-        enabled=True,
-        target=None,
-        identity=None,
-    ):
+        primary: bool = False,
+        enabled: bool = True,
+        target: list[dict[str, Any]] | None = None,
+        identity: str | None = None,
+    ) -> None:
         if current == "WAITING_FOR_OWNER" and action in {
             "approve",
             "review",
@@ -315,15 +384,13 @@ def workflow_decision(
             )
     elif current == "WAITING_FOR_OWNER":
         kind = owner_review_kind(state)
-        approved = kind == "approve_plan"
-        rejected = kind == "revise"
-        qa_environment = kind == "retry_testing"
-        if kind == "invalid":
-            title = "決策資料不一致，已停止執行"
-            explanation = "儲存的決策類型與恢復階段不一致。請檢查狀態資料；目前只能拒絕本次結果或明確重置。"
-        elif kind == "accept_existing":
-            title = "等待擁有者處置現有變更"
-            explanation = "請先展示接受範圍。接受會記錄你對現有變更及首次核准時序疑義的處置，然後繼續審查流程；若有已記錄的程式缺陷，會先在修訂次數限制內交回 RD。交付仍需另行確認。"
+        approved = kind == OwnerPauseKind.APPROVE_PLAN
+        rejected = kind == OwnerPauseKind.REVISE
+        qa_environment = kind == OwnerPauseKind.RETRY_TESTING
+        title, explanation = pause_display_text(kind, source)
+        if kind == OwnerPauseKind.INVALID:
+            pass
+        elif kind == OwnerPauseKind.ACCEPT_EXISTING:
             acceptance_preview = status.get("owner_acceptance_preview", {})
             button(
                 "展示接受範圍",
@@ -348,45 +415,20 @@ def workflow_decision(
                 )
             button("重新審查（未接受現有變更）", "approve")
         elif approved:
-            title = "計畫已通過，等待擁有者核准實作"
-            explanation = (
-                "Architect 已通過目前計畫。核准後將進入實作，不會重新修訂計畫。"
-            )
             button("核准實作", "approve", primary=True)
         elif rejected:
-            title = "審核未通過，等待修訂"
-            explanation = (
-                "提交修訂後會重新撰寫計畫，再進行審核。"
-                if source in {"Architect", "Manager"}
-                else "提交修訂後會建立既有人工修訂任務，回到實作流程。"
-            )
             button("提交修訂", "review", {"decision": "revise"}, primary=True)
         elif qa_environment:
-            title = "測試環境待處理，尚未完成驗證"
-            explanation = "請先處理報告中的測試啟動或依賴問題，再重試 QA 驗證；此操作重跑 TESTING，不建立修復任務。"
             button("重試 QA 驗證", "approve", primary=True)
-        elif source in {"Architect", "Manager", "Reviewer", "QA"}:
-            title = "等待擁有者檢視，目前資料不足以判定審核結果"
-            explanation = (
-                "請先閱讀目前原因與完整報告。下列次要操作的效果不同，請明確選擇。"
-            )
+        elif kind == OwnerPauseKind.REVIEW:
+            pass
         else:
-            title = "已暫停，等待擁有者決策"
             label = (
                 "重新產生需求"
                 if source == "Requirements"
                 else "重試 QA 驗證"
                 if source == "QA_RESPONSE"
                 else "繼續目前任務"
-            )
-            explanation = (
-                "將重新產生需求並回到規劃階段。"
-                if source == "Requirements"
-                else (
-                    "QA 回覆未符合契約，重試將回到 TESTING，不代表測試通過。"
-                    if source == "QA_RESPONSE"
-                    else "繼續後會依已保存的恢復階段執行，既有路由限制仍然適用。"
-                )
             )
             button(label, "continue", primary=True)
             if source in {"Developer", "Orchestrator"}:
@@ -502,14 +544,16 @@ def workflow_decision(
     }
 
 
-def next_actions(state: dict, delivery_pending: bool = False, **runtime) -> list[dict]:
+def next_actions(
+    state: Mapping[str, Any], delivery_pending: bool = False, **runtime: Any
+) -> list[dict[str, Any]]:
     if state.get("state") == "COMPLETED" and delivery_pending:
         state = {**state, "state": "WAITING_FOR_DELIVERY"}
     preview = state.get("delivery_preview") or state.get(
         "presented_delivery_snapshot", {}
     )
     # Confirmation commands must refer to the preview actually presented.
-    from orchestrator.core.state import delivery_snapshot_id
+    from orchestrator.delivery.delivery_preview import delivery_snapshot_id
 
     snapshot_id = delivery_snapshot_id(preview) if preview else ""
     decision = workflow_decision(state, git=preview, snapshot_id=snapshot_id, **runtime)
@@ -548,7 +592,7 @@ def next_actions(state: dict, delivery_pending: bool = False, **runtime) -> list
     return actions
 
 
-def _snapshot_on_disk(path: Path) -> dict | None:
+def _snapshot_on_disk(path: Path) -> dict[str, Any] | None:
     """Current status.json without its timestamp; None if it needs rewriting."""
     try:
         existing = json.loads(path.read_text(encoding="utf-8"))
@@ -573,17 +617,20 @@ _SNAPSHOT_STATE_KEYS = (
     "presented_delivery_snapshot",
     "workflow_mode",
     "ollama_router_timeouts",
+    "delivered_backends",
+    "review_verdicts",
+    "qa_verdicts",
 )
 
 
-def router_status_line(snapshot: dict) -> str | None:
+def router_status_line(snapshot: Mapping[str, Any]) -> str | None:
     """Tell the owner that the router is skipped for this request."""
-    from orchestrator.core.backends import (
+    from orchestrator.backends.model_router import (
         ROUTER_MAX_CONSECUTIVE_TIMEOUTS,
         router_timeout_streak,
     )
 
-    count = router_timeout_streak(snapshot)
+    count = router_timeout_streak(dict(snapshot))
     if count < ROUTER_MAX_CONSECUTIVE_TIMEOUTS:
         return None
     return (
@@ -592,7 +639,7 @@ def router_status_line(snapshot: dict) -> str | None:
     )
 
 
-def write_snapshot(orchestrator, *, skip_if_unchanged: bool = False) -> None:
+def write_snapshot(orchestrator: Any, *, skip_if_unchanged: bool = False) -> None:
     state = orchestrator.state
     delivery = state.get("delivery", {})
     snapshot = {
@@ -630,7 +677,7 @@ def write_snapshot(orchestrator, *, skip_if_unchanged: bool = False) -> None:
     )
 
 
-def _replace_snapshot(path: Path, snapshot: dict) -> None:
+def _replace_snapshot(path: Path, snapshot: dict[str, Any]) -> None:
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
     ) as handle:
@@ -648,5 +695,6 @@ def _replace_snapshot(path: Path, snapshot: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def read_snapshot(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+def read_snapshot(path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data

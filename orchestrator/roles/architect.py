@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
-from orchestrator.core import role_memory
+from orchestrator.core.status import OwnerPauseKind
+from orchestrator.core.types import PlanReviewResponse
+from orchestrator.memory import role_memory
 from orchestrator.roles.base_agent import BaseAgent
 
-ARCHITECT_REVIEW_SCHEMA = {
+ARCHITECT_REVIEW_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["APPROVED", "REJECTED"]},
@@ -26,16 +29,26 @@ def is_architect_review(response: str) -> bool:
         return False
 
 
-def render_architect_review(data: dict) -> str:
+def render_architect_review(data: PlanReviewResponse) -> str:
     feedback = (
         "\n".join(f"- {item}" for item in data["feedback"]) or "- No issues found."
     )
     return f"PLAN_STATUS: {data['status']}\n\n{feedback}\n"
 
 
+def _rejection_detail(review: str) -> str:
+    """Architect feedback lines without the boilerplate PLAN_STATUS header."""
+    lines = [
+        line.strip()
+        for line in str(review or "").splitlines()
+        if line.strip() and not line.strip().startswith("PLAN_STATUS:")
+    ]
+    return "\n".join(lines)
+
+
 class ArchitectAgent(BaseAgent):
 
-    def step_reviewing_plan(self):
+    def step_reviewing_plan(self) -> None:
         from orchestrator.core.log import log_header, log_info, log_success
 
         log_header("3. REVIEWING PLAN (Architect)")
@@ -61,10 +74,12 @@ class ArchitectAgent(BaseAgent):
             response_validator=is_architect_review,
             response_schema=ARCHITECT_REVIEW_SCHEMA,
         )
-        review_data = json.loads(review_json)
+        review_data: PlanReviewResponse = json.loads(review_json)
         review = render_architect_review(review_data)
         self.orchestrator.save_verdict(
-            "architect", self.orchestrator.plan_review_json_path, review_data
+            "architect",
+            self.orchestrator.plan_review_json_path,
+            cast(dict[str, Any], review_data),
         )
 
         with open(self.orchestrator.plan_review_path, "w", encoding="utf-8") as f:
@@ -86,7 +101,7 @@ class ArchitectAgent(BaseAgent):
                     f"Architect approved the plan. {reason}\n\n{plan}",
                     "IMPLEMENTING",
                     "IMPLEMENTING",
-                    decision_kind="approve_plan",
+                    decision_kind=OwnerPauseKind.APPROVE_PLAN,
                 )
                 return
             self.orchestrator.record_implementation_approval("request_and_architect")
@@ -95,26 +110,23 @@ class ArchitectAgent(BaseAgent):
         else:
             self._handle_plan_rejection(review)
 
-    def _handle_plan_rejection(self, review):
-        from orchestrator.core.log import log_info, log_warning
+    def _handle_plan_rejection(self, review: str) -> None:
+        from orchestrator.core.log import log_warning
 
-        role_memory.record_event(self.orchestrator, "manager", "plan_rejected")
+        role_memory.record_event(
+            self.orchestrator,
+            "manager",
+            "plan_rejected",
+            detail=_rejection_detail(review),
+        )
         log_warning("Implementation plan REJECTED by Architect.")
-        self.orchestrator.escalate_developer_backend()
-        max_rev = self.orchestrator.config.get("max_revisions", 2)
-        if self.orchestrator.state["plan_revisions"] < max_rev:
-            self.orchestrator.state["plan_revisions"] += 1
-            self.orchestrator.state["state"] = "DEVELOPING_PLAN"
-            self.orchestrator.save_state()
-            log_info(
-                f"Revising plan (Revision {self.orchestrator.state['plan_revisions']}/{max_rev})..."
-            )
-        else:
-            log_warning("Reached max plan revisions. Pausing for human review.")
-            self.orchestrator.pause_for_human_review(
-                "Architect",
-                review,
-                "DEVELOPING_PLAN",
-                "IMPLEMENTING",
-                decision_kind="revise",
-            )
+        self.orchestrator.request_revision(
+            source="Architect",
+            feedback=review,
+            resume_state="DEVELOPING_PLAN",
+            pass_state="IMPLEMENTING",
+            counter_key="plan_revisions",
+            escalate_backend=True,
+            pause_only_at_budget=True,
+            log_label="plan",
+        )

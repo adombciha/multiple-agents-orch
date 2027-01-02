@@ -11,8 +11,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import acceptance, junit_report
+from orchestrator.core import junit_report
 from orchestrator.core.state import AgentOrchestrator
+from orchestrator.delivery import acceptance
 
 CHECK = "tests/test_x.py::test_y"
 CLEAN = '<testcase classname="tests.test_x" name="test_y" file="tests/test_x.py"/>'

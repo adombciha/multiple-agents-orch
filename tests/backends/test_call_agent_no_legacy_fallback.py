@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, model_calls, state
-from orchestrator.core.errors import LocalReviewRefused
+from orchestrator.backends import model_calls, ollama_client, vendor_quota
+from orchestrator.core import state
 
 
 def test_legacy_fallback_helpers_are_removed_from_state():
@@ -54,7 +54,7 @@ def test_empty_routes_codex_quota_error_does_not_fall_back_to_agy_or_ollama(
 
     call_agy.assert_not_called()
     call_ollama.assert_not_called()
-    assert backends.backend_available(app, "codex") is False
+    assert vendor_quota.backend_available(app, "codex") is False
 
 
 def test_empty_routes_agy_failure_raises_without_falling_back_to_ollama(
@@ -93,7 +93,7 @@ def test_empty_routes_dispatches_through_model_calls_adapters(
     app.config["role_model_routes"]["manager"] = []
     app.config["backends"]["manager"] = backend
     monkeypatch.setattr(
-        backends, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
+        ollama_client, "ollama_auto_candidates", Mock(return_value=["gemma4:latest"])
     )
     fakes = {
         "codex": Mock(return_value="routed-codex"),
@@ -134,10 +134,9 @@ def test_empty_routes_cloud_reviewer_raises_runtime_error_without_calling_agy_or
     monkeypatch.setattr(app, "call_agy", forbidden)
     monkeypatch.setattr(app, "call_agent_ollama_fallback", forbidden)
 
-    with pytest.raises(RuntimeError, match="codex down") as exc_info:
+    with pytest.raises(RuntimeError, match="codex down"):
         app.call_agent("reviewer", "Review.")
 
-    assert not isinstance(exc_info.value, LocalReviewRefused)
     forbidden.assert_not_called()
 
 

@@ -1,4 +1,10 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
 from copy import deepcopy
+from typing import Any
+
+from orchestrator.core.types import OrchestratorConfig
 
 DEFAULT_AGY_SELECTOR = "auto:gemini-neon-medium"
 # `agy models` no longer lists any Flash model, so saved selectors move to Neon.
@@ -7,7 +13,7 @@ RETIRED_AGY_SELECTORS = {
     for effort in ("low", "medium", "high")
 }
 
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: OrchestratorConfig = {
     "ollama_url": "auto",
     "ollama_model": "gemma4:latest",
     "ollama_keep_alive": 0,
@@ -228,33 +234,66 @@ DEFAULT_CONFIG = {
 }
 
 
-def merge_defaults(defaults: dict, values: dict) -> dict:
-    merged = deepcopy(defaults)
+def merge_defaults(
+    defaults: Mapping[str, Any], values: Mapping[str, Any]
+) -> dict[str, Any]:
+    merged: dict[str, Any] = deepcopy(dict(defaults))
     for key, value in values.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+        if isinstance(value, Mapping) and isinstance(merged.get(key), dict):
             merged[key] = merge_defaults(merged[key], value)
         else:
             merged[key] = value
     return merged
 
 
-def migrate_legacy_config(values: dict) -> dict:
+def _migrate_role_routes(
+    migrated: dict[str, Any], removed: set[str], old_models: set[str]
+) -> None:
+    default_tiers = DEFAULT_CONFIG.get("model_tiers", {})
+    default_routes = DEFAULT_CONFIG.get("role_model_routes", {})
+    for role, routes in migrated.get("role_model_routes", {}).items():
+        kept = [
+            [
+                backend,
+                default_tiers.get(backend, [model])[0]
+                if model in old_models
+                else model,
+            ]
+            for backend, model in routes
+            if backend not in removed
+        ]
+        role_defaults = default_routes.get(role, [])
+        preferred = role_defaults[0] if role_defaults else None
+        if (
+            len(kept) != len(routes)
+            and preferred
+            and (not kept or kept[0][0] != preferred[0])
+        ):
+            kept.insert(0, deepcopy(preferred))
+        migrated["role_model_routes"][role] = kept
+
+
+def migrate_legacy_config(values: dict[str, Any]) -> dict[str, Any]:
     migrated = deepcopy(values)
     removed = {"claude", "grok"}
-    old_models = {"grok-4.5", "gpt-5.6-luna", "claude-3-5-haiku", "claude-3-7-sonnet"}
-    old_models.add("Gemini 3.5 Flash (Medium)")
-
-    for field in ("backends", "role_model_backends"):
+    old_models = {
+        "grok-4.5",
+        "gpt-5.6-luna",
+        "claude-3-5-haiku",
+        "claude-3-7-sonnet",
+        "Gemini 3.5 Flash (Medium)",
+    }
+    for field, defaults_map in (
+        ("backends", DEFAULT_CONFIG.get("backends", {})),
+        ("role_model_backends", DEFAULT_CONFIG.get("role_model_backends", {})),
+    ):
         for role, backend in migrated.get(field, {}).items():
             if backend in removed:
-                migrated[field][role] = DEFAULT_CONFIG[field].get(role, "ollama")
-
+                migrated[field][role] = defaults_map.get(role, "ollama")
+    default_role_models = DEFAULT_CONFIG.get("role_models", {})
     for role, model in migrated.get("role_models", {}).items():
         if model in old_models:
-            migrated["role_models"][role] = DEFAULT_CONFIG["role_models"].get(
-                role, model
-            )
-
+            migrated["role_models"][role] = default_role_models.get(role, model)
     for role, models in migrated.get("role_model_tiers", {}).items():
         migrated["role_model_tiers"][role] = [
             DEFAULT_AGY_SELECTOR
@@ -264,20 +303,7 @@ def migrate_legacy_config(values: dict) -> dict:
             else model
             for model in models
         ]
-
-    for role, routes in migrated.get("role_model_routes", {}).items():
-        tiers = DEFAULT_CONFIG["model_tiers"]
-        kept = [
-            [backend, tiers.get(backend, [model])[0] if model in old_models else model]
-            for backend, model in routes
-            if backend not in removed
-        ]
-        dropped = len(kept) != len(routes)
-        preferred = DEFAULT_CONFIG["role_model_routes"].get(role, [None])[0]
-        if dropped and preferred and (not kept or kept[0][0] != preferred[0]):
-            kept.insert(0, deepcopy(preferred))
-        migrated["role_model_routes"][role] = kept
-
+    _migrate_role_routes(migrated, removed, old_models)
     for backend in removed:
         migrated.get("model_tiers", {}).pop(backend, None)
     for backend, models in migrated.get("model_tiers", {}).items():
@@ -291,14 +317,12 @@ def migrate_legacy_config(values: dict) -> dict:
         ]
     if "backend_escalation_path" in migrated:
         migrated["backend_escalation_path"] = [
-            backend
-            for backend in migrated["backend_escalation_path"]
-            if backend not in removed
+            b for b in migrated["backend_escalation_path"] if b not in removed
         ]
     return _replace_retired_agy_selectors(migrated)
 
 
-def _replace_retired_agy_selectors(config: dict) -> dict:
+def _replace_retired_agy_selectors(config: dict[str, Any]) -> dict[str, Any]:
     def current(model: str) -> str:
         return RETIRED_AGY_SELECTORS.get(model, model)
 

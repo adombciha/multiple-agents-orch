@@ -434,7 +434,7 @@ v1 只做兩件事：
 
 - 一步一個 PR，依編號順序合併；每一步的 issue 寫明前置 issue。
 - 沿用角色記憶設計「共同規則」的全部條目。重點：
-  - 函式長度 ratchet：`function_length_baseline.json` 裡的函式不能變長，新函式不超過 50 行。要加程式的 baseline 函式，同一個 PR 內抽出等量的程式，並寫明抽出哪一段；函式變短時執行 `python test_function_length_ratchet.py --update`，把 `function_length_baseline.json` 一起提交。
+  - 函式長度 ratchet：`function_length_baseline.json` 裡的函式不能變長，新函式不超過 50 行。要加程式的 baseline 函式，同一個 PR 內抽出等量的程式，並寫明抽出哪一段；函式變短時執行 `python3 -m tests.docs.test_function_length_ratchet --update`，把 `function_length_baseline.json` 一起提交。
   - 新測試在 master 上失敗，在該步驟的 PR 上通過。
   - `ruff check .`（含 F401）通過。
   - 使用者看得到的行為有變動時，更新 `README.md` 與四份翻譯，並執行 `python verify_alignment.py`。

@@ -4,12 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import model_calls
+from orchestrator.backends import model_calls
+from orchestrator.backends.local_resources import LocalResourceBusy
 from orchestrator.core.errors import (
     ImplementationApprovalError,
     developer_error_signature,
 )
-from orchestrator.core.local_resources import LocalResourceBusy
 
 FILE_REPLY = "[FILE_START: a.py]\npass\n[FILE_END: a.py]"
 

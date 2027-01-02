@@ -4,7 +4,7 @@ import ast
 import importlib
 from unittest.mock import Mock
 
-from orchestrator.core import backends
+from orchestrator.backends import vendor_quota
 from tests.helpers.paths import REPO_ROOT
 
 PACKAGE_FILES = sorted((REPO_ROOT / "orchestrator").rglob("*.py"))
@@ -148,7 +148,7 @@ def test_failed_route_warning_still_names_backend_and_model(
         ["codex", "auto"],
         ["agy", "auto:gemini-flash-medium"],
     ]
-    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(vendor_quota, "backend_available", Mock(return_value=True))
     monkeypatch.setattr(app, "call_codex", Mock(side_effect=RuntimeError("down")))
     monkeypatch.setattr(app, "call_agy", Mock(return_value="ok"))
 

@@ -1,32 +1,23 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import os
 import re
-import shutil
-import signal
 import subprocess
-import tarfile
-import tempfile
-import threading
-import time
-import uuid
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, Literal
 
-from orchestrator.core import acceptance, log, model_calls, role_memory, verification
-from orchestrator.core.config import DEFAULT_CONFIG
-from orchestrator.core.errors import (
-    DeliveryRepairQueued,
-    ImplementationApprovalError,
-    LocalReviewRefused,
-    ModelCallCancelled,
-    ResponseContractError,
+from orchestrator.core import (
+    agent_runtime,
+    approval,
+    state_store,
+    workflow_control,
+    worktree,
 )
-from orchestrator.core.local_resources import LocalResourceBusy
-from orchestrator.core.memory_inject import system_prompt_for
+from orchestrator.core.config import DEFAULT_CONFIG
+from orchestrator.core.types import OrchestratorConfig, RunState
+from orchestrator.delivery import delivery_preview
 
 # Counters and route memory kept per task id.
 PER_TASK_STATE_KEYS = (
@@ -42,58 +33,21 @@ PER_TASK_STATE_KEYS = (
 )
 
 
-_DEVELOPER_BLOCK_MARKERS = (
-    "[FILE_START:",
-    "[FILE_EDIT_START:",
-    "[SECTION_EDIT_START:",
-)
-
-
-def _needs_file_block_hint(role: str, prompt: str) -> bool:
-    """A prompt that already names a block format keeps its own contract."""
-    return role.startswith("developer") and not any(
-        marker in prompt for marker in _DEVELOPER_BLOCK_MARKERS
-    )
-
-
-SPECIALIST_ROLES = frozenset(
-    "sales security ra sre devops uiux uiux_visual_review fae integration".split()
-)
-
-README_ONLY_MARKERS = (
-    "only modify",
-    "only allowed",
-    "must not modify",
-    "僅允許",
-    "不得修改",
-)
-
-
-def _is_readme_only_scope(scope: str) -> bool:
-    return "readme" in scope and any(m in scope for m in README_ONLY_MARKERS)
-
-
-def _specialist_failed(failures: list[str] | None, role: str, error: Exception) -> None:
-    log.log_warning(f"Optional {role} specialist failed: {error}")
-    if failures is not None:
-        failures.append(f"{role}: {log.describe_error(error)}")
-
-
-def delivery_snapshot_id(snapshot: dict) -> str:
-    payload = json.dumps(
-        snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
-
-
-_DIFF_CHECK_FAILURE = re.compile(
-    r"Git delivery check failed for (?:-c \S+ )?diff --check "
-)
-
-
 class AgentOrchestrator:
+    _test_progress: dict[str, Any] | None = None
+    _last_delivery: tuple[str, str, str | None] | None = None
+    _last_route_meta: dict[str, Any] | None = None
+    _ollama_chat_attempts: int = 0
+    _resolved_cloud_model: str | None = None
+    _local_model_activity: dict[str, Any] | None = None
+    _ollama_no_think_models: set[str]
+    _installed_ollama_models_cache: tuple[float, set[str]] | None = None
+    _ollama_chat_models_cache: tuple[Any, ...] | None = None
+    _resolved_ollama_url: str | None = None
+    _router_routing_cache: dict[Any, Any] | None = None
+    shows_local_model_activity: bool = True
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path) -> None:
         self.workspace = workspace
 
         # Check if we are in a git repository
@@ -134,7 +88,7 @@ class AgentOrchestrator:
         self.state_path = self.ai_dir / "state.json"
         self.status_path = self.ai_dir / "status.json"
         self.execution_lock_path = self.ai_dir / "run.lock"
-        self._execution_lock_owner = None
+        self._execution_lock_owner: tuple[int, int] | None = None
         self._execution_lock_depth = 0
         self.pause_request_path = self.ai_dir / "pause_request.json"
         self.delivery_preview_path = self.ai_dir / "delivery_preview.md"
@@ -158,9 +112,9 @@ class AgentOrchestrator:
         self.specialist_review_path = self.ai_dir / "specialist_reviews.md"
         self.final_report_path = self.ai_dir / "final_report.md"
 
-        self.config = deepcopy(DEFAULT_CONFIG)
-        self.explicit_backends = set()
-        self.state = {
+        self.config: OrchestratorConfig = deepcopy(DEFAULT_CONFIG)
+        self.explicit_backends: set[str] = set()
+        self.state: RunState = {
             "state": "PLANNING",
             "plan_revisions": 0,
             "code_revisions": 0,
@@ -212,7 +166,6 @@ class AgentOrchestrator:
         self.fae = FAEAgent(self)
         self.integration = IntegrationAgent(self)
 
-    # The Architect's verdict; reviewer_output.* belongs to the code Reviewer.
     @property
     def plan_review_path(self) -> Path:
         return self.ai_dir / "plan_review.md"
@@ -221,1360 +174,201 @@ class AgentOrchestrator:
     def plan_review_json_path(self) -> Path:
         return self.ai_dir / "plan_review.json"
 
-    def init_project(self):
-        """Initializes the .ai-company folder and configuration files."""
-        if self.state_path.exists():
-            try:
-                existing_state = json.loads(self.state_path.read_text(encoding="utf-8"))
-                if existing_state.get("state") == "WAITING_FOR_DELIVERY":
-                    raise RuntimeError(
-                        "A workflow is waiting for delivery; its undelivered worktree must be delivered or preserved before initializing a new run."
-                    )
-                if self._completed_run_needs_preservation(existing_state):
-                    raise RuntimeError(
-                        "A completed run still has an undelivered worktree; its artifacts were preserved."
-                    )
-                if existing_state.get("state") in {"COMPLETED", "FAILED"}:
-                    delivery = existing_state.get("delivery", {})
-                    if existing_state.get("state") == "COMPLETED" and (
-                        not delivery.get("delivered", False)
-                        and (
-                            "delivery" in existing_state
-                            or (self.ai_dir / "worktree").exists()
-                        )
-                    ):
-                        raise RuntimeError(
-                            "A completed run still has an undelivered worktree; deliver or preserve it before initializing a new run."
-                        )
-                    log.log_info("Clearing completed or failed workflow artifacts.")
-                    self.clear_run_artifacts()
-            except (OSError, json.JSONDecodeError) as error:
-                raise RuntimeError(
-                    "Cannot read workflow state; existing artifacts were preserved."
-                ) from error
-        self.ai_dir.mkdir(exist_ok=True)
-
-        if not self.config_path.exists():
-            from orchestrator.core.scoring import _write_atomic
-
-            _write_atomic(self.config_path, json.dumps(DEFAULT_CONFIG, indent=2))
-            log.log_success(f"Created config: {self.config_path}")
-        else:
-            log.log_info(f"Config already exists: {self.config_path}")
-
-        # Write initial state if not exists
-        if not self.state_path.exists():
-            self.save_state()
-            log.log_success(f"Created state file: {self.state_path}")
-        else:
-            log.log_info(f"State file already exists: {self.state_path}")
-
-        log.log_info(
-            "Use 'ollama_url': 'auto' to try loopback and detect the current Windows gateway."
-        )
+    def init_project(self) -> None:
+        return state_store.init_project(self)
 
     def _preserved_run_files(self) -> dict[Path, bytes]:
-        """Files that survive clear_run_artifacts: the config, the LLM usage log and the memory report."""
-        files: dict[Path, bytes] = {}
-        name = self.config.get("llm_usage_log", "llm_usage.jsonl")
-        if self.config_path.exists():
-            config_bytes = self.config_path.read_bytes()
-            files[self.config_path] = config_bytes
-            try:
-                disk_name = json.loads(config_bytes.decode("utf-8")).get(
-                    "llm_usage_log"
-                )
-            except (ValueError, AttributeError):
-                disk_name = None
-            if isinstance(disk_name, str) and disk_name:
-                name = disk_name
-        usage = self.ai_dir / name
-        if (
-            usage.is_file()
-            and not usage.is_symlink()
-            and usage.resolve().is_relative_to(self.ai_dir.resolve())
-        ):
-            files[usage] = usage.read_bytes()
-        report = self.ai_dir / role_memory.MEMORY_REPORT_NAME
-        if report.is_file() and not report.is_symlink():
-            files[report] = report.read_bytes()
-        return files
+        return state_store._preserved_run_files(self)
 
-    def clear_run_artifacts(self):
-        if self.state_path.exists():
-            try:
-                existing_state = json.loads(self.state_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as error:
-                raise RuntimeError(
-                    "Cannot safely clear unreadable workflow state; existing artifacts were preserved."
-                ) from error
-            if existing_state.get("state") == "WAITING_FOR_DELIVERY":
-                raise RuntimeError(
-                    "The workflow is waiting for delivery; its undelivered worktree was preserved."
-                )
-            delivery = existing_state.get("delivery", {})
-            if existing_state.get("state") == "COMPLETED" and (
-                ("delivery" in existing_state and not delivery.get("delivered", False))
-                or (
-                    "delivery" not in existing_state
-                    and (self.ai_dir / "worktree").exists()
-                )
-            ):
-                raise RuntimeError(
-                    "The completed workflow has not been delivered; its artifacts were preserved."
-                )
-        preserved = self._preserved_run_files()
-        if not self.cleanup_worktree(merge=False):
-            raise RuntimeError(
-                "Could not clear the worktree; run artifacts were preserved."
-            )
-        if self.ai_dir.exists():
-            for path in self.ai_dir.iterdir():
-                if path.name in {
-                    "config.json",
-                    "run.lock",
-                    self.execution_lock_path.name,
-                }:
-                    continue
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-        if self.has_git:
-            self.run_command(["git", "worktree", "prune"], cwd=self.workspace)
-        self.ai_dir.mkdir(parents=True, exist_ok=True)
-        for path, data in preserved.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        self.state = {
-            "state": "PLANNING",
-            "plan_revisions": 0,
-            "code_revisions": 0,
-            "model_tier_indices": {
-                "developer": 0,
-                "reviewer": 0,
-                "manager": 0,
-                "qa": 0,
-            },
-            "quota_exhausted_backends": {},
-            "tasks": [],
-            "specialists": [],
-            "failed_model_routes": [],
-            "qa_failed_model_routes": [],
-            "task_failed_model_routes": {},
-            "task_contract_failures": {},
-            "task_developer_calls": {},
-            "task_error_signatures": {},
-            "task_developer_promotions": {},
-            "task_backend_overrides": {},
-            "staffing": {
-                "rd": {"senior": 1, "middle": 0, "junior": 0},
-                "qa": {"senior": 1, "middle": 0, "junior": 0},
-            },
-        }
+    def clear_run_artifacts(self) -> None:
+        return state_store.clear_run_artifacts(self)
 
-    def write_agent_context(self):
-        request = (
-            self.request_path.read_text(encoding="utf-8")
-            if self.request_path.exists()
-            else ""
-        )
-        stage = self.state.get("state", "PLANNING")
-        contract = (
-            {
-                "stage": stage,
-                "allowed_actions": ["modify_files"],
-                "output_contract": {
-                    "format": "file_blocks",
-                    "response_must_start_with": "[FILE_START:",
-                    "allow_prose": False,
-                },
-            }
-            if stage == "IMPLEMENTING"
-            else {
-                "stage": stage,
-                "allowed_actions": ["plan_or_review"],
-                "output_contract": {
-                    "format": "stage_prompt",
-                    "allow_file_blocks": False,
-                },
-            }
-        )
-        task_keys = (
-            "id",
-            "description",
-            "complexity",
-            "rd_level",
-            "qa_level",
-            "status",
-            "target_files",
-            "output_contract",
-        )
-        context = {
-            "request": request,
-            "contract": contract,
-            "tasks": [
-                {key: task.get(key) for key in task_keys if key in task}
-                for task in self.state.get("tasks", [])
-            ],
-            "specialists": self.state.get("specialists", []),
-        }
-        self.agent_context_path.write_text(
-            json.dumps(context, ensure_ascii=False, separators=(",", ":")),
-            encoding="utf-8",
-        )
+    def write_agent_context(self) -> None:
+        return state_store.write_agent_context(self)
 
-    def read_agent_context(self) -> dict:
-        if self.agent_context_path.exists():
-            return json.loads(self.agent_context_path.read_text(encoding="utf-8"))
-        return {
-            "request": (
-                self.request_path.read_text(encoding="utf-8")
-                if self.request_path.exists()
-                else ""
-            ),
-            "tasks": self.state.get("tasks", []),
-        }
+    def read_agent_context(self) -> dict[str, Any]:
+        return state_store.read_agent_context(self)
 
-    def load_config_and_state(self):
-        """Loads configuration and state files from disk."""
-        if self.config_path.exists():
-            with open(self.config_path, "r", encoding="utf-8") as f:
-                loaded_config = json.load(f)
-        else:
-            if not self.state_path.exists():
-                raise FileNotFoundError(
-                    "Project not initialized. Please run 'init' first."
-                )
-            loaded_config = {}
-        self.explicit_backends = set(loaded_config.get("backends", {}))
+    def _migrate_legacy_completed(self) -> None:
+        return state_store._migrate_legacy_completed(self)
 
-        from orchestrator.core.config import merge_defaults, migrate_legacy_config
+    def load_config_and_state(self) -> None:
+        return state_store.load_config_and_state(self)
 
-        migrated_config = migrate_legacy_config(loaded_config)
-        if migrated_config != loaded_config:
-            from orchestrator.core.scoring import _write_atomic
+    def read_state_snapshot(self) -> dict[str, Any]:
+        return state_store.read_state_snapshot(self)
 
-            _write_atomic(self.config_path, json.dumps(migrated_config, indent=2))
-            loaded_config = migrated_config
-
-        self.config = merge_defaults(DEFAULT_CONFIG, loaded_config)
-
-        self.state = self.read_state_snapshot()
-        self.state.setdefault("specialists", [])
-        self.state.setdefault("staffing", {})
-        self.state.setdefault("worker_assignments", {})
-        self.state.setdefault("last_developer_role", "developer_senior")
-        self.state.setdefault("developer_promotions", {})
-        self.state.setdefault("failed_model_routes", [])
-        self.state.setdefault("qa_failed_model_routes", [])
-        self.state.setdefault("task_failed_model_routes", {})
-        self.state.setdefault("task_contract_failures", {})
-        self.state.setdefault("task_developer_calls", {})
-        self.state.setdefault("task_error_signatures", {})
-        self.state.setdefault("task_developer_promotions", {})
-        self.state.setdefault("task_backend_overrides", {})
-        for task_id, backend in list(self.state["task_backend_overrides"].items()):
-            if backend in {"claude", "grok"}:
-                self.state["task_backend_overrides"][task_id] = self.config["backends"][
-                    "developer_senior"
-                ]
-
-        delivery = self.state.get("delivery")
-        legacy_delivery_migrated = False
-        if self.state.get("state") == "COMPLETED" and delivery is None:
-            worktree = self.ai_dir / "worktree"
-            self.state["delivery"] = (
-                {"delivered": False, "report_done": True, "legacy": True}
-                if worktree.exists()
-                else {"delivered": True, "legacy": True}
-            )
-            legacy_delivery_migrated = worktree.exists()
-        needs_delivery = self._completed_run_needs_preservation(self.state)
-        if needs_delivery:
-            self.state["state"] = "WAITING_FOR_DELIVERY"
-            self.state.setdefault("resume_state", "WAITING_FOR_DELIVERY")
-        if legacy_delivery_migrated or needs_delivery:
-            self.save_state()
-        try:
-            from orchestrator.core.status import write_snapshot
-
-            write_snapshot(self, skip_if_unchanged=True)
-        except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
-            log.log_warning(f"Could not update status snapshot: {error}")
-
-    def read_state_snapshot(self) -> dict:
-        """Read the committed state without changing worker memory or run artifacts."""
-        with self.state_path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-
-    def implementation_approval_evidence(self) -> dict:
-        record = self.state.get("implementation_approval", {})
-        current = {
-            "request_sha256": (
-                hashlib.sha256(self.request_path.read_bytes()).hexdigest()
-                if self.request_path.is_file()
-                else None
-            ),
-            "plan_sha256": (
-                hashlib.sha256(self.plan_path.read_bytes()).hexdigest()
-                if self.plan_path.is_file()
-                else None
-            ),
-        }
-        matches = (
-            bool(record)
-            and record.get("decision") in {"approve", "pass", "request_and_architect"}
-            and all(
-                current[key] is not None and record.get(key) == value
-                for key, value in current.items()
-            )
-        )
-        scope_error = ""
-        try:
-            scope = self.writable_implementation_file_scope()
-        except ImplementationApprovalError as error:
-            scope = []
-            scope_error = str(error)
-        scope_matches = (
-            matches
-            and not scope_error
-            and record.get("target_files") == scope
-            and record.get("acceptance_criteria", [])
-            == acceptance.plan_rows(self.state)
-            and (
-                record.get("decision") != "request_and_architect"
-                or not self.state.get("plan_requires_owner_approval")
-            )
-        )
-        start = record.get("implementation_start", {})
-        baseline = record.get("baseline", {})
-        controlled = bool(
-            scope_matches
-            and record.get("approval_id")
-            and baseline
-            and not self.agent_workspace().is_symlink()
-            and baseline.get("workspace") == str(self.agent_workspace().resolve())
-            and start.get("approval_id") == record["approval_id"]
-            and start.get("baseline_fingerprint") == baseline.get("fingerprint")
-            and start.get("target_files") == scope
-        )
-        if controlled:
-            try:
-                controlled = (
-                    self.read_state_snapshot().get("implementation_approval") == record
-                )
-            except (OSError, ValueError):
-                controlled = False
-        history = self.state.get("implementation_approval_history", [])
-        return {
-            "record": record,
-            "matches_current_request_and_plan": matches,
-            "matches_current_file_scope": bool(scope_matches),
-            "file_scope_error": scope_error,
-            "controlled_implementation": (
-                "confirmed"
-                if controlled
-                else (
-                    "mismatch"
-                    if record
-                    and (
-                        start
-                        or not matches
-                        or ("target_files" in record and not scope_matches)
-                    )
-                    else "not_started"
-                    if baseline and not start
-                    else "unknown"
-                )
-            ),
-            "evidence_scope": "Orchestrator-managed operations after the recorded baseline; external edits and pre-existing changes are not authenticated.",
-            "approval_history": [
-                {
-                    **{
-                        key: previous.get(key)
-                        for key in (
-                            "approval_id",
-                            "decision",
-                            "source",
-                            "request_sha256",
-                            "plan_sha256",
-                            "recorded_at",
-                            "approved_at",
-                        )
-                    },
-                    "target_file_count": len(previous.get("target_files", [])),
-                    "baseline_fingerprint": previous.get("baseline", {}).get(
-                        "fingerprint"
-                    ),
-                    "implementation_started": bool(
-                        previous.get("implementation_start")
-                    ),
-                    "started_at": previous.get("implementation_start", {}).get(
-                        "started_at"
-                    ),
-                }
-                for previous in history[-3:]
-            ],
-            "approval_history_count": len(history),
-        }
+    def implementation_approval_evidence(self) -> dict[str, Any]:
+        return approval.implementation_approval_evidence(self)
 
     def implementation_file_scope(self) -> list[str]:
-        paths = set()
-        for task in self.state.get("tasks", []):
-            for path in task.get("target_files", []):
-                if (
-                    not isinstance(path, str)
-                    or not path.strip()
-                    or Path(path).is_absolute()
-                    or ".." in Path(path).parts
-                ):
-                    raise ImplementationApprovalError(
-                        f"Invalid implementation target file escapes the authorized scope: {path!r}"
-                    )
-                paths.add(str(Path(path)))
-        return sorted(paths)
+        return approval.implementation_file_scope(self)
 
     def writable_implementation_file_scope(self) -> list[str]:
-        scope = self.implementation_file_scope()
-        workspace = self.agent_workspace()
-        for path in scope:
-            target = workspace
-            for part in Path(path).parts:
-                target /= part
-                if target.is_symlink():
-                    raise ImplementationApprovalError(
-                        f"Implementation approval cannot cover a target symlink: {path!r}"
-                    )
-        return scope
+        return approval.writable_implementation_file_scope(self)
 
     def revoke_implementation_approval(self) -> None:
-        record = self.state.pop("implementation_approval", None)
-        if record:
-            self.state.setdefault("implementation_approval_history", []).append(record)
+        return approval.revoke_implementation_approval(self)
 
-    def record_implementation_approval(self, decision: str):
-        """Persist an owner decision or the existing request/Architect authorization."""
-        if decision not in {"approve", "pass", "request_and_architect"}:
-            raise ImplementationApprovalError(
-                "Unsupported implementation approval decision."
-            )
-        if not self.request_path.is_file() or not self.plan_path.is_file():
-            return
-        with self.execution_lock():
-            criteria = acceptance.plan_rows(self.state)
-            if decision == "request_and_architect" and (
-                self.state.get("plan_requires_owner_approval") or criteria
-            ):
-                raise ImplementationApprovalError(
-                    "This request requires explicit owner approval."
-                )
-            scope = self.writable_implementation_file_scope()
-            baseline = self.existing_changes_snapshot(include_baseline=True)
-            evidence = self.implementation_approval_evidence()
-            record = evidence["record"]
-            if evidence["matches_current_file_scope"] and (
-                evidence["controlled_implementation"] == "confirmed"
-                or record.get("baseline") == baseline
-            ):
-                return
-            criterion_targets = (
-                acceptance.criterion_targets(criteria, self.state.get("tasks", []))
-                if criteria
-                else {}
-            )
-            if any(not paths for paths in criterion_targets.values()):
-                raise ImplementationApprovalError(
-                    "An acceptance criterion has no approved target files."
-                )
-            previous = deepcopy(self.state)
-            self.revoke_implementation_approval()
-            self.state["implementation_approval"] = {
-                "approval_id": uuid.uuid4().hex,
-                "decision": decision,
-                "source": (
-                    "request_and_architect"
-                    if decision == "request_and_architect"
-                    else "owner"
-                ),
-                "request_sha256": hashlib.sha256(
-                    self.request_path.read_bytes()
-                ).hexdigest(),
-                "plan_sha256": hashlib.sha256(self.plan_path.read_bytes()).hexdigest(),
-                "recorded_at": time.time(),
-                "target_files": scope,
-                "baseline": baseline,
-            }
-            if decision != "request_and_architect":
-                self.state["implementation_approval"]["approved_at"] = time.time()
-            if criteria:
-                self.state["implementation_approval"]["acceptance_criteria"] = criteria
-                self.state["implementation_approval"][
-                    "acceptance_target_files"
-                ] = criterion_targets
-            try:
-                self.save_state()
-            except Exception:
-                self.state = previous
-                raise
+    def record_implementation_approval(self, decision: str) -> None:
+        return approval.record_implementation_approval(self, decision)
 
-    def prepare_implementation(self) -> dict:
-        """Persist the controlled start before any provider or response can write."""
-        with self.execution_lock():
-            evidence = self.implementation_approval_evidence()
-            if evidence["file_scope_error"]:
-                raise ImplementationApprovalError(evidence["file_scope_error"])
-            if not evidence["matches_current_request_and_plan"]:
-                raise ImplementationApprovalError(
-                    "Owner approval is missing or does not match the current request and plan."
-                )
-            if not evidence["matches_current_file_scope"]:
-                raise ImplementationApprovalError(
-                    "Owner approval does not cover the current target file scope; obtain approval for this scope."
-                )
-            record = evidence["record"]
-            if not record.get("baseline") or not record.get("approval_id"):
-                raise ImplementationApprovalError(
-                    "Legacy approval has no file baseline; historical first-edit timing is unknown. Obtain a current approval before further implementation."
-                )
-            workspace = self.agent_workspace()
-            if workspace.is_symlink() or record["baseline"].get("workspace") != str(
-                workspace.resolve()
-            ):
-                raise ImplementationApprovalError(
-                    "Implementation workspace changed after approval; obtain approval for the current workspace."
-                )
-            persisted = self.read_state_snapshot().get("implementation_approval", {})
-            if persisted != record:
-                raise ImplementationApprovalError(
-                    "Implementation approval evidence is not persisted; writable operations are blocked."
-                )
-            if record.get("implementation_start"):
-                if evidence["controlled_implementation"] != "confirmed":
-                    raise ImplementationApprovalError(
-                        "The controlled implementation start does not match its approval and baseline."
-                    )
-                return evidence
-            if record["baseline"] != self.existing_changes_snapshot(
-                include_baseline=True
-            ):
-                raise ImplementationApprovalError(
-                    "Files, file types, or workspace baseline changed after approval and before implementation; show the changes and obtain fresh approval."
-                )
-            record["implementation_start"] = {
-                "approval_id": record["approval_id"],
-                "baseline_fingerprint": record["baseline"]["fingerprint"],
-                "target_files": record["target_files"],
-                "started_at": time.time(),
-            }
-            try:
-                self.save_state()
-            except Exception:
-                record.pop("implementation_start", None)
-                raise
-            return self.implementation_approval_evidence()
+    def prepare_implementation(self) -> dict[str, Any]:
+        return approval.prepare_implementation(self)
 
     @staticmethod
-    def owner_acceptance_required(state: dict) -> bool:
-        from orchestrator.core.status import owner_review_kind
-
-        return owner_review_kind(state) == "accept_existing"
+    def owner_acceptance_required(state: Mapping[str, Any]) -> bool:
+        return approval.owner_acceptance_required(state)
 
     def _orchestrator_owned(self, cwd: Path, relative: str) -> bool:
-        """Files the orchestrator writes in the workspace (run dir, company memory), not user changes."""
-        from orchestrator.core.brain import _db_path
-        from orchestrator.core.training_log import TRAINING_DB_NAME
-
-        path = cwd / relative
-        internal = self.ai_dir.resolve()
-        if internal.is_relative_to(cwd.resolve()) and path.absolute().is_relative_to(
-            internal
-        ):
-            return True
-        database = _db_path(self)
-        return path.parent.resolve() == database.parent.resolve() and path.name in {
-            name + suffix
-            for name in (database.name, TRAINING_DB_NAME)
-            for suffix in ("", "-journal", "-wal", "-shm")
-        }
+        return approval._orchestrator_owned(self, cwd, relative)
 
     def _run_written_paths(self) -> set[str]:
-        """Targets that were clean when an approval whose implementation started was recorded."""
-        # ponytail: by path, so a later hand edit of such a file is exempt too (content
-        # stays bound by the fingerprint); record per-write hashes if that matters.
-        records = [
-            *self.state.get("implementation_approval_history", []),
-            self.state.get("implementation_approval"),
-        ]
-        written = set()
-        for record in records:
-            if not isinstance(record, dict) or not record.get("implementation_start"):
-                continue
-            baseline = record.get("baseline")
-            if not isinstance(baseline, dict):
-                continue
-            written |= set(record.get("target_files") or []) - set(
-                baseline.get("pre_existing_changes") or []
-            )
-        return written
+        return approval._run_written_paths(self)
 
-    def existing_changes_snapshot(self, *, include_baseline: bool = False) -> dict:
-        """Bind task files and, in Git workspaces, all tracked and untracked changes."""
-        cwd = self.agent_workspace()
-        if cwd.is_symlink() or not cwd.resolve().is_relative_to(
-            self.workspace.resolve()
-        ):
-            raise RuntimeError(
-                "Acceptance workspace escapes the project or is a symlink."
-            )
-        paths = set(self.implementation_file_scope())
-        changed_paths = set()
-        git = {}
-        if self.has_git:
-            git = {
-                "head": self._checked_git_output(["rev-parse", "HEAD"], cwd),
-                "target": self._checked_git_output(
-                    ["rev-parse", self.base_branch], self.workspace
-                ),
-                "baseline": self._checked_git_output(
-                    ["merge-base", "HEAD", self.base_branch], cwd
-                ).strip(),
-                "index": self._checked_git_output(["ls-files", "--stage", "-z"], cwd),
-                "diff": self._checked_git_output(
-                    ["diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"], cwd
-                ),
-            }
-            changed_paths.update(
-                path
-                for path in self._checked_git_output(
-                    ["diff", "--name-only", "--no-renames", "-z", git["baseline"]], cwd
-                ).split("\0")
-                if path
-            )
-            changed_paths.update(
-                path
-                for path in self._checked_git_output(
-                    ["ls-files", "--others", "--exclude-standard", "-z"], cwd
-                ).split("\0")
-                if path
-            )
-            paths.update(changed_paths)
-        paths = {path for path in paths if not self._orchestrator_owned(cwd, path)}
-        try:
-            contents = self._delivery_file_contents(cwd, list(paths))
-            modes = {
-                path: (cwd / path).lstat().st_mode if content is not None else None
-                for path, content in contents.items()
-            }
-            for relative, content in contents.items():
-                if content is not None:
-                    path = cwd / relative
-                    raw = (
-                        os.fsencode(os.readlink(path))
-                        if path.is_symlink()
-                        else path.read_bytes()
-                    )
-                    contents[relative] = hashlib.sha256(raw).hexdigest()
-            snapshot = {
-                "workspace": str(cwd.resolve()),
-                "request_sha256": hashlib.sha256(
-                    self.request_path.read_bytes()
-                ).hexdigest(),
-                "plan_sha256": hashlib.sha256(self.plan_path.read_bytes()).hexdigest(),
-                "files": sorted(paths),
-            }
-        except OSError as error:
-            raise RuntimeError(f"Cannot read acceptance content: {error}") from error
-        snapshot["fingerprint"] = delivery_snapshot_id(
-            {**snapshot, "contents": contents, "modes": modes, "git": git}
+    def existing_changes_snapshot(
+        self, *, include_baseline: bool = False
+    ) -> dict[str, Any]:
+        return approval.existing_changes_snapshot(
+            self, include_baseline=include_baseline
         )
-        if include_baseline:
-            snapshot.update(
-                file_baseline={
-                    path: {"sha256": contents[path], "mode": modes[path]}
-                    for path in sorted(paths)
-                },
-                pre_existing_changes=sorted(
-                    (changed_paths & paths) - self._run_written_paths()
-                ),
-                pre_existing_changes_known=self.has_git,
-            )
-        return snapshot
 
-    def present_existing_changes(self) -> dict:
-        if not self.owner_acceptance_required(self.state):
-            raise RuntimeError(
-                "This workflow is not waiting for acceptance of existing changes."
-            )
-        preview = {
-            "snapshot": self.existing_changes_snapshot(),
-            "review_reason": self.state.get("human_review_details", ""),
-        }
-        preview["id"] = delivery_snapshot_id(preview)
-        self.state["owner_acceptance_preview"] = preview
-        self.save_state()
-        return preview
+    def present_existing_changes(self) -> dict[str, Any]:
+        return approval.present_existing_changes(self)
 
     def accept_existing_changes(self, snapshot_id: str) -> None:
-        if not self.owner_acceptance_required(self.state):
-            raise RuntimeError(
-                "This workflow is not waiting for acceptance of existing changes."
-            )
-        preview = self.state.get("owner_acceptance_preview", {})
-        if not snapshot_id or not preview or snapshot_id != preview.get("id"):
-            raise RuntimeError(
-                "Show the acceptance scope first, then confirm its snapshot ID."
-            )
-        if preview.get("snapshot") != self.existing_changes_snapshot() or preview.get(
-            "review_reason"
-        ) != self.state.get("human_review_details", ""):
-            raise RuntimeError(
-                "The acceptance scope changed. Show it again before confirming."
-            )
-        self.state["existing_changes_acceptance"] = {
-            "decision": "accept_existing_changes",
-            "accepted_at": time.time(),
-            **preview,
-        }
+        return approval.accept_existing_changes(self, snapshot_id)
 
-    def existing_changes_acceptance_evidence(self) -> dict:
-        record = self.state.get("existing_changes_acceptance", {})
-        return {
-            "record": record,
-            "matches_current_changes": bool(record)
-            and record.get("decision") == "accept_existing_changes"
-            and record.get("snapshot") == self.existing_changes_snapshot(),
-        }
+    def existing_changes_acceptance_evidence(self) -> dict[str, Any]:
+        return approval.existing_changes_acceptance_evidence(self)
 
-    def _delivery_state_fingerprint(self, state: dict | None = None) -> str:
-        values = deepcopy(self.state if state is None else state)
-        for key in (
-            "delivery_preview",
-            "delivery_preview_presented",
-            "presented_delivery_snapshot",
-            "delivery_confirmed",
-            "acceptance_delivery",
-        ):
-            values.pop(key, None)
-        payload = json.dumps(
-            values,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-        return hashlib.sha256(payload).hexdigest()
+    def _delivery_state_fingerprint(
+        self, state: Mapping[str, Any] | None = None
+    ) -> str:
+        return delivery_preview._delivery_state_fingerprint(self, state)
 
     @staticmethod
     def _git_stdout(output: str) -> str:
-        if "stdout:\n" not in output:
-            return output
-        return output.partition("stdout:\n")[2].partition("\nstderr:")[0]
+        return delivery_preview._git_stdout(output)
 
     def _check_diff_whitespace(self, baseline: str, cwd: Path) -> None:
-        """`git diff --check` with the repository's core.whitespace plus cr-at-eol: a
-        file the Developer kept in CRLF has a line terminator, not trailing whitespace.
-        """
-        code, output = self.run_command(
-            ["git", "config", "--get", "core.whitespace"], cwd=cwd
-        )
-        configured = self._git_stdout(output).strip() if code == 0 else ""
-        rules = ",".join(filter(None, [configured, "cr-at-eol"]))
-        self._checked_git_output(
-            ["-c", f"core.whitespace={rules}", "diff", "--check", baseline], cwd
-        )
+        return delivery_preview._check_diff_whitespace(self, baseline, cwd)
 
     def _checked_git_output(self, args: list[str], cwd: Path) -> str:
-        code, output = self.run_command(["git", *args], cwd=cwd)
-        if code != 0:
-            raise RuntimeError(
-                f"Git delivery check failed for {' '.join(args)}: {output.strip()}"
-            )
-        return self._git_stdout(output)
+        return delivery_preview._checked_git_output(self, args, cwd)
 
     @staticmethod
     def _checked_git_bytes(args: list[str], cwd: Path) -> bytes:
-        """Raw git stdout for content that must round-trip byte for byte (no decoding)."""
-        try:
-            result = subprocess.run(
-                ["git", *args], cwd=cwd, capture_output=True, timeout=1800, check=False
-            )
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError(
-                f"Git command timed out for {' '.join(args)}: {error}"
-            ) from error
-        if result.returncode != 0:
-            stderr = result.stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(f"Git command failed for {' '.join(args)}: {stderr}")
-        return result.stdout
+        return delivery_preview._checked_git_bytes(args, cwd)
 
     def _delivery_baseline(self, cwd: Path) -> str:
-        return self._checked_git_output(
-            ["merge-base", "HEAD", self.base_branch], cwd
-        ).strip()
+        return delivery_preview._delivery_baseline(self, cwd)
 
     def _delivery_workspace(self) -> Path:
-        if not self.has_git:
-            raise RuntimeError("Git delivery check failed: no Git repository.")
-        worktree = self.ai_dir / "worktree"
-        use_worktree = self.config.get("use_worktree", True)
-        if use_worktree:
-            if not worktree.is_dir() or worktree.is_symlink():
-                raise RuntimeError("The expected feature worktree is unavailable.")
-            return worktree
-        if worktree.exists() or worktree.is_symlink():
-            raise RuntimeError(
-                "An existing worktree cannot be ignored while worktree mode is disabled."
-            )
-        return self.workspace
+        return delivery_preview._delivery_workspace(self)
 
     def delivery_operation(self) -> str:
-        if not self.has_git and acceptance.plan_rows(self.state):
-            return "confirm_without_merge"
-        if self.config.get("use_worktree", True):
-            return "merge"
-        if (self.ai_dir / "worktree").exists() or (
-            self.ai_dir / "worktree"
-        ).is_symlink():
-            raise RuntimeError(
-                "An existing worktree cannot be ignored while worktree mode is disabled."
-            )
-        return "confirm_without_merge"
+        return delivery_preview.delivery_operation(self)
 
     @staticmethod
     def _delivery_file_content(path: Path) -> str | None:
-        if path.is_symlink():
-            return f"symlink:{os.readlink(path)}"
-        if not path.exists():
-            return None
-        data = path.read_bytes()
-        try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError:
-            return f"hex:{data.hex()}"
+        return delivery_preview._delivery_file_content(path)
 
     def _delivery_file_contents(
         self, cwd: Path, paths: list[str]
     ) -> dict[str, str | None]:
-        root = cwd.resolve()
-        files = {}
-        for relative in sorted(set(paths)):
-            path = cwd / relative
-            try:
-                path.parent.resolve().relative_to(root)
-            except (OSError, RuntimeError, ValueError) as error:
-                raise RuntimeError(
-                    f"Delivery file escapes the source worktree: {relative}"
-                ) from error
-            files[relative] = self._delivery_file_content(path)
-        return files
+        return delivery_preview._delivery_file_contents(self, cwd, paths)
 
-    def _preview_state_fields(self) -> dict:
-        return {
-            "workflow_state": self.state.get("state"),
-            "state_fingerprint": self._delivery_state_fingerprint(),
-            "review_verdicts": deepcopy(self.state.get("review_verdicts", {})),
-            "qa_verdicts": deepcopy(self.state.get("qa_verdicts")),
-            "test_run": verification.test_run_summary(self),
-            "changed_since_review": verification.changed_since_review(self),
-        }
+    def _preview_state_fields(self) -> dict[str, Any]:
+        return delivery_preview._preview_state_fields(self)
 
-    def _build_delivery_preview(self, operation: str = "merge") -> dict:
-        operation = operation.strip()
-        if not operation:
-            raise ValueError("Delivery operation is required.")
-
-        if not self.has_git and acceptance.plan_rows(self.state):
-            if (
-                operation != "confirm_without_merge"
-                or (self.ai_dir / "worktree").exists()
-                or (self.ai_dir / "worktree").is_symlink()
-            ):
-                raise RuntimeError(
-                    "An existing worktree cannot be delivered without Git."
-                )
-            revision, criteria = acceptance.preview_rows(self)
-            return {
-                "acceptance": criteria,
-                "acceptance_revision": revision,
-                "scheduled_operation": operation,
-                "diff_stat": "No Git merge is scheduled.",
-                **self._preview_state_fields(),
-            }
-
-        source_cwd = self._delivery_workspace()
-        source_commit = self._checked_git_output(
-            ["rev-parse", "HEAD"], source_cwd
-        ).strip()
-        source_branch = self._checked_git_output(
-            ["rev-parse", "--abbrev-ref", "HEAD"], source_cwd
-        ).strip()
-        target_commit = self._checked_git_output(
-            ["rev-parse", self.base_branch], self.workspace
-        ).strip()
-        target_branch = self._checked_git_output(
-            ["branch", "--show-current"], self.workspace
-        ).strip()
-        index_entries = self._checked_git_output(
-            ["ls-files", "--stage", "-z"], source_cwd
-        )
-        baseline = self._delivery_baseline(source_cwd)
-        diff_stat = self._checked_git_output(["diff", "--stat", baseline], source_cwd)
-        git_status = self._checked_git_output(["status", "--short"], source_cwd)
-        tracked_paths = self._checked_git_output(
-            ["diff", "--name-only", "--no-renames", "-z", baseline],
-            source_cwd,
-        ).split("\0")
-        internal_paths = {
-            self.ai_dir.name,
-            self.execution_lock_path.name,
-        }
-        untracked_paths = [
-            path
-            for path in self._checked_git_output(
-                ["ls-files", "--others", "--exclude-standard", "-z"], source_cwd
-            ).split("\0")
-            if path
-            and path not in internal_paths
-            and not any(path.startswith(f"{internal}/") for internal in internal_paths)
-        ]
-        try:
-            self._check_diff_whitespace(baseline, source_cwd)
-        except RuntimeError as error:
-            if self.queue_delivery_content_repair(error):
-                raise DeliveryRepairQueued(
-                    "Delivery content check failed; RD repair queued with the worktree preserved."
-                ) from error
-            raise
-
-        tracked_files = self._delivery_file_contents(
-            source_cwd, [path for path in tracked_paths if path]
-        )
-        untracked_files = self._delivery_file_contents(
-            source_cwd, [path for path in untracked_paths if path]
-        )
-        preview = {
-            "tracked_files": tracked_files,
-            "untracked_files": untracked_files,
-            "source_commit": source_commit,
-            "source_branch": source_branch,
-            "target_commit": target_commit,
-            "target_branch": target_branch,
-            "index_entries": index_entries,
-            "scheduled_operation": operation,
-            "diff_stat": diff_stat,
-            "git_status": git_status,
-            **self._preview_state_fields(),
-        }
-        revision, criteria = acceptance.preview_rows(self)
-        if criteria:
-            preview["acceptance"] = criteria
-            preview["acceptance_revision"] = revision
-        return preview
+    def _build_delivery_preview(self, operation: str = "merge") -> dict[str, Any]:
+        return delivery_preview._build_delivery_preview(self, operation)
 
     def queue_delivery_content_repair(self, error: Exception) -> bool:
-        message = str(error)
-        if not _DIFF_CHECK_FAILURE.match(message):
-            return False
-        paths = list(
-            dict.fromkeys(
-                re.findall(
-                    r"^(.+):\d+: (?:trailing whitespace|space before tab in indent|leftover conflict marker|new blank line at EOF)\.?$",
-                    message,
-                    re.MULTILINE,
-                )
-            )
-        )
-        tasks = self.state.setdefault("tasks", [])
-        allowed = {path for task in tasks for path in task.get("target_files", [])}
-        if self.state.get("changelog_written"):
-            allowed.add("CHANGELOG.md")
-        root = self.agent_workspace().resolve()
-        if not paths or any(
-            path not in allowed or not (root / path).resolve().is_relative_to(root)
-            for path in paths
-        ):
-            return False
-        repairs = [
-            task
-            for task in tasks
-            if str(task.get("id", "")).startswith("FIX-DELIVERY-")
-        ]
-        pending = next(
-            (
-                task
-                for task in repairs
-                if task.get("status") == "pending"
-                and set(task.get("target_files", [])) == set(paths)
-            ),
-            None,
-        )
-        if pending is None:
-            if len(repairs) >= int(self.config.get("max_revisions", 2)):
-                return False
-            task = {
-                "id": f"FIX-DELIVERY-{len(repairs) + 1}",
-                "description": "Fix only the reported Git content errors without changing behavior or historical entries. "
-                "Preserve the original task scope; do not run Git merge, reset, or delivery confirmation.\n"
-                + message,
-                "target_files": paths,
-                "output_contract": {
-                    "format": "file_edits",
-                    "response_must_start_with": "[FILE_EDIT_START:",
-                    "allow_prose": False,
-                },
-                "status": "pending",
-                **self.fix_task_levels(),
-            }
-            tasks.append(task)
-        self.state["state"] = "IMPLEMENTING"
-        self.state["delivery_artifacts_prepared"] = False
-        self.state.setdefault("delivery", {})["report_done"] = False
-        for key in (
-            "delivery_preview",
-            "delivery_preview_presented",
-            "delivery_confirmed",
-            "presented_delivery_snapshot",
-        ):
-            self.state.pop(key, None)
-        self.save_state()
-        self.action_items_path.write_text(
-            json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        log.log_warning(
-            "Delivery content errors returned to RD; QA, review and a new delivery confirmation remain required."
-        )
-        return True
+        return delivery_preview.queue_delivery_content_repair(self, error)
 
-    def get_delivery_preview(self) -> dict:
-        preview = self.state.get("delivery_preview")
-        operation = self.delivery_operation()
-        if not isinstance(preview, dict):
-            if self.state.get("state") != "WAITING_FOR_DELIVERY":
-                raise RuntimeError("No persistent delivery preview is available.")
-            return self.create_delivery_preview(operation)
+    def get_delivery_preview(self) -> dict[str, Any]:
+        return delivery_preview.get_delivery_preview(self)
 
-        if preview.get("scheduled_operation") != operation:
-            return self.create_delivery_preview(operation)
+    def create_delivery_preview(self, operation: str = "merge") -> dict[str, Any]:
+        return delivery_preview.create_delivery_preview(self, operation)
 
-        current = self._build_delivery_preview(operation)
-        if current != preview:
-            return self.create_delivery_preview(operation)
-        return deepcopy(preview)
+    def prepare_delivery_formatting(self) -> None:
+        return delivery_preview.prepare_delivery_formatting(self)
 
-    def create_delivery_preview(self, operation: str = "merge") -> dict:
-        if self.state.get("delivery_preview") or self.state.get("delivery_confirmed"):
-            for key in (
-                "delivery_preview",
-                "delivery_confirmed",
-                "delivery_preview_presented",
-                "presented_delivery_snapshot",
-            ):
-                self.state.pop(key, None)
-            self.save_state()
-        if self.has_git or not acceptance.plan_rows(self.state):
-            self.prepare_delivery_formatting()
-        preview = self._build_delivery_preview(operation)
-        self.state["delivery_preview"] = deepcopy(preview)
-        self.state["delivery_preview_presented"] = False
-        self.state["delivery_confirmed"] = False
-        self.state.pop("presented_delivery_snapshot", None)
-        self.save_state()
-        return deepcopy(preview)
+    def capture_delivery_preview(self, operation: str = "merge") -> dict[str, Any]:
+        return delivery_preview.capture_delivery_preview(self, operation)
 
-    def prepare_delivery_formatting(self):
-        """Apply this project's formatter before binding a delivery snapshot."""
-        cwd = self._delivery_workspace()
-        code, output = self.run_command(
-            ["git", "config", "--path", "--get", "core.hooksPath"], cwd=cwd
-        )
-        if code == 1:
-            return
-        if code != 0:
-            raise RuntimeError(f"Cannot inspect delivery hooks: {output}")
-        hooks = Path(self._git_stdout(output).strip())
-        hook = cwd / hooks / "pre-commit"
-        if not hook.is_file() or "scripts/format_staged.py" not in hook.read_text(
-            encoding="utf-8"
-        ):
-            return
-        from scripts.format_staged import format_files
+    def present_delivery_preview(
+        self, preview: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return delivery_preview.present_delivery_preview(self, preview)
 
-        paths = self._checked_git_output(
-            ["diff", "HEAD", "--name-only", "--diff-filter=ACMR", "-z"], cwd
-        ).split("\0")
-        paths += self._checked_git_output(
-            ["ls-files", "--others", "--exclude-standard", "-z"], cwd
-        ).split("\0")
-        try:
-            result = format_files(
-                cwd, [Path(path) for path in sorted(set(paths)) if path]
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise RuntimeError(f"Delivery formatting failed: {error}") from error
-        if result:
-            raise RuntimeError(
-                "Delivery formatting failed; worktree preserved and index unchanged. Review formatter output before retrying delivery."
-            )
-
-    def capture_delivery_preview(self, operation: str = "merge") -> dict:
-        return self.create_delivery_preview(operation)
-
-    def present_delivery_preview(self, preview: dict | None = None) -> dict:
-        stored = self.state.get("delivery_preview")
-        if not isinstance(stored, dict):
-            stored = self.get_delivery_preview()
-        else:
-            stored = deepcopy(stored)
-        if preview is not None and preview != stored:
-            raise RuntimeError(
-                "Presented delivery preview does not match the persisted snapshot."
-            )
-        self.state["delivery_preview_presented"] = True
-        self.state["delivery_confirmed"] = False
-        self.save_state()
-        return deepcopy(stored)
-
-    def mark_delivery_preview_presented(self, preview: dict | None = None) -> dict:
-        return self.present_delivery_preview(preview)
+    def mark_delivery_preview_presented(
+        self, preview: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return delivery_preview.mark_delivery_preview_presented(self, preview)
 
     def validate_delivery_preview(
-        self, preview: dict | None = None, operation: str | None = None
+        self, preview: dict[str, Any] | None = None, operation: str | None = None
     ) -> bool:
-        if self.state.get("state") != "WAITING_FOR_DELIVERY":
-            raise RuntimeError("Workflow is not waiting for delivery.")
-        if self.state.get("delivery_artifacts_prepared") is not True:
-            raise RuntimeError(
-                "Delivery artifacts are not prepared; confirmation is unavailable."
-            )
-        stored = self.state.get("delivery_preview")
-        if not isinstance(stored, dict):
-            raise RuntimeError("No persistent delivery preview is available.")
-        stored = deepcopy(stored)
-        if not self.state.get("delivery_preview_presented", False):
-            raise RuntimeError("Delivery preview has not been presented.")
-        if preview is not None and preview != stored:
-            raise RuntimeError(
-                "Delivery preview does not match the persisted snapshot."
-            )
-        if operation is not None and operation != stored.get("scheduled_operation"):
-            raise RuntimeError("Scheduled delivery operation changed.")
-
-        persisted_state = (
-            self.read_state_snapshot() if self.state_path.exists() else self.state
-        )
-        if self._delivery_state_fingerprint() != stored.get("state_fingerprint"):
-            raise RuntimeError("Workflow state changed since delivery preview.")
-        if self._delivery_state_fingerprint(persisted_state) != stored.get(
-            "state_fingerprint"
-        ):
-            raise RuntimeError(
-                "Persisted workflow state changed since delivery preview."
-            )
-
-        current = self._build_delivery_preview(self.delivery_operation())
-        expected = deepcopy(stored)
-        if current != expected:
-            raise RuntimeError(
-                "Git or acceptance evidence changed since delivery preview."
-            )
-        if self.state.get("delivery_confirmed") and stored.get("acceptance"):
-            decision = self.state.get("acceptance_delivery") or {}
-            expected_decision = acceptance.delivery_decision(
-                stored, decision.get("reason", "")
-            )
-            if expected_decision and (
-                decision
-                != {**expected_decision, "snapshot_id": delivery_snapshot_id(stored)}
-                or persisted_state.get("acceptance_delivery") != decision
-            ):
-                raise acceptance.AcceptanceError(
-                    "The pending criteria acknowledgement is stale."
-                )
-        return True
+        return delivery_preview.validate_delivery_preview(self, preview, operation)
 
     def validate_delivery(
-        self, preview: dict | None = None, operation: str | None = None
+        self, preview: dict[str, Any] | None = None, operation: str | None = None
     ) -> bool:
-        return self.validate_delivery_preview(preview, operation)
+        return delivery_preview.validate_delivery(self, preview, operation)
 
     def confirm_delivery(
         self,
-        preview: dict | None = None,
+        preview: dict[str, Any] | None = None,
         operation: str | None = None,
         *,
         acceptance_reason: str = "",
     ) -> bool:
-        self.validate_delivery_preview(preview, operation)
-        stored = self.state["delivery_preview"]
-        decision = acceptance.delivery_decision(stored, acceptance_reason)
-        previous = deepcopy(self.state)
-        if decision:
-            self.state["acceptance_delivery"] = {
-                **decision,
-                "snapshot_id": delivery_snapshot_id(stored),
-            }
-        else:
-            self.state.pop("acceptance_delivery", None)
-        self.state["delivery_confirmed"] = True
-        try:
-            self.save_state()
-        except Exception:
-            self.state = previous
-            raise
-        return True
+        return delivery_preview.confirm_delivery(
+            self, preview, operation, acceptance_reason=acceptance_reason
+        )
 
-    def _completed_run_needs_preservation(self, state: dict) -> bool:
-        if state.get("state") != "COMPLETED":
-            return False
-        delivery = state.get("delivery")
-        if isinstance(delivery, dict) and not delivery.get("delivered", False):
-            return True
-        return bool((self.ai_dir / "worktree").exists())
+    def _completed_run_needs_preservation(self, state: Mapping[str, Any]) -> bool:
+        return delivery_preview._completed_run_needs_preservation(self, state)
 
     @staticmethod
-    def merge_defaults(defaults: dict, values: dict) -> dict:
+    def merge_defaults(
+        defaults: Mapping[str, Any], values: Mapping[str, Any]
+    ) -> dict[str, Any]:
         from orchestrator.core.config import merge_defaults
 
         return merge_defaults(defaults, values)
 
-    def save_state(self):
-        """Atomically saves current state to state.json."""
-        with self.execution_lock():
-            self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self.state_path.parent, delete=False
-            ) as f:
-                temp_path = Path(f.name)
-                try:
-                    json.dump(self.state, f, indent=2)
-                    f.flush()
-                    os.fsync(f.fileno())
-                except Exception:
-                    temp_path.unlink(missing_ok=True)
-                    raise
-            try:
-                os.replace(temp_path, self.state_path)
-            finally:
-                temp_path.unlink(missing_ok=True)
-            try:
-                from orchestrator.core.status import write_snapshot
+    def save_state(self) -> None:
+        return state_store.save_state(self)
 
-                write_snapshot(self)
-            except Exception as error:  # noqa: BLE001 - snapshot is advisory; logged, state already saved
-                log.log_warning(f"Could not update status snapshot: {error}")
+    def request_pause(self, *, cancel_model: bool = False) -> None:
+        return workflow_control.request_pause(self, cancel_model=cancel_model)
 
-    def request_pause(self, *, cancel_model: bool = False):
-        """Atomically persist a safe pause request independently of workflow state."""
-        self.ai_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=self.ai_dir, delete=False
-        ) as f:
-            temp_path = Path(f.name)
-            f.write("cancel-model\n" if cancel_model else "pause\n")
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.replace(temp_path, self.pause_request_path)
-        finally:
-            temp_path.unlink(missing_ok=True)
-
-    def check_model_cancellation(self):
-        try:
-            cancelled = (
-                self.pause_request_path.read_text(encoding="utf-8").strip()
-                == "cancel-model"
-            )
-        except FileNotFoundError:
-            cancelled = False
-        if cancelled:
-            raise ModelCallCancelled("Owner cancelled the current model call.")
+    def check_model_cancellation(self) -> None:
+        return workflow_control.check_model_cancellation(self)
 
     def pause_requested(self) -> bool:
-        return self.pause_request_path.exists()
+        return workflow_control.pause_requested(self)
 
-    def clear_pause_request(self):
-        """Remove a pending pause request safely when resuming workflow execution."""
-        with self.execution_lock():
-            self.pause_request_path.unlink(missing_ok=True)
+    def clear_pause_request(self) -> None:
+        return workflow_control.clear_pause_request(self)
 
     def check_pause_at_step_boundary(self) -> bool:
-        """Persist a pause state at a workflow step boundary."""
-        if not self.pause_requested():
-            return False
-        persisted_state = (
-            self.read_state_snapshot() if self.state_path.exists() else self.state
-        )
-        current_state = persisted_state.get("state", "PLANNING")
-        self.state["state"] = current_state
-        self.pause_for_human_review(
-            "Owner", "Pause requested by owner.", current_state, current_state
-        )
-        log.log_warning("Safe pause requested; workflow stopped at a step boundary.")
-        return True
+        return workflow_control.check_pause_at_step_boundary(self)
 
-    @contextmanager
-    def execution_lock(self):
-        """Serialize workflow execution across processes and reentrant calls."""
-        from orchestrator.core.runlock import RunLock, RunLockBusy
+    def execution_lock(self) -> AbstractContextManager[None]:
+        return workflow_control.execution_lock(self)
 
-        owner = (os.getpid(), threading.get_ident())
-        if self._execution_lock_owner == owner:
-            self._execution_lock_depth += 1
-            try:
-                yield
-            finally:
-                self._execution_lock_depth -= 1
-            return
+    def relevant_target_files(self, text: str, primary: str = "") -> list[str]:
+        return workflow_control.relevant_target_files(self, text, primary)
 
-        lock = RunLock(
-            self.ai_dir, "workflow step", lock_name=self.execution_lock_path.name
-        )
-        try:
-            lock.acquire()
-        except RunLockBusy as error:
-            raise RuntimeError("Workflow execution is already in progress.") from error
-
-        self._execution_lock_owner = owner
-        self._execution_lock_depth = 1
-        try:
-            yield
-        finally:
-            self._execution_lock_depth = 0
-            self._execution_lock_owner = None
-            lock.release()
-
-    def relevant_target_files(self, text: str, primary: str = "") -> list:
-        """Narrow a QA/Reviewer failure report down to the files it actually
-        names, out of every file any task has ever targeted. Without this,
-        a FIX task's target_files (the union of every task's target_files
-        ever) keeps every file permanently in scope -- e.g. README.md stays
-        a target forever just because some earlier task touched it once
-        -- and per-file splitting then hands out a dead-end subtask for it
-        on every single failure, with nothing relevant to actually fix.
-        Falls back to the full set when nothing matches, so a failure that
-        doesn't literally name its files by path still gets full scope.
-
-        `primary` is a narrower slice of the same failure -- raw test output,
-        where a path only shows up in the traceback of a file that actually
-        broke. It wins whenever it names anything, because a thorough QA
-        report also lists every file it merely *checked*, passing ones
-        included, in its summary tables. Matching the whole report therefore
-        fans a single real bug out into one dead-end subtask per project
-        file, and testing cannot re-run until every one of them grinds
-        through its own retry and escalation budget."""
-        known_files = list(
-            dict.fromkeys(
-                path
-                for task in self.state.get("tasks", [])
-                for path in task.get("target_files", [])
-            )
-        )
-        for source in (primary, text):
-            matched = [path for path in known_files if path and path in source]
-            if matched:
-                return matched
-        return known_files
+    @staticmethod
+    def _resolve_pause_kind(source: str, decision_kind: str | None) -> str:
+        return workflow_control._resolve_pause_kind(source, decision_kind)
 
     def pause_for_human_review(
         self,
@@ -1584,137 +378,87 @@ class AgentOrchestrator:
         pass_state: str,
         *,
         decision_kind: str | None = None,
-    ):
-        from orchestrator.core.status import (
-            next_actions,
-            owner_review_kind,
-            workflow_decision,
+    ) -> None:
+        return workflow_control.pause_for_human_review(
+            self, source, details, resume_state, pass_state, decision_kind=decision_kind
         )
-        from orchestrator.core.telemetry import summary_markdown
-
-        requirements = (
-            self.request_path.read_text(encoding="utf-8")
-            if self.request_path.exists()
-            else ""
-        )
-        chinese = any("\u4e00" <= char <= "\u9fff" for char in requirements)
-        title = "人工審核報告" if chinese else "Human Review Report"
-        action_state = {
-            **self.state,
-            "state": "WAITING_FOR_OWNER",
-            "human_review_source": source,
-            "human_review_details": details,
-            "resume_state": resume_state,
-            "pass_state": pass_state,
-        }
-        action_state.pop("human_review_kind", None)
-        review_kind = decision_kind or (
-            "review"
-            if source in {"Architect", "Manager", "Reviewer", "QA"}
-            else "resume"
-        )
-        action_state["human_review_kind"] = review_kind
-        if owner_review_kind(action_state) == "invalid":
-            raise RuntimeError(
-                "Owner decision kind does not match its saved transition."
-            )
-        decision = workflow_decision(action_state)
-        conclusion = decision["title"] + "\n\n" + decision["explanation"]
-        actions = next_actions(action_state)
-        next_action = actions[0]["command"] if actions else "status"
-        usage = summary_markdown(self)
-        next_step = "後續動作" if chinese else "Next action"
-        report = f"# {title}\n\n## 結論\n\n{conclusion}\n\n## 詳細資訊\n\n{details}\n\n## 後續動作\n\n{next_step}: `{next_action}`\n\n```bash\npython3 orchestrator.py {next_action}\n```\n"
-        test_command_suggestion = self.state.get("test_command_suggestion")
-        if test_command_suggestion:
-            heading = (
-                "QA 建議調整 test_command"
-                if chinese
-                else "QA suggests updating test_command"
-            )
-            report += f"\n\n## {heading}\n\n{test_command_suggestion}\n"
-        if usage:
-            report += f"\n\n{usage}\n"
-        self.human_report_path.write_text(report, encoding="utf-8")
-        self.state.update(
-            {
-                "state": "WAITING_FOR_OWNER",
-                "human_review_source": source,
-                "resume_state": resume_state,
-                "pass_state": pass_state,
-                "human_review_details": details,
-                "human_review_kind": review_kind,
-            }
-        )
-        self.save_state()
 
     def consume_pause_request(self) -> bool:
-        return self.check_pause_at_step_boundary()
+        return workflow_control.consume_pause_request(self)
+
+    def build_fix_task(
+        self,
+        prefix: str,
+        description: str,
+        target_files: list[str],
+        *,
+        start_index: int | None = None,
+        contract_format: str = "file_blocks",
+        task_id: str | None = None,
+    ) -> dict[str, Any]:
+        return workflow_control.build_fix_task(
+            self,
+            prefix,
+            description,
+            target_files,
+            start_index=start_index,
+            contract_format=contract_format,
+            task_id=task_id,
+        )
+
+    def _penalize_developers(self, penalty_levels: Iterable[str]) -> None:
+        return workflow_control._penalize_developers(self, penalty_levels)
+
+    def request_revision(
+        self,
+        *,
+        source: str,
+        feedback: str,
+        description: str = "",
+        prefix: str = "",
+        target_files: list[str] | None = None,
+        resume_state: str = "IMPLEMENTING",
+        pass_state: str = "IMPLEMENTING",
+        counter_key: Literal["code_revisions", "plan_revisions"] = "code_revisions",
+        escalate_backend: bool = False,
+        penalty_levels: Iterable[str] = (),
+        check_budget: bool = True,
+        reset_counter: bool = False,
+        pause_only_at_budget: bool = False,
+        log_label: str = "implementation",
+        save: bool = True,
+    ) -> dict[str, Any] | None:
+        return workflow_control.request_revision(
+            self,
+            source=source,
+            feedback=feedback,
+            description=description,
+            prefix=prefix,
+            target_files=target_files,
+            resume_state=resume_state,
+            pass_state=pass_state,
+            counter_key=counter_key,
+            escalate_backend=escalate_backend,
+            penalty_levels=penalty_levels,
+            check_budget=check_budget,
+            reset_counter=reset_counter,
+            pause_only_at_budget=pause_only_at_budget,
+            log_label=log_label,
+            save=save,
+        )
 
     def escalate_to_replan_or_pause(
         self, source: str, feedback: str, resume_state: str, pass_state: str
     ) -> bool:
-        """Called where a review/QA stage would otherwise pause for a human
-        after exhausting max_revisions on narrow, single-stage fix tasks.
-
-        Repeated rejection on the same stage is often a sign the *task
-        breakdown* is wrong, not that the developer needs another attempt --
-        e.g. a bug spanning multiple files gets split into single-file FIX
-        tasks that structurally can't touch all the files a real fix needs.
-        Before giving up on automation entirely, give the Manager one
-        bounded chance (`max_plan_escalations`, default 1) to reconsider the
-        plan with the failure history in hand. Returns True if it escalated
-        to DEVELOPING_PLAN, False if it paused for a human instead (already
-        used its escalation, or none configured)."""
-        max_escalations = self.config.get("max_plan_escalations", 1)
-        if self.state.get("plan_escalations", 0) >= max_escalations:
-            log.log_warning(
-                f"Reached max plan escalations; pausing for human review after {source} rejection."
-            )
-            self.pause_for_human_review(
-                source,
-                feedback,
-                resume_state,
-                pass_state,
-                decision_kind=(
-                    "revise"
-                    if source in {"Architect", "Manager", "Reviewer", "QA"}
-                    else "resume"
-                ),
-            )
-            return False
-        self.state["plan_escalations"] = self.state.get("plan_escalations", 0) + 1
-        self.state["code_revisions"] = self.state["plan_revisions"] = 0
-        self.state["state"] = "DEVELOPING_PLAN"
-        if self.requirements_path.exists():
-            with open(self.requirements_path, "a", encoding="utf-8") as f:
-                f.write(
-                    f"\n\n## Repeated failure during implementation (escalated by {source})\n\n"
-                    "A previous implementation attempt exhausted its revision budget "
-                    f"still failing {source} review. Reconsider the task/file "
-                    "breakdown -- files that must change together for a single "
-                    "fix (e.g. an HTML file and the scripts it loads) should be "
-                    "one task, not split across several. Failure feedback:\n\n"
-                    f"{feedback}\n"
-                )
-        self.save_state()
-        log.log_warning(
-            f"Reached max code revisions after {source} rejection; escalating to the Manager for a plan reconsideration ({self.state['plan_escalations']}/{max_escalations})."
+        return workflow_control.escalate_to_replan_or_pause(
+            self, source, feedback, resume_state, pass_state
         )
-        return True
 
     def get_windows_host_ip(self) -> str:
-        """Finds the default route gateway (usually the Windows Host IP in WSL)."""
-        from orchestrator.core.ollama_endpoint import get_windows_host_ip
-
-        return get_windows_host_ip() or "127.0.0.1"
+        return worktree.get_windows_host_ip(self)
 
     def agent_workspace(self) -> Path:
-        """Return the workspace where agent commands are allowed to edit."""
-        worktree = self.ai_dir / "worktree"
-        if self.config.get("use_worktree", True) and worktree.exists():
-            return worktree
-        return self.workspace
+        return worktree.agent_workspace(self)
 
     def run_command(
         self,
@@ -1723,143 +467,29 @@ class AgentOrchestrator:
         capture: bool = True,
         cwd: Path | None = None,
         progress_path: Path | None = None,
-        env: dict | None = None,
+        env: dict[str, str] | None = None,
     ) -> tuple[int, str]:
-        """Runs a subprocess command safety and returns (returncode, output)."""
-        exec_cwd = cwd or self.agent_workspace()
+        return worktree.run_command(
+            self, cmd, timeout, capture, cwd, progress_path, env
+        )
 
-        try:
-            if progress_path is not None and capture:
-                result = self._run_command_with_progress(
-                    cmd, exec_cwd, timeout, progress_path, env
-                )
-            else:
-                result = subprocess.run(
-                    cmd,
-                    cwd=exec_cwd,
-                    stdout=subprocess.PIPE if capture else None,
-                    stderr=subprocess.PIPE if capture else None,
-                    errors="replace",  # text mode; undecodable bytes become U+FFFD
-                    timeout=timeout,
-                    check=False,
-                    env={**os.environ, **env} if env else None,
-                )
-            output = ""
-            if capture:
-                output = f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-            return result.returncode, output
-        except subprocess.TimeoutExpired as e:
-            partial = ""
-            if progress_path is not None:
-                for data in (e.output, e.stderr):
-                    if data:
-                        partial += (
-                            data.decode("utf-8", errors="replace")
-                            if isinstance(data, bytes)
-                            else data
-                        )
-                if not partial and progress_path.exists():
-                    partial = progress_path.read_text(
-                        encoding="utf-8", errors="replace"
-                    )
-            return -1, f"Timeout expired: {e}\n{partial}".rstrip()
-        except Exception as e:  # noqa: BLE001 - failure is returned to the caller as command output
-            return -1, f"Error running command: {e}"
+    def _run_command_with_progress(
+        self,
+        cmd: list[str],
+        cwd: Path,
+        timeout: int,
+        progress_path: Path,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        return worktree._run_command_with_progress(
+            self, cmd, cwd, timeout, progress_path, env
+        )
 
-    def _run_command_with_progress(self, cmd, cwd, timeout, progress_path, env=None):
-        """Publish test output without writing workflow state or acquiring another lock."""
-        started = time.monotonic()
-        self._test_progress = {
-            "started": started,
-            "timeout": timeout,
-            "output_tail": "",
-        }
-        process = None
-        seen = [0, 0]
-        last_notice = -5
-        try:
-            progress_path.write_text(
-                f"Command: {cmd}\nRunning; waiting for test output.\n", encoding="utf-8"
-            )
-            process = subprocess.Popen(
-                cmd,
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                errors="replace",  # text mode; bad bytes become U+FFFD
-                env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
-                start_new_session=os.name == "posix",
-            )
-            while True:
-                elapsed = time.monotonic() - started
-                remaining = timeout - elapsed
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(cmd, timeout)
-                try:
-                    stdout, stderr = process.communicate(timeout=min(1, remaining))
-                    return subprocess.CompletedProcess(
-                        cmd, process.returncode, stdout, stderr
-                    )
-                except subprocess.TimeoutExpired as error:
-                    chunks = []
-                    with progress_path.open("a", encoding="utf-8") as live:
-                        for index, data in enumerate((error.output, error.stderr)):
-                            data = data or b""
-                            if isinstance(data, str):
-                                data = data.encode("utf-8")
-                            live.write(
-                                data[seen[index] :].decode("utf-8", errors="replace")
-                            )
-                            seen[index] = len(data)
-                            chunks.append(
-                                data[-1500:].decode("utf-8", errors="replace")
-                            )
-                    recent = "\n".join(chunk for chunk in chunks if chunk).strip()[
-                        -1500:
-                    ]
-                    elapsed = time.monotonic() - started
-                    self._test_progress = {
-                        "started": started,
-                        "timeout": timeout,
-                        "output_tail": recent,
-                    }
-                    if elapsed - last_notice >= 5:
-                        latest = (
-                            recent.splitlines()[-1][-180:]
-                            if recent
-                            else "waiting for output"
-                        )
-                        log.log_info(
-                            f"Test still running ({int(elapsed)}s / {timeout}s): {latest}"
-                        )
-                        last_notice = elapsed
-                    if elapsed >= timeout:
-                        raise
-        finally:
-            if process is not None:
-                if os.name == "posix":
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                elif process.poll() is None:
-                    process.kill()
-                process.wait(timeout=5)
-                for stream in (process.stdout, process.stderr):
-                    stream.close()
-            self._test_progress = None
-
-    # LLM Wrapper Delegation
     def get_backend(self, role: str) -> str:
-        from orchestrator.core import backends
-
-        return backends.get_backend(self, role)
+        return agent_runtime.get_backend(self, role)
 
     def get_active_model_for_role(self, role: str, backend: str) -> str | None:
-        from orchestrator.core import backends
-
-        return backends.get_active_model_for_role(self, role, backend)
+        return agent_runtime.get_active_model_for_role(self, role, backend)
 
     def call_ollama(
         self,
@@ -1868,31 +498,10 @@ class AgentOrchestrator:
         role: str = "developer",
         model: str | None = None,
         image_paths: list[str] | None = None,
-        response_schema: dict | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
-        from orchestrator.core import backends
-
-        selected_model = model or self.get_active_model_for_role(role, "ollama")
-        return self._call_with_usage(
-            role,
-            "ollama",
-            selected_model,
-            prompt,
-            system_prompt,
-            lambda: backends.call_ollama(
-                self,
-                prompt,
-                system_prompt,
-                role,
-                selected_model,
-                image_paths,
-                **(
-                    {"response_schema": response_schema}
-                    if response_schema is not None
-                    else {}
-                ),
-            ),
-            image_paths=image_paths,
+        return agent_runtime.call_ollama(
+            self, prompt, system_prompt, role, model, image_paths, response_schema
         )
 
     def call_codex(
@@ -1902,17 +511,7 @@ class AgentOrchestrator:
         role: str = "developer",
         model: str | None = None,
     ) -> str:
-        from orchestrator.core import backends
-
-        selected_model = model or self.get_active_model_for_role(role, "codex")
-        return self._call_with_usage(
-            role,
-            "codex",
-            selected_model,
-            prompt,
-            system_prompt,
-            lambda: backends.call_codex(self, prompt, system_prompt, role, model),
-        )
+        return agent_runtime.call_codex(self, prompt, system_prompt, role, model)
 
     def call_agy(
         self,
@@ -1920,59 +519,30 @@ class AgentOrchestrator:
         system_prompt: str | None = None,
         role: str = "developer",
         model: str | None = None,
-        response_schema: dict | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
-        from orchestrator.core import backends
-
-        selected_model = model or self.get_active_model_for_role(role, "agy")
-        return self._call_with_usage(
-            role,
-            "agy",
-            selected_model,
-            prompt,
-            system_prompt,
-            lambda: backends.call_agy(
-                self,
-                prompt,
-                system_prompt,
-                role,
-                model,
-                **(
-                    {"response_schema": response_schema}
-                    if response_schema is not None
-                    else {}
-                ),
-            ),
+        return agent_runtime.call_agy(
+            self, prompt, system_prompt, role, model, response_schema
         )
 
     def token_fallback_model(self, role: str, error: Exception) -> str | None:
-        from orchestrator.core import backends
+        return agent_runtime.token_fallback_model(self, role, error)
 
-        return backends.token_fallback_model(self, role, error)
+    def escalate_developer_backend(self) -> None:
+        return agent_runtime.escalate_developer_backend(self)
 
-    def escalate_developer_backend(self):
-        from orchestrator.core import backends
-
-        return backends.escalate_developer_backend(self)
-
-    def maybe_hire_vendor(self, task: dict) -> str | None:
-        from orchestrator.core import backends
-
-        return backends.maybe_hire_vendor(self, task)
+    def maybe_hire_vendor(self, task: dict[str, Any]) -> str | None:
+        return agent_runtime.maybe_hire_vendor(self, task)
 
     def call_manager(
         self,
         prompt: str,
         system_prompt: str | None = None,
-        response_validator=None,
-        response_schema: dict | None = None,
+        response_validator: Callable[[str], bool] | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
-        return self.call_agent(
-            "manager",
-            prompt,
-            system_prompt,
-            response_validator=response_validator,
-            response_schema=response_schema,
+        return agent_runtime.call_manager(
+            self, prompt, system_prompt, response_validator, response_schema
         )
 
     def call_agent_ollama_fallback(
@@ -1982,267 +552,83 @@ class AgentOrchestrator:
         system_prompt: str | None = None,
         model: str | None = None,
         image_paths: list[str] | None = None,
-        response_schema: dict | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
-        if _needs_file_block_hint(role, prompt):
-            prompt += (
-                "\n\nCRITICAL: You do not have access to terminal tools. "
-                "To modify files, you must output your changes using this exact block format:\n"
-                "[FILE_START: path/to/file.ext]\n"
-                "full file content here\n"
-                "[FILE_END: path/to/file.ext]\n\n"
-                "Any modifications outside this format will be ignored. Write only complete file contents inside the blocks."
-            )
-        if model:
-            return self.call_ollama(
-                prompt,
-                system_prompt,
-                role=role,
-                model=model,
-                **({"image_paths": image_paths} if image_paths else {}),
-                **(
-                    {"response_schema": response_schema}
-                    if response_schema is not None
-                    else {}
-                ),
-            )
-
-        from orchestrator.core import backends
-
-        candidates = backends.ollama_auto_candidates(self, role, force_refresh=True)
-        if not candidates:
-            raise RuntimeError(
-                f"No installed Ollama chat-capable model for {role}; the log names missing configured models."
-            )
-        ranked = None
-        if self.config.get("ollama_router_enabled", True):
-            ranked = backends.route_ollama_model_with_router(
-                self,
-                role,
-                candidates,
-                self._get_compact_task_summary(role, prompt),
-            )
-        ordered_models = ranked or candidates
-        errors = []
-        for candidate in ordered_models:
-            try:
-                return self.call_ollama(
-                    prompt,
-                    system_prompt,
-                    role=role,
-                    model=candidate,
-                    **({"image_paths": image_paths} if image_paths else {}),
-                    **(
-                        {"response_schema": response_schema}
-                        if response_schema is not None
-                        else {}
-                    ),
-                )
-            except LocalResourceBusy:
-                raise
-            except Exception as error:  # noqa: BLE001 - collected and re-raised below
-                errors.append(f"{candidate}: {error}")
-        raise RuntimeError(
-            f"All installed Ollama chat-capable models failed for {role}: {'; '.join(errors)}"
+        return agent_runtime.call_agent_ollama_fallback(
+            self, role, prompt, system_prompt, model, image_paths, response_schema
         )
 
     def _record_usage(
         self,
-        role,
-        backend,
-        model,
-        prompt,
-        system_prompt,
-        output,
-        started,
-        image_paths,
-        error=None,
-    ):
-        """One finished model call: usage metadata, then its text for training data."""
-        from orchestrator.core import telemetry, training_log
-
-        model = self._actual_model(backend, model)
-        telemetry.record_call(
+        role: str,
+        backend: str,
+        model: str | None,
+        prompt: str,
+        system_prompt: str | None,
+        output: str | None,
+        started: float,
+        image_paths: list[str] | None,
+        error: BaseException | None = None,
+    ) -> None:
+        return agent_runtime._record_usage(
             self,
-            role=role,
-            backend=backend,
-            model=model,
-            prompt=prompt,
-            system_prompt=system_prompt,
-            output=output,
-            elapsed_seconds=time.monotonic() - started,
-            image_count=len(image_paths or []),
-            error=error,
-        )
-        training_log.record_call(
-            self,
-            role=role,
-            backend=backend,
-            model=model,
-            system_prompt=system_prompt,
-            prompt=prompt,
-            output=output,
-            ok=error is None,
-        )
-
-    def _call_with_usage(
-        self, role, backend, model, prompt, system_prompt, callback, image_paths=None
-    ):
-        if (
-            self.config.get("qa_local_only", False)
-            and (role == "qa" or role.startswith("qa_"))
-            and backend != "ollama"
-        ):
-            raise RuntimeError("QA is restricted to local Ollama models.")
-        started = time.monotonic()
-        if backend == "ollama":
-            self._ollama_chat_attempts = 0
-        if backend in {"codex", "agy"}:
-            self._resolved_cloud_model = None
-        try:
-            self.check_model_cancellation()
-            response = callback()
-            self.check_model_cancellation()
-        except (Exception, ModelCallCancelled) as error:
-            if isinstance(error, LocalResourceBusy):
-                error.inference_attempts = (
-                    self._ollama_chat_attempts if backend == "ollama" else 0
-                )
-                if not error.inference_attempts:
-                    raise
-            self._record_usage(
-                role,
-                backend,
-                model,
-                prompt,
-                system_prompt,
-                None,
-                started,
-                image_paths,
-                error,
-            )
-            raise
-        self._record_usage(
             role,
             backend,
             model,
             prompt,
             system_prompt,
-            response,
+            output,
             started,
             image_paths,
+            error,
         )
-        return self._record_delivery(role, backend, model, response)
+
+    def _call_with_usage(
+        self,
+        role: str,
+        backend: str,
+        model: str | None,
+        prompt: str,
+        system_prompt: str | None,
+        callback: Callable[[], str],
+        image_paths: list[str] | None = None,
+    ) -> str:
+        return agent_runtime._call_with_usage(
+            self, role, backend, model, prompt, system_prompt, callback, image_paths
+        )
 
     def _actual_model(self, backend: str, model: str | None) -> str | None:
-        """The model that ran: codex and agy resolve selectors such as "auto"."""
-        if backend in {"codex", "agy"}:
-            return getattr(self, "_resolved_cloud_model", None) or model
-        return model
+        return agent_runtime._actual_model(self, backend, model)
 
     def _start_agent_call(self, role: str) -> str:
-        """Forget `role`'s last delivery so a call that fails on every route is not
-        blamed on an older call's backend; return the configured backend."""
-        self.state.get("delivered_backends", {}).pop(role, None)
-        self.state.get("review_verdicts", {}).pop(role, None)
-        self._last_delivery = None
-        return self.get_backend(role)
+        return agent_runtime._start_agent_call(self, role)
 
     def _record_delivery(
         self, role: str, backend: str, model: str | None, response: str
     ) -> str:
-        """Remember which backend last returned a response for `role`, and who
-        delivered the active task. Persisted in state (so it survives
-        `continue`/`step`) and scoped by `run_id`."""
-        run_id = self.state.get("run_id")
-        self.state.setdefault("delivered_backends", {})[role] = [run_id, backend]
-        self._last_delivery = (role, backend, self._actual_model(backend, model))
-        task_id = self.state.get("active_task_id")
-        if task_id and role.startswith("developer_"):
-            self.state.setdefault("task_deliveries", {})[task_id] = [
-                run_id,
-                role,
-                backend,
-                self._actual_model(backend, model),
-            ]
-        return response
+        return agent_runtime._record_delivery(self, role, backend, model, response)
 
     def delivered_backend(self, role: str, default: str) -> str:
-        """Backend whose model call last succeeded for `role` in this run, as
-        recorded in state; `default` when none is recorded."""
-        record = self.state.get("delivered_backends", {}).get(role)
-        if not isinstance(record, (list, tuple)) or len(record) != 2:
-            return default
-        run_id, backend = record
-        return backend if backend and run_id == self.state.get("run_id") else default
+        return agent_runtime.delivered_backend(self, role, default)
 
-    def delivery_source(self, role: str) -> dict:
-        """Backend and model that last answered `role` plus its first configured
-        route; {} when no answer was recorded. Warns when the backend differs."""
-        delivery = getattr(self, "_last_delivery", None)
-        if not delivery or delivery[0] != role:
-            return {}
-        _, backend, model = delivery
-        routes = self.config.get("role_model_routes", {}).get(role)
-        first = routes[0] if routes else [self.get_backend(role)]
-        configured = "/".join(map(str, first))
-        if backend != first[0]:
-            log.log_warning(
-                f"The {role} verdict came from {backend}/{model}, "
-                f"not the configured {configured}."
-            )
-        return {"backend": backend, "model": model, "configured_route": configured}
+    def delivery_source(self, role: str) -> dict[str, Any]:
+        return agent_runtime.delivery_source(self, role)
 
-    def save_verdict(self, role: str, path: Path, data: dict) -> None:
-        """Write a review verdict, naming who gave it when a call recorded that.
-        The caller saves the state."""
-        source = self.delivery_source(role)
-        verdict = {"status": data["status"], **source}
-        self.state.setdefault("review_verdicts", {})[role] = verdict
-        record = {**data, "reviewed_by": source} if source else data
-        path.write_text(
-            json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+    def save_verdict(self, role: str, path: Path, data: dict[str, Any]) -> None:
+        return agent_runtime.save_verdict(self, role, path, data)
 
     def _get_compact_task_summary(self, role: str, prompt: str) -> str:
-        """Extract a short, non-leaking summary of the task for Ollama router decision routing."""
-        task_id = self.state.get("active_task_id")
-        if task_id:
-            tasks = self.state.get("tasks", [])
-            for t in tasks:
-                if t.get("id") == task_id:
-                    desc = t.get("description", "")
-                    return f"{task_id}: {desc[:120].strip()}"
-        for line in prompt.splitlines():
-            line = line.strip()
-            if line and not line.startswith("<!--") and not line.startswith("["):
-                return line[:120]
-        return f"{role} task execution"
+        return agent_runtime._get_compact_task_summary(self, role, prompt)
 
     def _start_task_routes(
         self,
         task_id: str | None,
         role: str,
-        effective_routes: list,
+        effective_routes: list[Any],
         ollama_candidates: list[str] | None = None,
-    ) -> dict:
-        """Return the task's contract failures, keep the first route planned for it
-        in this run (retries, escalation and firefighting count against it) and
-        record the routes this call selected."""
-        if not task_id:
-            return {}
-        model_calls.record_task_routes(
+    ) -> dict[str, Any]:
+        return agent_runtime._start_task_routes(
             self, task_id, role, effective_routes, ollama_candidates
-        )
-        if role.startswith("developer_") and effective_routes:
-            run_id = self.state.get("run_id")
-            firsts = self.state.setdefault("task_first_routes", {})
-            existing = firsts.get(task_id)
-            if not isinstance(existing, list) or existing[:1] != [run_id]:
-                backend, model = effective_routes[0]
-                firsts[task_id] = [run_id, role, backend, model, time.time()]
-        return self.state.setdefault("task_contract_failures", {}).setdefault(
-            task_id, {}
         )
 
     def call_role_model_routes(
@@ -2251,10 +637,10 @@ class AgentOrchestrator:
         prompt: str,
         system_prompt: str | None = None,
         image_paths: list[str] | None = None,
-        response_validator=None,
-        response_schema: dict | None = None,
+        response_validator: Callable[[str], bool] | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str | None:
-        return model_calls.call_role_model_routes(
+        return agent_runtime.call_role_model_routes(
             self,
             role,
             prompt,
@@ -2265,37 +651,14 @@ class AgentOrchestrator:
         )
 
     def validate_routed_response(
-        self, role: str, response: str, response_schema: dict | None = None
-    ):
-        if response_schema is not None:
-            return
-        if role not in {"architect", "reviewer"}:
-            return
-        if self.state.get("state") not in {"REVIEWING_PLAN", "REVIEWING_CODE"}:
-            return
-        first_line = next(
-            (
-                line.strip().upper().strip("[]*")
-                for line in response.splitlines()
-                if line.strip()
-            ),
-            "",
+        self,
+        role: str,
+        response: str,
+        response_schema: dict[str, Any] | None = None,
+    ) -> None:
+        return agent_runtime.validate_routed_response(
+            self, role, response, response_schema
         )
-        if role == "architect":
-            valid = first_line in {
-                "PLAN_STATUS: APPROVED",
-                "PLAN_STATUS: REJECTED",
-                "APPROVED",
-                "REJECTED",
-            }
-        else:
-            valid = first_line.startswith("APPROVED") or first_line.startswith(
-                "REJECTED"
-            )
-        if not valid:
-            raise ResponseContractError(
-                f"{role} response omitted required status field"
-            )
 
     def call_agent(
         self,
@@ -2303,27 +666,10 @@ class AgentOrchestrator:
         prompt: str,
         system_prompt: str | None = None,
         image_paths: list[str] | None = None,
-        response_validator=None,
-        response_schema: dict | None = None,
+        response_validator: Callable[[str], bool] | None = None,
+        response_schema: dict[str, Any] | None = None,
     ) -> str:
-        if self.state.get("state") == "IMPLEMENTING" and role.startswith("developer"):
-            self.prepare_implementation()
-        backend = self._start_agent_call(role)
-        log.log_info(f"Requesting Agent '{role}' (Backend: {backend})...")
-
-        system_prompt = system_prompt_for(self, role, system_prompt)
-
-        routed = self.call_role_model_routes(
-            role,
-            prompt,
-            system_prompt,
-            image_paths,
-            response_validator,
-            response_schema,
-        )
-        if routed is not None:
-            return routed
-        return model_calls.call_role_model_routes(
+        return agent_runtime.call_agent(
             self,
             role,
             prompt,
@@ -2331,443 +677,33 @@ class AgentOrchestrator:
             image_paths,
             response_validator,
             response_schema,
-            routes=model_calls.configured_backend_routes(self, role, backend),
         )
 
-    # Git & Worktree Isolation
-    def setup_worktree(self):
-        """Creates an isolated git worktree for development and QA testing."""
-        if not self.config.get("use_worktree", True) or not self.has_git:
-            return
+    def setup_worktree(self) -> None:
+        return worktree.setup_worktree(self)
 
-        wt_path = self.ai_dir / "worktree"
-        if not self.cleanup_worktree():
-            raise RuntimeError(
-                "Git worktree cleanup failed; existing work was preserved."
-            )
+    def _backup_reset_worktree(self, wt_path: Path) -> Path:
+        return worktree._backup_reset_worktree(self, wt_path)
 
-        log.log_info(
-            f"Setting up isolated Git worktree at {wt_path} on branch 'ai-feature-branch'..."
-        )
-        wt_path.parent.mkdir(exist_ok=True, parents=True)
-
-        code, output = self.run_command(
-            ["git", "worktree", "add", "-b", "ai-feature-branch", str(wt_path)],
-            cwd=self.workspace,
-        )
-        if code != 0:
-            log.log_error(f"Failed to create git worktree: {output}")
-            raise RuntimeError("Git worktree setup failed.")
-        log.log_success("Git worktree successfully established.")
-
-    def _backup_reset_worktree(self, wt_path):
-        """Keep committed history and all worktree files before an explicit discard."""
-        archive_root = self.workspace / ".ai-company-archive"
-        if archive_root.is_symlink():
-            raise RuntimeError("Reset archive directory must not be a symlink.")
-        archive_root.mkdir(exist_ok=True)
-        head = self._checked_git_output(
-            ["rev-parse", "refs/heads/ai-feature-branch"], self.workspace
-        ).strip()
-
-        def fingerprint():
-            values = []
-            for path in sorted(wt_path.rglob("*")):
-                relative = path.relative_to(wt_path)
-                if relative.parts[0] == ".git":
-                    continue
-                mode = path.lstat().st_mode
-                if path.is_symlink():
-                    content = os.fsencode(os.readlink(path))
-                elif path.is_file():
-                    content = path.read_bytes()
-                elif path.is_dir():
-                    content = b""
-                else:
-                    raise RuntimeError(
-                        f"Cannot safely back up special file: {relative}"
-                    )
-                values.append(
-                    [str(relative), mode, hashlib.sha256(content).hexdigest()]
-                )
-            return hashlib.sha256(
-                json.dumps(values, ensure_ascii=False).encode()
-            ).hexdigest()
-
-        before = fingerprint()
-        with tempfile.TemporaryDirectory(
-            prefix=".reset-", dir=archive_root
-        ) as temporary:
-            directory = Path(temporary)
-            with tarfile.open(directory / "worktree.tar", "w") as archive:
-                archive.add(
-                    wt_path,
-                    arcname="worktree",
-                    filter=lambda info: (
-                        None
-                        if info.name == "worktree/.git"
-                        or info.name.startswith("worktree/.git/")
-                        else info
-                    ),
-                )
-            self._checked_git_output(
-                [
-                    "bundle",
-                    "create",
-                    str(directory / "branch.bundle"),
-                    "refs/heads/ai-feature-branch",
-                ],
-                self.workspace,
-            )
-            self._checked_git_output(
-                ["bundle", "verify", str(directory / "branch.bundle")], self.workspace
-            )
-            patches = {}
-            for name, options in (("index.patch", ["--cached"]), ("working.patch", [])):
-                content = self._checked_git_bytes(
-                    ["diff", "--binary", "--no-ext-diff", "--no-textconv", *options],
-                    wt_path,
-                )
-                (directory / name).write_bytes(content)
-                patches[name] = hashlib.sha256(content).hexdigest()
-            reports = directory / "run"
-            reports.mkdir()
-            for path in self.ai_dir.iterdir():
-                if (
-                    path.is_file()
-                    and not path.is_symlink()
-                    and path.name
-                    not in {"run.lock", "gui_worker.json", self.pause_request_path.name}
-                ):
-                    shutil.copy2(path, reports / path.name)
-            report_hashes = {
-                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in reports.iterdir()
-            }
-            manifest = {
-                "branch": "ai-feature-branch",
-                "head": head,
-                "worktree": before,
-                "patches": patches,
-                "reports": report_hashes,
-            }
-            identity = hashlib.sha256(
-                json.dumps(manifest, sort_keys=True).encode()
-            ).hexdigest()
-            destination = archive_root / ("reset-" + identity)
-            (directory / "manifest.json").write_text(
-                json.dumps(manifest, indent=2), encoding="utf-8"
-            )
-            if (
-                fingerprint() != before
-                or self._checked_git_output(
-                    ["rev-parse", "refs/heads/ai-feature-branch"], self.workspace
-                ).strip()
-                != head
-            ):
-                raise RuntimeError(
-                    "Worktree changed during reset backup; nothing was removed."
-                )
-            if destination.exists():
-                if destination.is_symlink() or any(
-                    hashlib.sha256(path.read_bytes()).digest()
-                    != hashlib.sha256(
-                        (destination / path.relative_to(directory)).read_bytes()
-                    ).digest()
-                    for path in directory.rglob("*")
-                    if path.is_file()
-                ):
-                    raise RuntimeError(
-                        "Existing reset backup does not match; nothing was removed."
-                    )
-            else:
-                os.replace(directory, destination)
-            log.log_info(f"Reset backup preserved at {destination}")
-        return destination
-
-    def cleanup_worktree(self, merge=False, *, discard=False):
-        """Cleans up the git worktree, optionally merging the changes back first."""
-        wt_path = self.ai_dir / "worktree"
-        if discard and merge:
-            raise ValueError("Discard is only available for explicit reset, not merge.")
-        if wt_path.is_symlink() or not self.ai_dir.resolve().is_relative_to(
-            self.workspace.resolve()
-        ):
-            log.log_error(
-                "Worktree path is outside this project or is a symlink; preserved."
-            )
-            return False
-        for key in (
-            "worktree_failure_stage",
-            "worktree_merge_error",
-            "worktree_conflict_files",
-        ):
-            if merge:
-                self.state.pop(key, None)
-        worktree_exists = wt_path.exists() or wt_path.is_symlink()
-        if not self.config.get("use_worktree", True) or not self.has_git:
-            if not worktree_exists:
-                return True
-            log.log_error(
-                "Cannot safely clean an existing worktree while worktree mode or Git is unavailable."
-            )
-            return False
-
-        code, listed = self.run_command(
-            ["git", "worktree", "list", "--porcelain"], cwd=self.workspace
-        )
-        if code != 0:
-            log.log_error(f"Failed to list Git worktrees: {listed}")
-            return False
-        listing = listed.partition("stdout:\n")[2].partition("\nstderr:")[0]
-        owned = any(
-            f"worktree {wt_path}" in record.splitlines()
-            and "branch refs/heads/ai-feature-branch" in record.splitlines()
-            for record in listing.split("\n\n")
-        )
-        if not owned:
-            return not merge and not worktree_exists
-
-        if merge:
-            code, _ = self.run_command(
-                [
-                    "git",
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    "refs/heads/ai-feature-branch",
-                ],
-                cwd=self.workspace,
-            )
-            if code != 0:
-                log.log_error("The owned worktree branch no longer exists.")
-                return False
-            else:
-                log.log_info(
-                    f"Merging 'ai-feature-branch' back into {self.base_branch}..."
-                )
-                code, status = self.run_command(
-                    ["git", "status", "--porcelain"], cwd=wt_path
-                )
-                if code != 0:
-                    log.log_error(f"Failed to inspect feature worktree: {status}")
-                    return False
-                changes = (
-                    status.partition("stdout:\n")[2].partition("\nstderr:")[0].strip()
-                )
-                if changes:
-                    code, output = self.run_command(["git", "add", "."], cwd=wt_path)
-                    if code != 0:
-                        log.log_error(f"Failed to stage feature worktree: {output}")
-                        self.state.update(
-                            worktree_failure_stage="stage", worktree_merge_error=output
-                        )
-                        return False
-                    code, output = self.run_command(
-                        ["git", "commit", "-m", "AI Auto-commit before merge"],
-                        cwd=wt_path,
-                    )
-                    if code != 0:
-                        log.log_error(f"Failed to commit feature worktree: {output}")
-                        self.state.update(
-                            worktree_failure_stage="commit", worktree_merge_error=output
-                        )
-                        return False
-
-                code, output = self.run_command(
-                    ["git", "merge", "ai-feature-branch"], cwd=self.workspace
-                )
-                if code != 0:
-                    log.log_error(
-                        f"Failed to merge feature branch due to conflict: {output}"
-                    )
-                    _, conflict_output = self.run_command(
-                        ["git", "diff", "--name-only", "--diff-filter=U"],
-                        cwd=self.workspace,
-                    )
-                    conflict_files = [
-                        line.strip()
-                        for line in conflict_output.partition("stdout:\n")[2]
-                        .partition("\nstderr:")[0]
-                        .splitlines()
-                        if line.strip()
-                    ]
-                    if not conflict_files:
-                        conflict_files = re.findall(r"Merge conflict in (.+)", output)
-                    self.state["worktree_conflict_files"] = conflict_files
-                    self.state["worktree_merge_error"] = output
-                    self.state["worktree_failure_stage"] = "merge"
-                    self.run_command(["git", "merge", "--abort"], cwd=self.workspace)
-                    self.save_state()
-                    log.log_warning(
-                        "Merge was aborted; the preserved feature worktree will be repaired by RD."
-                    )
-                    log.log_warning(
-                        "The 'ai-feature-branch' and your worktree are preserved."
-                    )
-                    return False
-                log.log_success(f"Successfully merged changes to {self.base_branch}!")
-
-        if discard:
-            try:
-                backup = self._backup_reset_worktree(wt_path)
-                current_listing = self._checked_git_output(
-                    ["worktree", "list", "--porcelain"], self.workspace
-                )
-                if not any(
-                    f"worktree {wt_path}" in record.splitlines()
-                    and "branch refs/heads/ai-feature-branch" in record.splitlines()
-                    for record in current_listing.split("\n\n")
-                ):
-                    raise RuntimeError(
-                        "Worktree ownership changed; nothing was removed."
-                    )
-            except (OSError, RuntimeError, tarfile.TarError) as error:
-                log.log_error(f"Reset backup failed; worktree preserved: {error}")
-                return False
-        log.log_info("Removing Git worktree...")
-        code, output = self.run_command(
-            [
-                "git",
-                "worktree",
-                "remove",
-                *(["--force"] if discard else []),
-                str(wt_path),
-            ],
-            cwd=self.workspace,
-        )
-        if code != 0:
-            log.log_error(f"Failed to remove git worktree: {output}")
-            return False
-        if discard:
-            expected_head = json.loads((backup / "manifest.json").read_text())["head"]
-            if (
-                self._checked_git_output(
-                    ["rev-parse", "refs/heads/ai-feature-branch"], self.workspace
-                ).strip()
-                != expected_head
-            ):
-                log.log_error(
-                    "Feature branch moved during reset; branch preserved with reset backup."
-                )
-                return False
-        code, output = self.run_command(
-            ["git", "branch", "-D" if discard else "-d", "ai-feature-branch"],
-            cwd=self.workspace,
-        )
-        if code != 0:
-            log.log_error(f"Failed to delete feature branch: {output}")
-            return False
-        return True
+    def cleanup_worktree(self, merge: bool = False, *, discard: bool = False) -> bool:
+        return worktree.cleanup_worktree(self, merge, discard=discard)
 
     def revision_task_id(self, prefix: str, start: int | None = None) -> str:
-        """Return f"{prefix}-{code_revisions}" (or `start` when given), or the next
-        free number, so a new revision task never reuses an earlier task's id or
-        its per-task counters."""
-        used = {str(task.get("id", "")) for task in self.state.get("tasks", [])}
-        for key in PER_TASK_STATE_KEYS:
-            used.update(str(k) for k in (self.state.get(key) or {}))
-        number = int(self.state.get("code_revisions", 0)) if start is None else start
-        while any(
-            i == f"{prefix}-{number}" or i.startswith(f"{prefix}-{number}-")
-            for i in used
-        ):
-            number += 1
-        return f"{prefix}-{number}"
+        return worktree.revision_task_id(self, prefix, start)
 
-    def queue_worktree_repair_task(self):
-        """Queues a scoped RD task for a failed final worktree merge."""
-        tasks = self.state.setdefault("tasks", [])
-        task_id = self.revision_task_id("FIX-MERGE", 1)
-        conflict_files = self.state.pop("worktree_conflict_files", [])
-        error = self.state.pop("worktree_merge_error", "Unknown Git merge failure.")
-        task = {
-            "id": task_id,
-            "description": f"Resolve the Git worktree merge failure before final cleanup:\n{error[:2000]}",
-            "target_files": conflict_files,
-            "output_contract": {
-                "format": "file_blocks",
-                "response_must_start_with": "[FILE_START:",
-                "allow_prose": False,
-            },
-            "status": "pending",
-            **self.fix_task_levels(),
-        }
-        tasks.append(task)
-        self.state["state"] = "IMPLEMENTING"
-        self.save_state()
-        with open(self.action_items_path, "w", encoding="utf-8") as f:
-            json.dump(tasks, f, indent=2)
-        return task
+    def queue_worktree_repair_task(self) -> dict[str, Any]:
+        return worktree.queue_worktree_repair_task(self)
 
-    # Sub-Agent Allocation Helpers
     def staffing(self, role: str) -> dict[str, int]:
-        limits = self.config.get("staffing_limits", {}).get(role, {})
-        selected = self.state.get("staffing", {}).get(role, {})
-
-        def bounded(level: str) -> int:
-            try:
-                return max(
-                    0, min(int(selected.get(level, 0)), int(limits.get(level, 0)))
-                )
-            except (TypeError, ValueError):
-                return 0
-
-        return {level: bounded(level) for level in ("senior", "middle", "junior")}
+        return workflow_control.staffing(self, role)
 
     def allocate_workers(
-        self, role: str, tasks: list[dict]
+        self, role: str, tasks: list[dict[str, Any]]
     ) -> tuple[list[tuple[str, str]], dict[str, str]]:
-        levels = ("senior", "middle", "junior")
-        level_key = f"{role}_level"
-        required = {
-            task.get(level_key, task.get("assignee_level", "senior")) for task in tasks
-        }
-        for level in required:
-            if level not in levels or not self.staffing(role)[level]:
-                raise ValueError(f"Manager staffing has no {role} {level} capacity")
-
-        workers = [
-            (f"{role}-{level}-{number}", level)
-            for level in levels
-            for number in range(1, self.staffing(role)[level] + 1)
-        ]
-        by_level = {
-            level: [worker for worker in workers if worker[1] == level]
-            for level in levels
-        }
-        next_worker = {level: 0 for level in levels}
-        assignments = {}
-        for task in tasks:
-            level = task.get(level_key, task.get("assignee_level", "senior"))
-            available = by_level.get(level)
-            if not available:
-                raise ValueError(f"No {role} {level} worker capacity is available")
-            assignments[task["id"]] = available[
-                next_worker.get(level, 0) % len(available)
-            ][0]
-            next_worker[level] = next_worker.get(level, 0) + 1
-
-        self.state.setdefault("worker_assignments", {})[role] = assignments
-        return workers, assignments
+        return workflow_control.allocate_workers(self, role, tasks)
 
     def fix_task_levels(self) -> dict[str, str]:
-        base_role = self.state.get("last_developer_role", "developer_senior")
-        role = self.state.get("developer_promotions", {}).get(base_role, base_role)
-        level = role.rsplit("_", 1)[-1]
-        limits = self.config.get("staffing_limits", {}).get("rd", {})
-        if int(limits.get(level, 0)):
-            staffing = self.state.setdefault("staffing", {}).setdefault("rd", {})
-            staffing[level] = max(1, int(staffing.get(level, 0)))
-        else:
-            level = base_role.rsplit("_", 1)[-1]
-        qa_level = self.state.get("last_qa_level", level)
-        return {
-            "rd_level": level,
-            "qa_level": (
-                qa_level if qa_level in {"junior", "middle", "senior"} else level
-            ),
-        }
+        return workflow_control.fix_task_levels(self)
 
     def consult_specialists(
         self,
@@ -2778,120 +714,39 @@ class AgentOrchestrator:
         *,
         failures: list[str] | None = None,
     ) -> str:
-        request = (
-            self.request_path.read_text(encoding="utf-8")
-            if self.request_path.exists()
-            else ""
+        return workflow_control.consult_specialists(
+            self, requirements, plan, context, roles, failures=failures
         )
-        scope = f"{request}\n{requirements}\n{plan}".lower()
-        if self.state.get("workflow_mode") != "research" and _is_readme_only_scope(
-            scope
-        ):
-            log.log_info("README-only task; skipping specialist consultation.")
-            return ""
-        reports = []
-        visual_context = "\n".join(
-            f"[IMAGE: {path}]" for path in self.state.get("visual_image_paths", [])
-        )
-        for specialist in self.state.get("specialists", []):
-            role = specialist.get("role")
-            if role not in SPECIALIST_ROLES or roles is not None and role not in roles:
-                continue
-            specialist_agent = getattr(self, role, None)
-            if specialist_agent:
-                try:
-                    focus = specialist.get("reason", "")
-                    specialist_context = "\n".join(
-                        part
-                        for part in (
-                            context,
-                            visual_context,
-                            f"Research focus: {focus}" if focus else "",
-                        )
-                        if part
-                    )
-                    report = specialist_agent.review(
-                        requirements, plan, specialist_context
-                    )
-                    reports.append(
-                        f"## {role.title()}{f' — {focus}' if focus else ''}\n{report}"
-                    )
-                    continue
-                except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-                    _specialist_failed(failures, role, e)
-                    continue
-            prompt = f"Review this project only for your specialty.\n\nRequirements:\n{requirements}\n\nPlan:\n{plan}\n\nAdditional Context:\n{context or 'None'}\n\nReturn concise risks, missing requirements, and concrete acceptance criteria."
-            try:
-                report = self.call_agent(
-                    role, prompt, f"You are the project's {role.title()} specialist."
-                )
-                reports.append(f"## {role.title()}\n{report}")
-            except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-                _specialist_failed(failures, role, e)
-        notes = "\n\n".join(reports)
-        if notes:
-            self.specialist_review_path.write_text(notes, encoding="utf-8")
-        return notes
 
     def ensure_visual_review_specialist(self) -> None:
-        if self.state.get("visual_image_paths") and not any(
-            item.get("role") == "uiux_visual_review"
-            for item in self.state.get("specialists", [])
-        ):
-            self.state.setdefault("specialists", []).append(
-                {"role": "uiux_visual_review", "reason": "Visual inputs provided"}
-            )
+        return workflow_control.ensure_visual_review_specialist(self)
 
-    # State Machine Delegation to Role Agents
-    def step_planning(self):
-        return self.manager.step_planning()
+    def step_planning(self) -> None:
+        self.manager.step_planning()
 
-    def step_developing_plan(self):
-        return self.developer.step_developing_plan()
+    def step_developing_plan(self) -> None:
+        self.developer.step_developing_plan()
 
-    def step_reviewing_plan(self):
-        return self.architect.step_reviewing_plan()
+    def step_reviewing_plan(self) -> None:
+        self.architect.step_reviewing_plan()
 
-    def step_implementing(self):
-        return self.developer.step_implementing()
+    def step_implementing(self) -> None:
+        self.developer.step_implementing()
 
-    def step_testing(self):
-        return self.qa.step_testing()
+    def step_testing(self) -> None:
+        self.qa.step_testing()
 
-    def step_reviewing_code(self):
-        return self.reviewer.step_reviewing_code()
+    def step_reviewing_code(self) -> None:
+        self.reviewer.step_reviewing_code()
 
-    def step_completed(self):
-        return self.manager.step_completed()
+    def step_completed(self) -> None:
+        self.manager.step_completed()
 
-    def step_waiting_for_delivery(self):
-        return self.manager.step_waiting_for_delivery()
+    def step_waiting_for_delivery(self) -> None:
+        self.manager.step_waiting_for_delivery()
 
-    def step_researching(self):
-        log.log_header("RESEARCHING (Sales / RA)")
-        requirements = self.requirements_path.read_text(encoding="utf-8")
-        request = self.request_path.read_text(encoding="utf-8")
-        failures: list[str] = []
-        reports = self.consult_specialists(
-            requirements, "Research-only workflow", failures=failures
-        )
-        if failures or not reports.strip():
-            raise RuntimeError(
-                "Research tracks did not all produce a report; "
-                "no research report was written: "
-                + ("; ".join(failures) or "no Sales/RA track returned a report")
-            )
-        prompt = f"""Write a human-readable research report in the same language as the request.\n\nRequest:\n{request}\n\nResearch reports:\n{reports}\n\nUse sections: Outcome, Findings, Risks and Caveats, Recommended Next Steps. State that legal conclusions require human legal review."""
-        report = self.assistant.call_agent(
-            "assistant",
-            prompt,
-            "You synthesize factual Sales and RA research for a human decision maker.",
-        )
-        self.human_report_path.write_text(report, encoding="utf-8")
-        self.meeting_memory_path.write_text(report, encoding="utf-8")
-        self.state["state"] = "COMPLETED"
-        self.save_state()
-        log.log_success(f"Research report saved to {self.human_report_path}")
+    def step_researching(self) -> None:
+        return workflow_control.step_researching(self)
 
     def parse_and_write_files(
         self,
@@ -2911,145 +766,20 @@ class AgentOrchestrator:
             validation_errors=validation_errors,
         )
 
-    # State Dispatching
     def _require_known_state(self) -> None:
-        from orchestrator.core.status import STAGE_LABELS
+        return workflow_control._require_known_state(self)
 
-        current = self.state.get("state")
-        if current not in STAGE_LABELS:
-            raise RuntimeError(
-                f"Unknown workflow state {current!r}; inspect {self.state_path} "
-                "or use reset to start over."
-            )
+    def _step_unlocked(self) -> bool:
+        return workflow_control._step_unlocked(self)
 
-    def _step_unlocked(self):
-        self.load_config_and_state()
-        if self.check_pause_at_step_boundary():
-            return False
-        current_state = self.state["state"]
-        log.log_info(f"Current state is: {current_state}")
-
-        if current_state == "PLANNING":
-            self.step_planning()
-        elif current_state == "DEVELOPING_PLAN":
-            self.step_developing_plan()
-        elif current_state == "REVIEWING_PLAN":
-            self.step_reviewing_plan()
-        elif current_state == "IMPLEMENTING":
-            self.step_implementing()
-        elif current_state == "TESTING":
-            self.step_testing()
-        elif current_state == "REVIEWING_CODE":
-            self.step_reviewing_code()
-        elif current_state == "WAITING_FOR_DELIVERY":
-            self.step_waiting_for_delivery()
-        elif current_state == "COMPLETED":
-            self.step_completed()
-        elif current_state == "RESEARCHING":
-            self.step_researching()
-        elif current_state == "WAITING_FOR_OWNER":
-            from orchestrator.core.status import next_actions
-
-            actions = next_actions(self.state)
-            choices = ", ".join(action["command"] for action in actions)
-            log.log_warning(
-                f"Currently waiting for owner review. Next actions: {choices}"
-            )
-        elif current_state == "FAILED":
-            log.log_error("Workflow failed. Please reset or start a new task.")
-        else:
-            self._require_known_state()
-        return True
-
-    def step(self):
-        with self.execution_lock():
-            try:
-                return self._step_unlocked()
-            except ModelCallCancelled:
-                self.check_pause_at_step_boundary()
-                return False
-            except LocalReviewRefused as error:
-                current = self.state.get("state", "PLANNING")
-                log.log_warning(str(error))
-                self.pause_for_human_review(
-                    "Orchestrator", str(error), current, current
-                )
-                return False
+    def step(self) -> bool:
+        return workflow_control.step(self)
 
     def _reload_after_step(self) -> bool:
-        """Reload after a finished step; never let a reload failure escape the run loop."""
-        try:
-            self.load_config_and_state()
-            return True
-        except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause or logged
-            current = self.state.get("state", "PLANNING")
-            if current in {"COMPLETED", "WAITING_FOR_OWNER", "FAILED"}:
-                # The step already stopped the run; keep its own record.
-                log.log_error(
-                    f"Could not reload workflow state: {log.describe_error(error)}"
-                )
-                return False
-            self.pause_for_human_review(
-                "Orchestrator", log.describe_error(error), current, current
-            )
-            return False
+        return workflow_control._reload_after_step(self)
 
-    def run_to_end(self):
-        from orchestrator.core import memory_retro
+    def run_to_end(self) -> None:
+        return workflow_control.run_to_end(self)
 
-        self.load_config_and_state()
-        self._require_known_state()
-        memory_retro.drain_if_due(self)
-        delivery = self.state.get("delivery", {})
-        if self.state.get("state") == "COMPLETED" and delivery.get("delivered"):
-            log.log_success("Project already delivered; nothing to continue.")
-            return
-        while self.state["state"] not in ["COMPLETED", "WAITING_FOR_OWNER", "FAILED"]:
-            if self.consume_pause_request():
-                return
-            if self.state["state"] == "WAITING_FOR_DELIVERY":
-                if self.state.get("delivery_confirmed"):
-                    return
-                try:
-                    self.step()
-                except DeliveryRepairQueued:
-                    continue
-                except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause
-                    failed_state = self.state.get("state", "PLANNING")
-                    self.pause_for_human_review(
-                        "Orchestrator",
-                        log.describe_error(error),
-                        failed_state,
-                        failed_state,
-                    )
-                    return
-                self._reload_after_step()
-                return
-            try:
-                self.step()
-            except Exception as error:  # noqa: BLE001 - surfaced as a human-review pause
-                failed_state = self.state.get("state", "PLANNING")
-                self.pause_for_human_review(
-                    "Orchestrator",
-                    log.describe_error(error),
-                    failed_state,
-                    failed_state,
-                )
-                return
-            if not self._reload_after_step():
-                return
-        if self.state["state"] == "COMPLETED":
-            self._finish_completed()
-
-    def _finish_completed(self):
-        if self.consume_pause_request():
-            return
-        try:
-            self.step()
-        except DeliveryRepairQueued:
-            raise
-        except Exception as error:  # noqa: BLE001 - re-raised for CLI/GUI with retry hint
-            raise RuntimeError(
-                f"Could not finish the completed run: {log.describe_error(error)}. "
-                "Fix the cause, then use `run` to retry."
-            ) from error
+    def _finish_completed(self) -> None:
+        return workflow_control._finish_completed(self)

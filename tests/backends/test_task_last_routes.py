@@ -7,12 +7,17 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator import main
-from orchestrator.core import backends, model_calls
+from orchestrator.backends import (
+    model_calls,
+    model_router,
+    ollama_client,
+    vendor_quota,
+)
+from orchestrator.cli import main
 from orchestrator.core import state as state_module
 from orchestrator.core.errors import DeveloperCallLimitReached
 from orchestrator.core.state import AgentOrchestrator
-from orchestrator.roles import developer
+from orchestrator.roles import task_planning
 
 MODELS = ["a", "b", "c", "d"]
 PROSE = "no file blocks here"
@@ -22,8 +27,8 @@ def _router(monkeypatch, models, ranked):
     """Fake Ollama discovery and router; returns both mocks."""
     discover = Mock(return_value=list(models))
     rank = Mock(return_value=list(ranked))
-    monkeypatch.setattr(backends, "ollama_auto_candidates", discover)
-    monkeypatch.setattr(backends, "route_ollama_model_with_router", rank)
+    monkeypatch.setattr(ollama_client, "ollama_auto_candidates", discover)
+    monkeypatch.setattr(model_router, "route_ollama_model_with_router", rank)
     return discover, rank
 
 
@@ -63,10 +68,33 @@ def test_approve_answer_does_not_depend_on_a_new_router_order(
     fresh.load_config_and_state()
     discover, rank = _router(monkeypatch, MODELS, new_order)
 
-    assert main.apply_approve(fresh) is False
-    assert fresh.state["state"] == "WAITING_FOR_OWNER"
+    # Option A (#84): untried Ollama candidates c, d remain available, so approve resumes
+    # without calling the router, and the next call prioritizes c, d ahead of failed a, b.
+    assert main.apply_approve(fresh) is True
+    assert fresh.state["state"] == "IMPLEMENTING"
     discover.assert_called_once_with(fresh, "developer_junior", force_refresh=True)
     rank.assert_not_called()
+
+    # Next call tries untried models c and d; once all four fail, approve refuses.
+    _router(monkeypatch, MODELS, MODELS)
+    monkeypatch.setitem(model_calls.ADAPTERS, "ollama", Mock(return_value=PROSE))
+    with pytest.raises(RuntimeError):
+        fresh.call_role_model_routes("developer_junior", "p")
+    assert fresh.state["task_last_routes"]["T1"]["routes"] == [
+        ["ollama", "c"],
+        ["ollama", "d"],
+    ]
+    fresh.state.update(
+        state="WAITING_FOR_OWNER",
+        human_review_source="Developer",
+        resume_state="IMPLEMENTING",
+        pass_state="IMPLEMENTING",
+    )
+    discover2, rank2 = _router(monkeypatch, MODELS, new_order)
+    assert main.apply_approve(fresh) is False
+    assert fresh.state["state"] == "WAITING_FOR_OWNER"
+    discover2.assert_called_once_with(fresh, "developer_junior", force_refresh=True)
+    rank2.assert_not_called()
 
 
 def test_approve_resumes_when_a_selected_route_was_not_contract_failed(
@@ -143,12 +171,14 @@ def test_reset_and_replan_drop_the_record(initialized_orchestrator, monkeypatch)
     ]
     assert "task_last_routes" in state_module.PER_TASK_STATE_KEYS
     replanned = dict(app.state)
-    developer._carry_over_task_state(
+    task_planning._carry_over_task_state(
         replanned, [{"id": "T1", "description": "new"}], json.dumps
     )
     assert "T1" not in replanned["task_last_routes"]
 
-    main._reset_run_fields(app)
+    from orchestrator.cli import run_lifecycle
+
+    run_lifecycle._reset_run_fields(app)
 
     assert "task_last_routes" not in app.state
 
@@ -172,7 +202,7 @@ def test_continue_uses_recorded_routes_without_calling_router(
     app.save_state()
     fresh = AgentOrchestrator(app.workspace)
     fresh.load_config_and_state()
-    discover, rank = _router(monkeypatch, MODELS, ["c", "d", "a", "b"])
+    discover, rank = _router(monkeypatch, ["a", "b"], ["b", "a"])
 
     assert main.apply_continue(fresh) is False
     assert fresh.state["state"] == "WAITING_FOR_OWNER"
@@ -253,7 +283,7 @@ def test_backend_override_does_not_invalidate_recorded_routes(
         pass_state="IMPLEMENTING",
         task_backend_overrides={"T1": "agy"},
     )
-    discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
+    discover, rank = _router(monkeypatch, ["a"], ["a"])
 
     assert main.apply_approve(app) is False
     discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
@@ -287,7 +317,7 @@ def test_second_developer_call_overwrites_last_routes_but_keeps_first_routes(
         resume_state="IMPLEMENTING",
         pass_state="IMPLEMENTING",
     )
-    discover, rank = _router(monkeypatch, MODELS, ["b", "a", "c", "d"])
+    discover, rank = _router(monkeypatch, ["a", "c", "d"], ["c", "d", "a"])
 
     assert main.apply_approve(app) is False
     discover.assert_called_once_with(app, "developer_junior", force_refresh=True)
@@ -389,7 +419,7 @@ def test_partial_backend_cooldown_filters_only_cooling_recorded_routes(
         pass_state="IMPLEMENTING",
         quota_exhausted_backends={cooling_backend: time.time() + 3600},
     )
-    discover, rank = _router(monkeypatch, MODELS, ["c", "d"])
+    discover, rank = _router(monkeypatch, ["a"], ["a"])
 
     assert main.apply_approve(app) is expected
     if cooling_backend == "ollama":
@@ -432,7 +462,7 @@ def test_replan_preserves_last_routes_for_unchanged_task(
         "routes": [["ollama", "c"]],
     }
     replanned = dict(app.state)
-    developer._carry_over_task_state(
+    task_planning._carry_over_task_state(
         replanned,
         [{"id": "T1", "description": "changed"}, dict(t2_task)],
         json.dumps,
@@ -708,7 +738,7 @@ def _pause_via_call_agent_with_empty_routes(app, monkeypatch, backend):
         tasks=[{"id": "T1", "rd_level": "junior", "revisions": 2}],
     )
     monkeypatch.setattr(AgentOrchestrator, "prepare_implementation", Mock())
-    monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+    monkeypatch.setattr(vendor_quota, "backend_available", Mock(return_value=True))
     monkeypatch.setattr(AgentOrchestrator, "record_implementation_approval", Mock())
     monkeypatch.setitem(model_calls.ADAPTERS, backend, Mock(return_value=PROSE))
     with pytest.raises(RuntimeError, match="All configured routes failed"):

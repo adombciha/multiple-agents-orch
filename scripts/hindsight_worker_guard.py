@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 helper_path = (
-    Path(__file__).resolve().parents[1] / "orchestrator/core/local_resources.py"
+    Path(__file__).resolve().parents[1] / "orchestrator/backends/local_resources.py"
 )
 helper_spec = importlib.util.spec_from_file_location("local_resources", helper_path)
 helper = importlib.util.module_from_spec(helper_spec)

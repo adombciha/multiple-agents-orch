@@ -1,3 +1,10 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
 [tool.ruff]
 target-version = "py312"
 
@@ -5,5 +12,5 @@ target-version = "py312"
 select = ["F", "I", "BLE"]
 
 [tool.ruff.lint.per-file-ignores]
-"test_*.py" = ["BLE001"]
+"tests/**/*.py" = ["BLE001"]
 "scripts/*.py" = ["BLE001"]

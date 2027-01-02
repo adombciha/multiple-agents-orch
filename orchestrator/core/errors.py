@@ -28,10 +28,6 @@ class ImplementationApprovalError(RuntimeError):
     """A writable operation lacks matching persisted owner approval evidence."""
 
 
-class LocalReviewRefused(RuntimeError):
-    """Only a local model could answer for a role configured to review in the cloud."""
-
-
 _QUOTED_TEXT = re.compile(r"\"[^\"\n]*\"|(?<!\w)'[^'\n]*'|`[^`\n]*`")
 _PATH_TEXT = re.compile(
     r"(?:[A-Za-z]:)?[\w.~-]*[\\/][\w.~\\/-]*|\b[\w-]+\.[A-Za-z][A-Za-z0-9]{0,4}\b"

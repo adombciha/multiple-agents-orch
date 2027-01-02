@@ -5,8 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import model_calls
-from orchestrator.core.backends import InputContextExceeded
+from orchestrator.backends import model_calls
+from orchestrator.backends.ollama_client import InputContextExceeded
 from orchestrator.core.errors import DeveloperCallLimitReached
 
 ROUTES = [["codex", "auto"], ["agy", "agy-m"]]

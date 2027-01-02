@@ -21,9 +21,10 @@ def _read(workspace, name):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_repo_root_is_absolute_and_holds_the_root_conftest():
+def test_repo_root_is_absolute_and_holds_tests_conftest():
     assert REPO_ROOT.is_absolute()
-    assert (REPO_ROOT / "conftest.py").is_file()
+    assert (REPO_ROOT / "tests" / "conftest.py").is_file()
+    assert not (REPO_ROOT / "conftest.py").exists()
     assert (REPO_ROOT / "tests").is_dir()
 
 
@@ -90,12 +91,15 @@ def test_initialized_orchestrator_fixture_still_works_under_tests_dir(
 
 
 def test_no_root_test_file_imports_conftest_or_locates_root_by_path_file():
+    assert sorted(REPO_ROOT.glob("test_*.py")) == []
     offenders = []
-    for path in sorted(REPO_ROOT.glob("test_*.py")):
+    for path in sorted((REPO_ROOT / "tests").rglob("test_*.py")):
+        if path.name == "test_helpers_contract.py":
+            continue
         text = path.read_text(encoding="utf-8")
         if OLD_IMPORT.search(text):
-            offenders.append(f"{path.name}: imports from conftest")
+            offenders.append(f"{path.relative_to(REPO_ROOT)}: imports from conftest")
         if OLD_ROOT.search(text):
-            offenders.append(f"{path.name}: uses the old root lookup")
+            offenders.append(f"{path.relative_to(REPO_ROOT)}: uses the old root lookup")
 
     assert offenders == []

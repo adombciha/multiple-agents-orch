@@ -7,6 +7,7 @@ import shlex
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 CONFIG_FILES = (
     "pytest.ini",
@@ -19,8 +20,8 @@ CONFIG_FILES = (
 )
 
 
-def xml_path(orchestrator) -> Path:
-    return orchestrator.ai_dir / "junit.xml"
+def xml_path(orchestrator: Any) -> Path:
+    return Path(orchestrator.ai_dir) / "junit.xml"
 
 
 def _mentions_junit(text: str) -> bool:
@@ -37,7 +38,7 @@ def _read_config(path: Path) -> str:
 
 def pytest_env(
     worktree: Path, test_command: str, environ: Mapping[str, str], xml: Path
-) -> dict | None:
+) -> dict[str, str] | None:
     """Env that makes pytest write xml, or None when the project already configures it."""
     if "pytest" not in test_command:
         return None
@@ -100,12 +101,33 @@ def failed_node_ids(path: Path) -> list[tuple[str, str]] | None:
     cases = read_cases(path)
     if cases is None:
         return None
-    failed = {}
+    failed: dict[str, str] = {}
     for case in cases:
         if case.find("failure") is not None or case.find("error") is not None:
             node_id, file = _node_id(case)
             failed.setdefault(node_id, file)
     return list(failed.items())
+
+
+def passed_node_ids(path: Path) -> list[tuple[str, str]] | None:
+    """(node_id, test_file) per passed test; None when there is no readable report."""
+    cases = read_cases(path)
+    if cases is None:
+        return None
+    not_passed: set[str] = set()
+    passed: dict[str, str] = {}
+    for case in cases:
+        node_id, file = _node_id(case)
+        if (
+            case.find("failure") is not None
+            or case.find("error") is not None
+            or case.find("skipped") is not None
+        ):
+            not_passed.add(node_id)
+            passed.pop(node_id, None)
+        elif node_id not in not_passed:
+            passed.setdefault(node_id, file)
+    return list(passed.items())
 
 
 def _is_ambiguous(workspace: Path, relative: Path) -> bool:

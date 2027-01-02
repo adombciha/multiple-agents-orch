@@ -38,7 +38,7 @@
 | 學到的記憶       | 提醒和專業經驗的合稱。                                                                                                                                                                                                   |
 | `ai_dir`         | 每個 workspace 加分支一個的工作目錄（`.ai-company-<workspace>-<branch>`），放 `state.json` 和報告。                                                                                                                      |
 | `target_files`   | Manager 計畫中每個任務要修改的檔案清單。                                                                                                                                                                                 |
-| 函式長度 ratchet | `test_function_length_ratchet.py`：`function_length_baseline.json` 列出的函式不能變長，其他函式不能超過 50 行。                                                                                                          |
+| 函式長度 ratchet | `tests/docs/test_function_length_ratchet.py`：`function_length_baseline.json` 列出的函式不能變長，其他函式不能超過 50 行。                                                                                               |
 
 ## The Problem
 
@@ -627,7 +627,7 @@
 ### 共同規則（每一步都適用）
 
 - **一步一個 PR**，依編號順序合併。每一步的 issue 寫明前置步驟；前置步驟的 issue 還沒關閉，就不要開始做。
-- **函式長度 ratchet**：`function_length_baseline.json` 裡的函式不能變長，新函式不能超過 50 行。下面列出要加程式的函式時，同時寫出要抽出去的程式段落，抽出之後函式長度不增加。抽出只搬移程式，不改行為。函式縮短後執行 `python3 test_function_length_ratchet.py --update`。
+- **函式長度 ratchet**：`function_length_baseline.json` 裡的函式不能變長，新函式不能超過 50 行。下面列出要加程式的函式時，同時寫出要抽出去的程式段落，抽出之後函式長度不增加。抽出只搬移程式，不改行為。函式縮短後執行 `python3 -m tests.docs.test_function_length_ratchet --update`。
 - **測試**：每一步的新測試都要在 master 上失敗，在這一步的 PR 上通過。測試檔放在 repo 根目錄，命名 `test_role_memory_<主題>.py`。
 - **brain.db 寫入失敗**不能讓工作流程失敗：寫 warning 後繼續（沿用 `brain._warn`）。
 - **lint**：新增的 `except Exception` 要加 `# noqa: BLE001` 和原因；拿掉某個檔案最後一個 `brain.` 呼叫時，要一起拿掉 `import brain`，否則 ruff 會報 F401。

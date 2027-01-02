@@ -4,70 +4,80 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType, TracebackType
+from typing import IO, Any
 
+fcntl: ModuleType | None
 try:
-    import fcntl
+    import fcntl as _fcntl
+
+    fcntl = _fcntl
 except ImportError:  # pragma: no cover - exercised on native Windows
     fcntl = None
 
 
 class RunLockBusy(RuntimeError):
 
-    def __init__(self, holder_info: dict):
+    def __init__(self, holder_info: dict[str, Any]) -> None:
         self.holder_info = holder_info
         super().__init__("Another orchestrator command is already running.")
 
 
 class RunLock:
 
-    def __init__(self, ai_dir: Path, command: str, lock_name: str = "run.lock"):
+    def __init__(self, ai_dir: Path, command: str, lock_name: str = "run.lock") -> None:
         self.path = ai_dir / lock_name
         self.command = command
-        self._file = None
-        self._fd = None
+        self._file: IO[str] | None = None
+        self._fd: int | None = None
         self._fallback = fcntl is None
 
-    def __enter__(self):
+    def __enter__(self) -> RunLock:
         self.acquire()
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.release()
 
-    def acquire(self):
+    def acquire(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        holder = {
+        holder: dict[str, Any] = {
             "pid": os.getpid(),
             "command": self.command,
             "started_at": datetime.now(timezone.utc).isoformat(),
         }
-        if not self._fallback:
-            self._file = self.path.open("a+", encoding="utf-8")
+        if not self._fallback and fcntl is not None:
+            handle = self.path.open("a+", encoding="utf-8")
+            self._file = handle
             try:
-                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                self._file.seek(0)
-                current = self._read_holder(self._file.read())
-                self._file.close()
+                handle.seek(0)
+                current = self._read_holder(handle.read())
+                handle.close()
                 self._file = None
                 raise RunLockBusy(current or {"command": "unknown"}) from error
-            self._file.seek(0)
-            self._file.truncate()
-            self._file.write(json.dumps(holder))
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(holder))
             # flock dies with the process; the holder text is diagnostic only, so no fsync.
-            self._file.flush()
+            handle.flush()
             return
 
         self._acquire_exclusive(holder)
 
-    def _acquire_exclusive(self, holder: dict):
+    def _acquire_exclusive(self, holder: dict[str, Any]) -> None:
         for attempt in range(2):
             try:
-                self._fd = os.open(
-                    self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
-                )
-                os.write(self._fd, json.dumps(holder).encode("utf-8"))
-                os.fsync(self._fd)
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                self._fd = fd
+                os.write(fd, json.dumps(holder).encode("utf-8"))
+                os.fsync(fd)
                 return
             except FileExistsError as error:
                 current = self.read_holder(self.path.parent)
@@ -78,9 +88,10 @@ class RunLock:
                 except FileNotFoundError:
                     pass
 
-    def release(self):
+    def release(self) -> None:
         if self._file is not None:
-            fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
             self._file.close()
             self._file = None
         if self._fd is not None:
@@ -91,7 +102,7 @@ class RunLock:
                 self._fd = None
 
     @staticmethod
-    def _read_holder(content: str) -> dict | None:
+    def _read_holder(content: str) -> dict[str, Any] | None:
         try:
             value = json.loads(content)
         except (TypeError, json.JSONDecodeError):
@@ -111,7 +122,7 @@ class RunLock:
         return True
 
     @classmethod
-    def read_holder(cls, ai_dir: Path) -> dict | None:
+    def read_holder(cls, ai_dir: Path) -> dict[str, Any] | None:
         path = ai_dir / "run.lock"
         if not path.exists():
             return None

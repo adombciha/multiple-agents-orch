@@ -4,23 +4,33 @@ import json
 import os
 import re
 import shlex
-import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from orchestrator.core import (
-    acceptance,
-    junit_report,
-    role_memory,
-    scoring,
-    verification,
-)
+from orchestrator.backends.local_resources import LocalResourceBusy
+from orchestrator.core import junit_report
 from orchestrator.core.config import DEFAULT_CONFIG
 from orchestrator.core.errors import ResponseContractError
-from orchestrator.core.local_resources import LocalResourceBusy
+from orchestrator.delivery import acceptance, verification
+from orchestrator.memory import role_memory
 from orchestrator.roles.base_agent import BaseAgent
+from orchestrator.roles.qa_report import (
+    QA_RESPONSE_SCHEMA,
+    qa_code_findings,
+    qa_verdict,
+    render_qa_json,
+    render_qa_reports,
+)
+from orchestrator.staff import scoring
+
+if TYPE_CHECKING:
+    from orchestrator.core.state import AgentOrchestrator
 
 
-def _extract_marker(qa_reports, marker: str) -> str | None:
+def _extract_marker(
+    qa_reports: Sequence[tuple[str, str, str]], marker: str
+) -> str | None:
     """Pull the value after a `MARKER:` line QA was told to add only when
     it applies. Weak local models don't reliably follow "only add this
     line if X" -- they often add it anyway with a "None"/"not needed"
@@ -83,212 +93,6 @@ def qa_environment_dependency(output: str) -> bool:
     return False
 
 
-QA_RESPONSE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "status": {"type": "string", "enum": ["PASSED", "FAILED"]},
-        "summary": {"type": "string", "minLength": 1},
-        "findings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {
-                        "type": "string",
-                        "enum": ["code", "process", "environment"],
-                    },
-                    **{
-                        key: {"type": "string"}
-                        for key in ("file", "requirement", "evidence", "fix")
-                    },
-                },
-                "required": ["kind", "file", "requirement", "evidence", "fix"],
-                "additionalProperties": False,
-            },
-        },
-        "dependency_install_needed": {"type": ["string", "null"]},
-        "test_command_suggestion": {"type": ["string", "null"]},
-    },
-    "required": [
-        "status",
-        "summary",
-        "findings",
-        "dependency_install_needed",
-        "test_command_suggestion",
-    ],
-    "additionalProperties": False,
-}
-
-
-def _clip_utf8_repr(text: str, max_bytes: int) -> str:
-    """Return repr(text) clipped to a prefix whose UTF-8 repr fits in max_bytes."""
-    text = text[:max_bytes]
-    if len(repr(text).encode("utf-8")) <= max_bytes:
-        return repr(text)
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if len(repr(text[:mid]).encode("utf-8")) <= max_bytes:
-            lo = mid
-        else:
-            hi = mid - 1
-    return repr(text[:lo])
-
-
-def _passed_conflict(data: dict) -> str | None:
-    """Describe why a PASSED verdict contradicts findings or a missing dependency."""
-    if data["status"] != "PASSED":
-        return None
-    findings = data["findings"]
-    dep = data["dependency_install_needed"]
-    if not findings and not dep:
-        return None
-    target_limit = 55 if (findings and dep) else 80
-    detail_limit = 55 if (findings and dep) else 120
-    parts = []
-    if findings:
-        first = findings[0]
-        target = _clip_utf8_repr(first["file"] or first["requirement"], target_limit)
-        fix = _clip_utf8_repr(first["fix"], detail_limit)
-        parts.append(
-            f"findings lists {len(findings)} finding(s), first: "
-            f"kind={first['kind']!r}, file={target}, fix={fix}"
-        )
-    if dep:
-        parts.append(
-            f"dependency_install_needed is {_clip_utf8_repr(dep, detail_limit)}"
-        )
-    return (
-        "status is PASSED but "
-        + "; ".join(parts)
-        + " — these cannot both hold: return FAILED keeping the grounded "
-        "findings/dependency, or PASSED with an empty findings array and null "
-        "dependency_install_needed"
-    )
-
-
-def render_qa_json(response: str) -> str:
-    """Validate structured output before rendering the existing report format."""
-    data = json.loads(response)
-    if not isinstance(data, dict) or set(data) != set(QA_RESPONSE_SCHEMA["required"]):
-        raise ValueError("QA JSON fields do not match the schema")
-    if (
-        data["status"] not in {"PASSED", "FAILED"}
-        or not isinstance(data["summary"], str)
-        or not data["summary"].strip()
-        or not isinstance(data["findings"], list)
-    ):
-        raise ValueError("Invalid QA status, summary or findings")
-    for item in data["findings"]:
-        if (
-            not isinstance(item, dict)
-            or set(item) != {"kind", "file", "requirement", "evidence", "fix"}
-            or not all(isinstance(value, str) for value in item.values())
-            or item["kind"] not in {"code", "process", "environment"}
-        ):
-            raise ValueError("Invalid QA finding")
-    for key in ("dependency_install_needed", "test_command_suggestion"):
-        if data[key] is not None and (
-            not isinstance(data[key], str) or not data[key].strip() or "\n" in data[key]
-        ):
-            raise ValueError("Invalid QA diagnostic field")
-    conflict = _passed_conflict(data)
-    if conflict:
-        raise ValueError(conflict)
-    report = f"QA_STATUS: {data['status']}\n" + " ".join(data["summary"].splitlines())
-    report += "\nQA_FINDINGS: " + json.dumps(data["findings"], ensure_ascii=False)
-    for key, marker in (
-        ("dependency_install_needed", "DEPENDENCY_INSTALL_NEEDED"),
-        ("test_command_suggestion", "TEST_COMMAND_SUGGESTION"),
-    ):
-        if data[key]:
-            report += f"\n{marker}: {data[key]}"
-    return report
-
-
-def qa_verdict(report: str) -> str | None:
-    if not isinstance(report, str):
-        return None
-    lines = [line.strip() for line in report.splitlines() if line.strip()]
-    if not lines or lines[0] not in {"QA_STATUS: PASSED", "QA_STATUS: FAILED"}:
-        return None
-    if any(line.startswith("QA_STATUS:") for line in lines[1:]):
-        return None
-    if lines[0].endswith("FAILED") and not any(
-        line
-        and not line.startswith(
-            ("DEPENDENCY_INSTALL_NEEDED:", "TEST_COMMAND_SUGGESTION:")
-        )
-        for line in lines[1:]
-    ):
-        return None
-    return lines[0].split(": ", 1)[1]
-
-
-def qa_code_findings(
-    report: str, targets: list[str], evidence: str, request: str
-) -> list[dict]:
-    """Only grounded, in-scope code findings may become Developer instructions."""
-    lines = [
-        line.strip()[len("QA_FINDINGS:") :].strip()
-        for line in report.splitlines()
-        if line.strip().startswith("QA_FINDINGS:")
-    ]
-    if len(lines) != 1:
-        return []
-    try:
-        findings = json.loads(lines[0])
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(findings, list):
-        return []
-    return [
-        item
-        for item in findings
-        if isinstance(item, dict)
-        and item.get("kind") == "code"
-        and item.get("file") in targets
-        and all(
-            isinstance(item.get(key), str) and item[key].strip()
-            for key in ("evidence", "requirement", "fix")
-        )
-        and item["evidence"] in evidence
-        and item["requirement"] in request
-    ]
-
-
-def qa_contract_diagnostic(
-    orchestrator, role, backend, model, attempt, error, response
-):
-    """Keep rejected provider output private and separate from the final QA report."""
-    try:
-        directory = orchestrator.ai_dir / "diagnostics"
-        directory.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            prefix="qa-contract-",
-            suffix=".json",
-            dir=directory,
-            delete=False,
-        ) as diagnostic:
-            json.dump(
-                {
-                    "role": role,
-                    "backend": backend,
-                    "model": model,
-                    "attempt": attempt,
-                    "error": error,
-                    "response": response,
-                },
-                diagnostic,
-                ensure_ascii=False,
-            )
-            return f"{error}; diagnostic: {diagnostic.name}"
-    except OSError as failure:
-        return f"{error}; could not save QA diagnostic: {failure}"
-
-
 def qa_excerpt(text: str, limit: int) -> str:
     """Bound UTF-8 evidence without rewriting quoted source text."""
     encoded = text.encode("utf-8")
@@ -324,38 +128,39 @@ def qa_test_excerpt(output: str) -> str:
     )
 
 
-def qa_git_evidence(orchestrator, target_files: list[str]) -> str | None:
+def qa_git_evidence(
+    orchestrator: AgentOrchestrator, target_files: list[str]
+) -> str | None:
     """Task diff since the shared baseline plus untracked target files; None after pausing when Git evidence fails."""
-    workspace = orchestrator.agent_workspace()
+    from orchestrator.delivery import delivery
+
     try:
-        baseline = orchestrator._checked_git_output(
-            ["merge-base", "HEAD", orchestrator.base_branch], workspace
-        ).strip()
-        if not baseline:
-            raise RuntimeError("Git returned an empty shared baseline")
-        git_diff = orchestrator._checked_git_output(["diff", baseline], workspace)
-        status = orchestrator._checked_git_output(
-            ["status", "--short", "--untracked-files=all", "--", *target_files],
-            workspace,
+        evidence = delivery.collect_diff_evidence(
+            orchestrator,
+            include_diff=True,
+            include_status=True,
+            status_paths=target_files,
+            include_untracked_diffs=True,
         )
-        untracked = orchestrator.reviewer._untracked_diffs(status)
     except RuntimeError as error:
         orchestrator.pause_for_human_review(
             "Orchestrator", f"Git QA evidence failed: {error}", "TESTING", "TESTING"
         )
         return None
-    return "\n".join([git_diff, *untracked])
+    return "\n".join([evidence["diff"], *evidence["untracked_diffs"]])
 
 
-def _penalize_developer(orchestrator, rd_level: str) -> None:
+def _penalize_developer(orchestrator: AgentOrchestrator, rd_level: str) -> None:
     """Charge a failed verification to the backend that delivered the code."""
     role = f"developer_{rd_level}"
     backend = orchestrator.delivered_backend(role, orchestrator.get_backend(role))
     scoring.record_worker_event(orchestrator, "rd", rd_level, backend, role, -0.5)
 
 
-def _record_junit_events(orchestrator, output: str, xml: Path) -> None:
-    """One test_failed event per failed node ID, then how the report went."""
+def _record_junit_events(
+    orchestrator: AgentOrchestrator, output: str, xml: Path
+) -> None:
+    """One test_failed event per failed node ID, passed tracked lesson IDs, then status."""
     status = "environment"
     if not qa_environment_dependency(output):
         failed = junit_report.failed_node_ids(xml)
@@ -368,6 +173,18 @@ def _record_junit_events(orchestrator, output: str, xml: Path) -> None:
                 key=node_id,
                 files=(test_file,) if test_file else (),
             )
+        if status == "ok":
+            tracked = role_memory.tracked_test_lesson_keys(orchestrator)
+            if tracked:
+                for node_id, test_file in junit_report.passed_node_ids(xml) or []:
+                    if node_id in tracked:
+                        role_memory.record_event(
+                            orchestrator,
+                            "developer",
+                            "test_passed",
+                            key=node_id,
+                            files=(test_file,) if test_file else (),
+                        )
     role_memory.record_event(orchestrator, "developer", "junit_status", detail=status)
 
 
@@ -392,7 +209,9 @@ def _uses_default_test_command(test_cmd: str) -> bool:
     )
 
 
-def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
+def _run_test_command(
+    orchestrator: AgentOrchestrator, before: object
+) -> tuple[str, int, str]:
     """Run the configured test command; returns (command, exit code, output)."""
     from orchestrator.core.log import log_info
 
@@ -427,31 +246,13 @@ def _run_test_command(orchestrator, before) -> tuple[str, int, str]:
     return test_cmd, code, note + output
 
 
-def render_qa_reports(qa_reports, sources) -> str:
-    """Join worker sections; end each with who answered, when one was recorded."""
-    sections = []
-    for worker_id, level, report in qa_reports:
-        section = f"## {worker_id} ({level})\n{report}"
-        source = sources.get(worker_id)
-        if source:
-            answered = "/".join(
-                part for part in (source["backend"], source["model"]) if part
-            )
-            section += (
-                f"\nAnswered by: {answered} "
-                f"(configured route: {source['configured_route']})"
-            )
-        sections.append(section)
-    return "\n\n".join(sections)
-
-
 class QAAgent(BaseAgent):
 
-    def __init__(self, orchestrator):
+    def __init__(self, orchestrator: AgentOrchestrator) -> None:
         super().__init__(orchestrator)
-        self.qa_sources: dict[str, dict] = {}
+        self.qa_sources: dict[str, dict[str, Any]] = {}
 
-    def _render_and_record(self, qa_reports) -> str:
+    def _render_and_record(self, qa_reports: Sequence[tuple[str, str, str]]) -> str:
         """Persist each worker's verdict and who gave it, then render the report."""
         self.orchestrator.state["qa_verdicts"] = [
             {
@@ -464,11 +265,19 @@ class QAAgent(BaseAgent):
         ]
         return render_qa_reports(qa_reports, self.qa_sources)
 
-    def _call_qa_model(self, worker_id, level, prompt, system_prompt, validator):
+    def _call_qa_model(
+        self,
+        worker_id: str,
+        level: str,
+        prompt: str,
+        system_prompt: str,
+        validator: Callable[[str], bool],
+    ) -> tuple[str | None, RuntimeError | None]:
         """Return (report, None); (None, error) when routes are exhausted;
         (None, None) after pausing for a busy local resource."""
         self.qa_sources.pop(worker_id, None)
         self.orchestrator._last_delivery = None
+        self.orchestrator._last_route_meta = None
         try:
             report = self.call_agent(
                 f"qa_{level}",
@@ -482,21 +291,24 @@ class QAAgent(BaseAgent):
                 self.qa_sources[worker_id] = source
             return report, None
         except LocalResourceBusy as error:
+            from orchestrator.core.status import OwnerPauseKind
+
             self.orchestrator.pause_for_human_review(
                 "QA_RESPONSE",
                 f"Local inference resource busy: {error}. "
                 "The pending local inference request was not sent; retry TESTING when the local resource is available.",
                 "TESTING",
                 "TESTING",
-                decision_kind="resume",
+                decision_kind=OwnerPauseKind.RESUME,
             )
             return None, None
         except RuntimeError as error:
             self.orchestrator._last_delivery = None
+            self.orchestrator._last_route_meta = None
             return None, error
 
-    def step_testing(self):
-        from orchestrator.core.log import log_header, log_info, log_success, log_warning
+    def step_testing(self) -> None:
+        from orchestrator.core.log import log_header, log_success, log_warning
 
         log_header("5. TESTING & VERIFICATION (QA Agent)")
         self.orchestrator.state.pop("qa_verdicts", None)
@@ -572,9 +384,10 @@ class QAAgent(BaseAgent):
         if docs_only:
             git_diff = "\n\n".join(document_contents)
         elif self.orchestrator.has_git:
-            git_diff = qa_git_evidence(self.orchestrator, target_files)
-            if git_diff is None:
+            git_evidence = qa_git_evidence(self.orchestrator, target_files)
+            if git_evidence is None:
                 return
+            git_diff = git_evidence
         else:
             git_diff = "No git repository, changes are directly in workspace."
 
@@ -643,7 +456,9 @@ class QAAgent(BaseAgent):
                 else "You are a Junior Quality Assurance Engineer. Verify routine task behavior and obvious regressions; flag design risks for senior QA."
             )
 
-            def valid_report(value, worker_id=worker_id, level=level):
+            def valid_report(
+                value: str, worker_id: str = worker_id, level: str = level
+            ) -> bool:
                 verdict = qa_verdict(value)
                 return verdict is not None and (
                     verdict != "FAILED"
@@ -661,7 +476,7 @@ class QAAgent(BaseAgent):
                     )
                 )
 
-            def valid_json(value):
+            def valid_json(value: str) -> bool:
                 try:
                     rendered = render_qa_json(value)
                 except (TypeError, ValueError) as error:
@@ -757,6 +572,8 @@ class QAAgent(BaseAgent):
             )
             dependency_install_needed = None
         if dependency_install_needed:
+            from orchestrator.core.status import OwnerPauseKind
+
             log_warning(
                 f"[!] QA reports a missing environment dependency, not a code issue. Pausing for human review: {dependency_install_needed}"
             )
@@ -765,11 +582,11 @@ class QAAgent(BaseAgent):
                 f"QA reports that test failures/skips are caused by a missing environment dependency, not a code bug. A human needs to install it, then approve to re-run TESTING.\n\nRun this:\n```bash\n{dependency_install_needed}\n```\n\nQA report:\n{qa_report[:2000]}",
                 "TESTING",
                 "TESTING",
-                decision_kind="retry_testing",
+                decision_kind=OwnerPauseKind.RETRY_TESTING,
             )
             return
 
-        def passed(report):
+        def passed(report: str) -> bool:
             return qa_verdict(report) == "PASSED"
 
         qa_weights = self.orchestrator.config.get("worker_weights", {}).get("qa", {})
@@ -806,37 +623,23 @@ class QAAgent(BaseAgent):
             self.orchestrator.state["qa_dissenting_levels"] = sorted(
                 {level for _, level, report in qa_reports if not passed(report)}
             )
-            self.orchestrator.escalate_developer_backend()
-            for rd_level in {
-                t.get("rd_level") for t in tasks if t.get("status") == "completed"
-            } - {None}:
-                _penalize_developer(self.orchestrator, rd_level)
-            max_rev = self.orchestrator.config.get("max_revisions", 2)
-            if self.orchestrator.state["code_revisions"] < max_rev:
-                self.orchestrator.state["code_revisions"] += 1
-                self.orchestrator.state["state"] = "IMPLEMENTING"
-                fix_task_id = self.orchestrator.revision_task_id("FIX-QA")
-                self.orchestrator.state["tasks"].append(
-                    {
-                        "id": fix_task_id,
-                        "description": f"Fix QA verification issues.\nTest exit code: {code}\nTest output:\n{test_excerpt}\n{repair_feedback}",
-                        "target_files": self.orchestrator.relevant_target_files(
-                            f"{output}\n{repair_feedback}", primary=output
-                        ),
-                        "output_contract": {
-                            "format": "file_blocks",
-                            "response_must_start_with": "[FILE_START:",
-                            "allow_prose": False,
-                        },
-                        "status": "pending",
-                        **self.orchestrator.fix_task_levels(),
-                    }
-                )
-                self.orchestrator.save_state()
-                log_info(
-                    f"Revising code based on QA report (Revision {self.orchestrator.state['code_revisions']}/{max_rev})..."
-                )
-            else:
-                self.orchestrator.escalate_to_replan_or_pause(
-                    "QA", repair_feedback, "IMPLEMENTING", "REVIEWING_CODE"
-                )
+            completed_rd_levels: set[str] = {
+                str(rd_level)
+                for t in tasks
+                if t.get("status") == "completed"
+                and (rd_level := t.get("rd_level")) is not None
+            }
+            self.orchestrator.request_revision(
+                source="QA",
+                feedback=repair_feedback,
+                description=f"Fix QA verification issues.\nTest exit code: {code}\nTest output:\n{test_excerpt}\n{repair_feedback}",
+                prefix="FIX-QA",
+                target_files=self.orchestrator.relevant_target_files(
+                    f"{output}\n{repair_feedback}", primary=output
+                ),
+                resume_state="IMPLEMENTING",
+                pass_state="REVIEWING_CODE",
+                escalate_backend=True,
+                penalty_levels=completed_rd_levels,
+                log_label="code based on QA report",
+            )

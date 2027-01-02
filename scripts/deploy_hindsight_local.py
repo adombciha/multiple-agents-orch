@@ -140,7 +140,7 @@ def replacement_payload(original, source, resource_dir):
     for relative in (
         "scripts/hindsight_local_entrypoint.py",
         "scripts/hindsight_worker_guard.py",
-        "orchestrator/core/local_resources.py",
+        "orchestrator/backends/local_resources.py",
     ):
         path = source / relative
         if not path.is_file():

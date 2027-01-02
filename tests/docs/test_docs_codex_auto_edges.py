@@ -9,8 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, cloud_routing
-from orchestrator.core.cloud_routing import ModelDiscoveryError
+from orchestrator.backends import backends, cloud_routing, model_router
+from orchestrator.backends.cloud_routing import ModelDiscoveryError
 from orchestrator.core.config import DEFAULT_CONFIG
 from tests.helpers.paths import REPO_ROOT
 from verify_alignment import READMES
@@ -168,7 +168,7 @@ def test_select_codex_model_filters_unsupported_efforts_before_router_and_single
         router_calls.append(list(candidates))
         return ["gpt-6.1-sol"] if len(router_calls) == 1 else None
 
-    monkeypatch.setattr(backends, "route_ollama_model_with_router", fake_router)
+    monkeypatch.setattr(model_router, "route_ollama_model_with_router", fake_router)
     model, effort = cloud_routing.select_codex_model(app, "reviewer", "review code")
     assert (model, effort) == ("gpt-6.1-sol", "low")
     assert router_calls == [["gpt-6.1-sol"]]
@@ -208,7 +208,7 @@ def test_select_codex_model_falls_back_when_router_returns_only_invalid_choices(
         call_count += 1
         return ["gpt-6-astra", "unknown"] if call_count == 1 else ["xhigh", "invalid"]
 
-    monkeypatch.setattr(backends, "route_ollama_model_with_router", bad_router)
+    monkeypatch.setattr(model_router, "route_ollama_model_with_router", bad_router)
 
     model, effort = cloud_routing.select_codex_model(app, "reviewer", "review code")
     assert model == "gpt-6.1-sol"
@@ -228,7 +228,7 @@ def test_call_codex_auto_omits_effort_when_model_has_no_allowed_supported_levels
         lambda: _make_catalog(["xhigh"], default_level="xhigh"),
     )
     monkeypatch.setattr(
-        backends, "route_ollama_model_with_router", lambda *args, **kwargs: None
+        model_router, "route_ollama_model_with_router", lambda *args, **kwargs: None
     )
     run_cli_mock = Mock(
         return_value=SimpleNamespace(returncode=0, stdout="ok", stderr="")
@@ -324,7 +324,7 @@ def test_parse_codex_catalog_drops_hidden_or_non_api_entries_before_selection(
         seen_candidates.append(list(candidates))
         return None
 
-    monkeypatch.setattr(backends, "route_ollama_model_with_router", capture_router)
+    monkeypatch.setattr(model_router, "route_ollama_model_with_router", capture_router)
 
     model, effort = cloud_routing.select_codex_model(app, "reviewer", "task")
     assert (model, effort) == ("gpt-6-api-only-sol", "medium")

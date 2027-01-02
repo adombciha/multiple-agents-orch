@@ -5,7 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import model_calls, state
+from orchestrator.backends import model_calls
+from orchestrator.core import state
 
 MOVED_FROM_STATE = (
     "_QUOTED_TEXT",

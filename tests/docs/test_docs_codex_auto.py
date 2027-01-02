@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, cloud_routing
-from orchestrator.core.cloud_routing import ModelDiscoveryError
+from orchestrator.backends import backends, cloud_routing, model_router
+from orchestrator.backends.cloud_routing import ModelDiscoveryError
 from orchestrator.core.config import DEFAULT_CONFIG
 from tests.helpers.paths import REPO_ROOT
 from verify_alignment import READMES, check_readmes
@@ -188,7 +188,7 @@ def test_codex_auto_effort_precedence_matches_documentation(
             return ["gpt-6.1-sol"]
         return router_efforts
 
-    monkeypatch.setattr(backends, "route_ollama_model_with_router", fake_router)
+    monkeypatch.setattr(model_router, "route_ollama_model_with_router", fake_router)
 
     model, effort = cloud_routing.select_codex_model(app, "reviewer", "review code")
 

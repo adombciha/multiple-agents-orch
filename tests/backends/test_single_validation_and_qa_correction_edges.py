@@ -5,12 +5,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from orchestrator.core import backends, model_calls
+from orchestrator.backends import backends, model_calls, ollama_client, vendor_quota
+from orchestrator.backends.local_resources import LocalResourceBusy
 from orchestrator.core.errors import ResponseContractError
-from orchestrator.core.local_resources import LocalResourceBusy
 from orchestrator.roles import reviewer as reviewer_mod
 from orchestrator.roles.manager import SALES_SELECTION_SCHEMA, _require_report
-from orchestrator.roles.qa import QA_RESPONSE_SCHEMA
+from orchestrator.roles.qa_report import QA_RESPONSE_SCHEMA
 
 UNGROUNDED_FAILURE_JSON = json.dumps(
     {
@@ -36,9 +36,9 @@ def _configure_routes(app, monkeypatch, role, routes, available=None):
     app.config["ollama_router_enabled"] = False
     app.config["role_model_routes"][role] = [list(route) for route in routes]
     if available is None:
-        monkeypatch.setattr(backends, "backend_available", Mock(return_value=True))
+        monkeypatch.setattr(vendor_quota, "backend_available", Mock(return_value=True))
     else:
-        monkeypatch.setattr(backends, "backend_available", available)
+        monkeypatch.setattr(vendor_quota, "backend_available", available)
 
 
 def _two_senior_workers(app, monkeypatch):
@@ -119,7 +119,7 @@ def test_contract_failure_with_context_exceeded_raises_plain_runtime_error(
     app = initialized_orchestrator
     _configure_routes(app, monkeypatch, "manager", [["codex", "m1"], ["agy", "m2"]])
     codex = Mock(return_value="   ")
-    agy = Mock(side_effect=backends.InputContextExceeded("prompt too long"))
+    agy = Mock(side_effect=ollama_client.InputContextExceeded("prompt too long"))
     monkeypatch.setitem(model_calls.ADAPTERS, "codex", codex)
     monkeypatch.setitem(model_calls.ADAPTERS, "agy", agy)
 
@@ -129,7 +129,7 @@ def test_contract_failure_with_context_exceeded_raises_plain_runtime_error(
         )
 
     assert not isinstance(raised.value, ResponseContractError)
-    assert not isinstance(raised.value, backends.InputContextExceeded)
+    assert not isinstance(raised.value, ollama_client.InputContextExceeded)
 
 
 def test_call_manager_without_schema_validates_once_per_route_across_fallback(
@@ -260,6 +260,9 @@ def test_qa_correction_transport_failure_marks_route_failed_and_uses_fallback_so
         "backend": "agy",
         "model": "agy-m",
         "configured_route": "codex/auto",
+        "route_index": 1,
+        "attempts": 3,
+        "fallback": True,
     }
     report = qa_app.qa_report_path.read_text(encoding="utf-8")
     assert "Answered by: agy/agy-m (configured route: codex/auto)" in report
