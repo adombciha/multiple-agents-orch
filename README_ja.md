@@ -16,7 +16,7 @@ python3 -m venv .venv
 .venv/bin/python orchestrator.py --help
 ```
 
-任意で、同梱の agy plugin を `agy plugin install <repo>/plugins/multi-agents-guard` でインストールできます（`python3` が `PATH` 上にある必要があります）。orchestrator の呼び出し中、agy のコマンドおよびファイル書き込みツールを拒否し、その理由をモデルに伝えます。いずれかのロールが `agy` を使う場合、`python3 orchestrator.py doctor` は plugin の欠落を報告します。詳細は `plugins/multi-agents-guard/README.md` を参照してください。
+任意で、同梱の agy plugin を `agy plugin install <repo>/plugins/multi-agents-guard` でインストールできます（`python3` が `PATH` 上にある必要があります）。orchestrator の呼び出し中、agy のコマンドおよびファイル書き込みツールを拒否し、その理由をモデルに伝えます。いずれかのロールが `agy` を使う場合、`python3 orchestrator.py doctor` は plugin の欠落を報告します。詳細は `plugins/multi-agents-guard/README.md` を参照してください。`plan` または構造化 JSON の `agy` 呼び出しが sandbox によるツール拒否後に終了コード 0 の `SUCCESS` で空の最終応答を返した場合、orchestrator は同じルートとモデルでツール使用不可を明示して 1 回だけ再試行し、それでも空の場合のみ厳格な契約失敗とします。
 
 ## ワークフローとファイル
 

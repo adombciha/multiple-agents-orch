@@ -20,7 +20,7 @@ python3 -m venv .venv
 
 要執行 AI workflow，請安裝並登入選定的 CLI backend（`codex` 或 `agy`），或為 `ollama` role 執行 Ollama 服務。只有在 Git worktree 隔離不可用或不需要時，才將 `use_worktree` 設為 `false`。
 
-可選擇使用 `agy plugin install <repo>/plugins/multi-agents-guard` 安裝隨附的 agy plugin（需要 `python3` 位於 `PATH` 上）。在 orchestrator 呼叫期間，它會拒絕 agy 的命令與檔案寫入工具，並告知模型原因；任一角色使用 `agy` 時，`python3 orchestrator.py doctor` 會回報缺少的 plugin。詳見 `plugins/multi-agents-guard/README.md`。
+可選擇使用 `agy plugin install <repo>/plugins/multi-agents-guard` 安裝隨附的 agy plugin（需要 `python3` 位於 `PATH` 上）。在 orchestrator 呼叫期間，它會拒絕 agy 的命令與檔案寫入工具，並告知模型原因；任一角色使用 `agy` 時，`python3 orchestrator.py doctor` 會回報缺少的 plugin。詳見 `plugins/multi-agents-guard/README.md`。若 `plan` 或結構化 JSON 的 `agy` 呼叫在 sandbox 拒絕工具後仍以結束碼 0 回傳 `SUCCESS` 空白最終回覆，orchestrator 會在同一路由與同一模型重試一次並明確提醒不可呼叫工具，若仍為空才判定為嚴格契約失敗。
 
 ## Workflow 與檔案
 

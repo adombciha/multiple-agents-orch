@@ -2,6 +2,7 @@
   "strict_modules": [
     "orchestrator/__init__.py",
     "orchestrator/backends/__init__.py",
+    "orchestrator/backends/agy_retry.py",
     "orchestrator/backends/backends.py",
     "orchestrator/backends/cloud_routing.py",
     "orchestrator/backends/gpt.py",

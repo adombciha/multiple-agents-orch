@@ -227,6 +227,18 @@ def call_agent_ollama_fallback(
     )
 
 
+def _backend_attempts(self: AgentOrchestrator, backend: str) -> int:
+    if backend == "ollama":
+        raw = getattr(self, "_ollama_chat_attempts", 1)
+    elif backend == "agy":
+        raw = getattr(self, "_agy_call_attempts", 1)
+    else:
+        return 1
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 1
+    return max(1, raw)
+
+
 def _record_usage(
     self: AgentOrchestrator,
     role: str,
@@ -244,11 +256,7 @@ def _record_usage(
     from orchestrator.memory import training_log
 
     model = self._actual_model(backend, model)
-    attempts = (
-        max(1, int(getattr(self, "_ollama_chat_attempts", 1) or 1))
-        if backend == "ollama"
-        else 1
-    )
+    attempts = _backend_attempts(self, backend)
     telemetry.record_call(
         self,
         role=role,
@@ -293,6 +301,8 @@ def _call_with_usage(
     started = time.monotonic()
     if backend == "ollama":
         self._ollama_chat_attempts = 0
+    if backend == "agy":
+        self._agy_call_attempts = 0
     if backend in {"codex", "agy"}:
         self._resolved_cloud_model = None
     record = (role, backend, model, prompt, system_prompt)
@@ -328,6 +338,7 @@ def _start_agent_call(self: AgentOrchestrator, role: str) -> str:
     self.state.get("review_verdicts", {}).pop(role, None)
     self._last_delivery = None
     self._last_route_meta = None
+    self._agy_call_attempts = 0
     return self.get_backend(role)
 
 
