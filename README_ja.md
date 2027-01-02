@@ -70,6 +70,7 @@ agy models
 - **任意の Gemini ルーター**：`config.json` で `"router_backend": "gemini"` を設定すると、同じ簡潔なリクエスト（role、タスク要約、候補モデルの説明）をローカルルーターではなく Google の Decisions API に送信します（`gemini_router_model`、既定値 `gemini-decision-1`）。API key は環境変数 `GEMINI_API_KEY` からのみ読み取ります。無料枠のデータは Google の製品改善に使われるため、有料枠の key を使用し、AI Studio で予算の上限またはアラートを設定してください。key がない場合、ルーターは警告を 1 回だけ記録し、固定順序を使用します。worker のサブプロセスは環境変数を引き継ぐため、key を参照できます。インストール済みモデルの検出には引き続き Ollama endpoint を使用し、モデルが見つからない場合はルーティングを行いません。
 - **クラウド優先レビューと記録付きローカルフォールバック**：`architect` または `reviewer` の最初に設定された backend が `ollama` 以外の場合、ルーターがローカルモデルを先頭に順位付けしてもクラウドルートが優先されます。すべてのクラウドルートが失敗またはクォータ冷却中の場合は設定済みの Ollama ルートにフォールバックし、`{backend, model, route_index, attempts, fallback}` を状態・スナップショット・レポートに記録して GUI に目立つ警告を表示します。厳格な JSON 契約失敗は引き続きフォールバックせず停止します。
 - **実行時のクラウド選択**：D3 はタスクごとに設定済み backend も順位付けします（`fixed_route_order` に列挙されたロールを除く）。Codex `auto` の候補モデルと推論強度は `codex debug models`、AGY `auto:*` の候補は `agy models` から取得します。ルーターに送るのは短いタスク要約のみです。明示指定モデルは固定します。評価に失敗した場合は従来の route 順序とフォールバック選択（Codex `auto` は最初の許可モデルと `reasoning_effort`／モデル既定値、AGY `auto:*` はセレクターのフォールバック effort）を維持しますが、カタログ検出に失敗したか許可モデルが空の場合は暗黙の CLI デフォルトへは戻らずその route を失敗させます。
+- **ローカル context 予算の保護**：Ollama 優先の専門家と Developer では、`ollama_num_ctx` の目標予算を超える入力に対して大きな複数ファイルタスクを事前分割し、タスク説明や対象ファイルを切り詰めずに参照専用ブロック・承認ベースライン一覧・役割優先の diff のみを圧縮します。それでも収まらないローカルルートは推論前にスキップし、未圧縮の prompt をフォールバックや昇格先に渡したうえで最終レポートの Context Reassignments に記録します（小さい入力とクラウド優先ロールは変更なし）。
 
 ## 自動 review と human review
 

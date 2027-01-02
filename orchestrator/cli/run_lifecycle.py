@@ -90,6 +90,7 @@ RESET_DROPPED_STATE_KEYS = (
     "changelog_written",
     "test_run",
     "reviewed_files",
+    "context_reassignments",
 )
 
 

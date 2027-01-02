@@ -498,6 +498,49 @@ def fix_task_levels(self: AgentOrchestrator) -> dict[str, str]:
     }
 
 
+def _run_specialist(
+    self: AgentOrchestrator,
+    specialist: dict[str, Any],
+    requirements: str,
+    plan: str,
+    context: str,
+    visual_context: str,
+    failures: list[str] | None,
+) -> str | None:
+    from orchestrator.backends import context_budget
+
+    role = str(specialist.get("role", ""))
+    specialist_agent = getattr(self, role, None)
+    try:
+        if specialist_agent:
+            focus = specialist.get("reason", "")
+            raw_context = "\n".join(
+                part
+                for part in (
+                    context,
+                    visual_context,
+                    f"Research focus: {focus}" if focus else "",
+                )
+                if part
+            )
+            sys_prompt = str(getattr(specialist_agent, "system_prompt", ""))
+            req_in, plan_in, ctx_in = context_budget.compact_specialist_inputs(
+                self, role, requirements, plan, raw_context, system_prompt=sys_prompt
+            )
+            report = specialist_agent.review(req_in, plan_in, ctx_in)
+            return f"## {role.title()}{f' — {focus}' if focus else ''}\n{report}"
+        sys_prompt = f"You are the project's {role.title()} specialist."
+        req_in, plan_in, ctx_in = context_budget.compact_specialist_inputs(
+            self, role, requirements, plan, context, system_prompt=sys_prompt
+        )
+        prompt = f"Review this project only for your specialty.\n\nRequirements:\n{req_in}\n\nPlan:\n{plan_in}\n\nAdditional Context:\n{ctx_in or 'None'}\n\nReturn concise risks, missing requirements, and concrete acceptance criteria."
+        report = self.call_agent(role, prompt, sys_prompt)
+        return f"## {role.title()}\n{report}"
+    except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
+        _specialist_failed(failures, role, e)
+        return None
+
+
 def consult_specialists(
     self: AgentOrchestrator,
     requirements: str,
@@ -524,35 +567,11 @@ def consult_specialists(
         role = specialist.get("role")
         if role not in SPECIALIST_ROLES or roles is not None and role not in roles:
             continue
-        specialist_agent = getattr(self, role, None)
-        if specialist_agent:
-            try:
-                focus = specialist.get("reason", "")
-                specialist_context = "\n".join(
-                    part
-                    for part in (
-                        context,
-                        visual_context,
-                        f"Research focus: {focus}" if focus else "",
-                    )
-                    if part
-                )
-                report = specialist_agent.review(requirements, plan, specialist_context)
-                reports.append(
-                    f"## {role.title()}{f' — {focus}' if focus else ''}\n{report}"
-                )
-                continue
-            except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-                _specialist_failed(failures, role, e)
-                continue
-        prompt = f"Review this project only for your specialty.\n\nRequirements:\n{requirements}\n\nPlan:\n{plan}\n\nAdditional Context:\n{context or 'None'}\n\nReturn concise risks, missing requirements, and concrete acceptance criteria."
-        try:
-            report = self.call_agent(
-                role, prompt, f"You are the project's {role.title()} specialist."
-            )
-            reports.append(f"## {role.title()}\n{report}")
-        except Exception as e:  # noqa: BLE001 - optional specialist; logged, review continues
-            _specialist_failed(failures, role, e)
+        section = _run_specialist(
+            self, specialist, requirements, plan, context, visual_context, failures
+        )
+        if section is not None:
+            reports.append(section)
     notes = "\n\n".join(reports)
     if notes:
         self.specialist_review_path.write_text(notes, encoding="utf-8")

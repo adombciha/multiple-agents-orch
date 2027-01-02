@@ -5,6 +5,10 @@
 - Strict static typing baseline with `mypy --strict` (`mypy>=2.0,<3` in `requirements.txt`, `[tool.mypy]` in `pyproject.toml`, `TypedDict` definitions for `RunState`, `OrchestratorConfig`, and validated JSON model responses in `orchestrator/core/types.py`, `type_check_baseline.json`, and `tests/docs/test_type_check.py`; refs #81).
 - Structured `OwnerPauseKind` enum (`orchestrator/core/status.py`) and unified `build_fix_task` / `request_revision` workflow transitions across Architect, Reviewer, QA, and Owner revision paths (refs #85).
 
+### Fixed
+
+- Kept local Ollama specialist and Developer prompts within `ollama_num_ctx` (capped by cached model `context_length`) via `orchestrator/backends/context_budget.py`, splitting oversized multi-file Developer tasks before inference and compacting non-target context (`REFERENCE-ONLY` blocks, approval `file_baseline`, and role-prioritized diffs) without truncating `task_description` or `[CURRENT_FILE: ...]`; inputs that still exceed a local route skip that route during preflight, keep the uncompressed prompt for fallback or role promotion, and appear under `## Context Reassignments (recorded by the orchestrator)` in the final report (fixes #59). Small inputs and cloud-first roles are unchanged.
+
 ### Changed
 
 - Reorganized the repository layout without re-export shims (refs #80, #100, #101): moved all root `test_*.py` files and `conftest.py` into `tests/{backends,cli,delivery,docs,memory,roles,staff,workflow}/` with `testpaths = ["tests"]`; regrouped `orchestrator/` into `cli/`, `core/`, `backends/`, `delivery/`, `memory/`, `staff/`, and `roles/`; split every module over 800 lines (`state.py`, `gui.py`, `main.py`, `developer.py`, `backends.py`, `qa.py`, `manager.py`) into focused `<= 800`-line modules.

@@ -115,6 +115,7 @@ agy models
 - **選用的 Gemini 路由器**：在 `config.json` 設定 `"router_backend": "gemini"`，會把同一份精簡請求（角色、任務摘要與候選模型描述）改送到 Google 的 Decisions API，而不是本機路由器（`gemini_router_model`，預設 `gemini-decision-1`）。API key 只從環境變數 `GEMINI_API_KEY` 讀取。請使用付費方案的 key，因為免費方案的資料會被用來改進 Google 的產品；並在 AI Studio 設定預算上限或警示。沒有 key 時，路由器只記錄一次警告並使用固定順序。worker 子行程會繼承環境變數，因此看得到這把 key。已安裝模型仍透過 Ollama 端點探索，找不到任何模型時會略過路由。
 - **雲端優先審查與本機降級標記**：當 `architect` 或 `reviewer` 設定的第一個 backend 不是 `ollama` 時，即使路由器把本機模型排在首位，系統仍會優先嘗試雲端路由。若所有雲端路由都失敗或處於配額冷卻中，會降級改用已設定的 Ollama 路由，並將 `{backend, model, route_index, attempts, fallback}` 記錄在狀態、快照與報告中，同時在 GUI 顯示醒目的本機降級警告。嚴格 JSON 契約失敗仍會直接停止而不降級。
 - **執行時雲端選型**：D3 也會為每項任務排序已設定的後端，但 `fixed_route_order` 列出的角色除外。Codex `auto` 的候選模型與推理強度來自 `codex debug models`；AGY `auto:*` 的候選來自 `agy models`。路由器只接收精簡任務摘要；明確指定的模型不變。評分失敗時，保留既有路由順序與備用選型（Codex `auto` 使用第一個允許的目錄模型與 `reasoning_effort`／模型預設；AGY `auto:*` 使用選擇器的備用 effort）；探索失敗或允許目錄為空時，該路由會失敗，不會退回 CLI 隱含預設模型。
+- **本機 context 預算保護**：對第一路由為 Ollama 的專家與 Developer，輸入超過 `ollama_num_ctx` 目標預算時會先拆分過大的多檔任務，並在不截斷任務描述與目標檔的前提下精簡參考文件區塊、核准基準清單與依專長排序的 diff；若仍超出某條本機路由上限，會在呼叫前直接略過並保留完整未壓縮 prompt 供改派或升級使用，同時在最終報告記錄 Context Reassignments（小輸入與雲端優先角色維持不變）。
 
 載入舊設定時，已移除的 Grok／Claude Code backend 會遷移至該角色的新預設；Ollama 仍只使用本機已安裝的模型，不會自動下載。
 
