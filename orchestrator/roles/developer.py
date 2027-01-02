@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from orchestrator.backends import context_budget
 from orchestrator.core.errors import (
     DeveloperCallLimitReached,
     ImplementationApprovalError,
@@ -310,21 +311,8 @@ class DeveloperAgent(BaseAgent):
             worktree = self.orchestrator.ai_dir / "worktree"
             if self.orchestrator.config.get("use_worktree", True) and worktree.exists():
                 section_base = worktree
-            existing_targets = all(
-                (section_base / path).is_file() for path in target_files
-            )
-            has_existing_target = any(
-                (section_base / path).is_file() for path in target_files
-            )
-            if (
-                not is_fix
-                and not (has_existing_target and not existing_targets)
-                and sum(
-                    (section_base / path).stat().st_size
-                    for path in target_files
-                    if (section_base / path).is_file()
-                )
-                <= 40_000
+            if not context_budget.should_split_multi_file_task(
+                self.orchestrator, task, target_files, section_base
             ):
                 continue
             task_index = tasks.index(task)
@@ -547,7 +535,7 @@ class DeveloperAgent(BaseAgent):
                 if allow_markdown_heading_changes
                 else "Preserve all unrelated content and existing Markdown headings."
             )
-            prompt = (
+            header = (
                 "Implement this single task in the workspace root.\n"
                 f"Task ID: {task['id']}\n"
                 f"Exclusive writable files: {json.dumps(target_files)}\n"
@@ -558,34 +546,22 @@ class DeveloperAgent(BaseAgent):
                 f"Modify only target_files. {heading_rule} "
                 "Any READ_ONLY_REFERENCE content is for factual comparison only and must never be modified.\n"
             )
-            prompt += (
-                "\nOriginal request (authoritative over derived task/review instructions):\n"
-                + (
-                    self.orchestrator.request_path.read_text(encoding="utf-8")
-                    if self.orchestrator.request_path.exists()
-                    else "Not available"
-                )
-                + "\nCurrent owner approval evidence: "
-                + json.dumps(
-                    self.orchestrator.implementation_approval_evidence(),
-                    ensure_ascii=False,
-                )
-                + "\nA matching owner decision applies to this request and plan; do not repeat a stale approval demand from task prose. "
+            request_text = (
+                self.orchestrator.request_path.read_text(encoding="utf-8")
+                if self.orchestrator.request_path.exists()
+                else "Not available"
+            )
+            approval_rules = (
+                "\nA matching owner decision applies to this request and plan; do not repeat a stale approval demand from task prose. "
                 "A missing record is unknown, not proof of a violation. Never encode approval history, pending acceptance, or delivery status into product source; those belong in workflow reports. "
                 "Restrictions on the delivered tool's runtime side effects must not be generalized to isolated test fixtures without explicit original-request support.\n"
             )
-            if current_files:
-                prompt += (
-                    "\nCurrent target file contents:\n"
-                    + "\n\n".join(current_files)
-                    + "\n"
-                )
-
+            format_instructions = ""
             if backend in ["ollama", "agy", "codex"]:
                 if use_section_blocks:
                     filepath = target_files[0]
                     required_heading = task["section_heading"]
-                    prompt += (
+                    format_instructions = (
                         "Return only heading-bounded section replacement blocks for the declared target file. "
                         + f"Use exactly this heading: {required_heading}\n"
                         + f"[SECTION_EDIT_START: {filepath}]\n"
@@ -597,7 +573,7 @@ class DeveloperAgent(BaseAgent):
                         "other files, analysis, Markdown fences, or explanations."
                     )
                 elif use_file_edits:
-                    prompt += (
+                    format_instructions = (
                         "Return exact file edit blocks for every declared target file. "
                         "Put the complete existing text to replace in [OLD] and the complete replacement text in [NEW]. "
                         "[OLD] must be copied verbatim from the current file contents above and must appear there exactly once; "
@@ -612,7 +588,7 @@ class DeveloperAgent(BaseAgent):
                         )
                     )
                 else:
-                    prompt += (
+                    format_instructions = (
                         "Please write the code for any files that need to be created or modified. "
                         "You MUST wrap the code for each file exactly inside the following file-marker blocks:\n"
                         + "\n".join(
@@ -625,16 +601,17 @@ class DeveloperAgent(BaseAgent):
                         "Your response MUST begin with [FILE_START: and contain only file-marker blocks. "
                         "Do not output analysis, a plan, Markdown fences, or explanations."
                     )
-            if task.get("last_error"):
-                prompt += (
-                    "\n\nPrevious attempt for this task was rejected because: "
-                    f"{str(task['last_error'])[:1200]}"
-                )
-
+            last_error_block = (
+                "\n\nPrevious attempt for this task was rejected because: "
+                f"{str(task['last_error'])[:1200]}"
+                if task.get("last_error")
+                else ""
+            )
+            feedback_block = ""
             if self.orchestrator.state["code_revisions"] > 0:
                 feedback = _revision_feedback(self.orchestrator, task_description)
                 if feedback:
-                    prompt += f"\n\nNote: The previous implementation had issues. Feedback:\n{feedback}\nSections marked TRUNCATED are excerpts, not complete evidence. Use the current task and file contents to verify the failure before editing. Please fix these issues."
+                    feedback_block = f"\n\nNote: The previous implementation had issues. Feedback:\n{feedback}\nSections marked TRUNCATED are excerpts, not complete evidence. Use the current task and file contents to verify the failure before editing. Please fix these issues."
 
             system_prompt = f"You are a {level.title()} AI Developer"
             system_prompt += (
@@ -647,6 +624,19 @@ class DeveloperAgent(BaseAgent):
                     system_prompt += " Respond only with [FILE_EDIT_START: path], [OLD], [NEW], and [FILE_EDIT_END: path] blocks; never provide prose."
                 else:
                     system_prompt += " Respond only with [FILE_START: path] and [FILE_END: path] blocks; never provide prose."
+            prompt = context_budget.build_developer_prompt(
+                self.orchestrator,
+                effective_role,
+                header=header,
+                request_text=request_text,
+                approval_evidence=self.orchestrator.implementation_approval_evidence(),
+                approval_rules=approval_rules,
+                current_files=current_files,
+                format_instructions=format_instructions,
+                last_error_block=last_error_block,
+                feedback_block=feedback_block,
+                system_prompt=system_prompt,
+            )
             self.orchestrator.state["last_developer_role"] = agent_role
 
             def valid_file_response(

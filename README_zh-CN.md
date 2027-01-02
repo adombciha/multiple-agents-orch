@@ -72,6 +72,7 @@ agy models
 - **可选的 Gemini 路由器**：在 `config.json` 设置 `"router_backend": "gemini"`，会把同一份精简请求（角色、任务摘要和候选模型说明）改发到 Google 的 Decisions API，而不是本地路由器（`gemini_router_model`，默认 `gemini-decision-1`）。API key 只从环境变量 `GEMINI_API_KEY` 读取。请使用付费层级的 key，因为免费层级的数据会被用于改进 Google 的产品；并在 AI Studio 设置预算上限或提醒。没有 key 时，路由器只记录一次警告并使用固定顺序。worker 子进程会继承环境变量，因此能看到该 key。已安装模型仍通过 Ollama endpoint 发现，找不到任何模型时会跳过路由。
 - **云端优先审查与本地降级标记**：当 `architect` 或 `reviewer` 配置的第一个 backend 不是 `ollama` 时，即使路由器把本地模型排在首位，系统仍会优先尝试云端路由。若所有云端路由均失败或处于配额冷却中，会降级使用已配置的 Ollama 路由，并将 `{backend, model, route_index, attempts, fallback}` 记录在状态、快照与报告中，同时在 GUI 显示醒目的本地降级警告。严格 JSON 契约失败仍会直接停止而不降级。
 - **运行时云端选型**：D3 也会按任务排序已配置的后端，但 `fixed_route_order` 中列出的角色除外。Codex `auto` 的候选模型和推理强度来自 `codex debug models`；AGY `auto:*` 的候选来自 `agy models`。路由器只接收精简任务摘要；明确指定的模型保持不变。评分失败时，保留原路由顺序与备用选型（Codex `auto` 使用首个允许的目录模型与 `reasoning_effort`／模型默认；AGY `auto:*` 使用选择器的备用 effort）；发现失败或允许目录为空时，该路由会失败，不会退回 CLI 的隐含默认模型。
+- **本地 context 预算保护**：对第一路由为 Ollama 的专家与 Developer，输入超过 `ollama_num_ctx` 目标预算时会先拆分过大的多文件任务，并在不截断任务描述与目标文件的前提下精简参考文档块、审批基线清单与按专长排序的 diff；若仍超出某条本地路由上限，会在调用前直接跳过并保留完整未压缩 prompt 供改派或升级使用，同时在最终报告记录 Context Reassignments（小输入与云端优先角色保持不变）。
 
 ## Automatic 与 human review
 

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import Any, NoReturn, cast
 
+from orchestrator.backends import context_budget
 from orchestrator.backends.local_resources import LocalResourceBusy
 from orchestrator.core import log
 from orchestrator.core.errors import (
@@ -123,22 +124,6 @@ ROUTER_BACKEND_DESCRIPTIONS = {
 
 
 REVIEW_ROLES = frozenset({"architect", "reviewer"})
-
-
-def _skip_failed_route(errors: list[str], route: str) -> None:
-    log.log_info(f"Skipping unavailable model route: {route}")
-    errors.append(f"{route}: skipped (failed earlier in this run)")
-
-
-def _skip_quota_route(
-    orchestrator: Any, errors: list[str], route: str, backend: str
-) -> bool:
-    until = orchestrator.state.get("quota_exhausted_backends", {}).get(backend)
-    if isinstance(until, (int, float)) and not isinstance(until, bool):
-        remaining = max(1, int(until - time.time()))
-        log.log_info(f"Skipping {route}: {backend} quota cooldown ({remaining}s left)")
-        errors.append(f"{route}: skipped ({backend} quota cooldown, {remaining}s left)")
-    return True
 
 
 def _first_backend(orchestrator: Any, role: str) -> str:
@@ -482,6 +467,48 @@ def _extra_backend_attempts(app: Any, backend: str) -> int:
     return max(0, raw - 1)
 
 
+def _pre_call_skip(
+    app: Any,
+    route_info: tuple[str, str, str | None],
+    text: tuple[str, str | None],
+    errors: list[str],
+    state: tuple[Mapping[str, Any], Sequence[str], list[tuple[str, int, int, str]]],
+) -> tuple[bool, bool]:
+    from orchestrator.backends import vendor_quota
+
+    route, backend, model = route_info
+    prompt, system_prompt = text
+    contract_failures, failed_routes, skipped_context = state
+    if not vendor_quota.backend_available(app, backend):
+        until = app.state.get("quota_exhausted_backends", {}).get(backend)
+        if isinstance(until, (int, float)) and not isinstance(until, bool):
+            left = max(1, int(until - time.time()))
+            log.log_info(f"Skipping {route}: {backend} quota cooldown ({left}s left)")
+            errors.append(f"{route}: skipped ({backend} quota cooldown, {left}s left)")
+        return True, False
+    if route in contract_failures:
+        err = contract_failures[route].get(
+            "error", "Developer output contract previously failed"
+        )
+        errors.append(f"{route}: {err}")
+        log.log_info(f"Skipping contract-failed model route: {route}")
+        return True, False
+    if route in failed_routes:
+        log.log_info(f"Skipping unavailable model route: {route}")
+        errors.append(f"{route}: skipped (failed earlier in this run)")
+        return True, False
+    overflow = context_budget.preflight_ollama_context(
+        app, backend, model, prompt, system_prompt
+    )
+    if overflow is None:
+        return False, False
+    est, budget, msg = overflow
+    errors.append(f"{route}: {msg}")
+    skipped_context.append((route, est, budget, msg))
+    log.log_warning(f"Skipping {route} before inference: {msg}")
+    return True, True
+
+
 def call_role_model_routes(
     app: Any,
     role: str,
@@ -493,11 +520,7 @@ def call_role_model_routes(
     *,
     routes: Sequence[Sequence[Any]] | None = None,
 ) -> str | None:
-    from orchestrator.backends import (
-        backends,
-        ollama_client,
-        vendor_quota,
-    )
+    from orchestrator.backends import backends, ollama_client, vendor_quota
     from orchestrator.backends.cloud_routing import ModelDiscoveryError
     from orchestrator.backends.ollama_client import InputContextExceeded
 
@@ -527,6 +550,7 @@ def call_role_model_routes(
         return None
     configured_first_backend = routes[0][0]
     errors: list[str] = []
+    skipped_context: list[tuple[str, int, int, str]] = []
     context_errors = 0
     contract_errors = 0
     discovery_error: Exception | None = None
@@ -614,20 +638,13 @@ def call_role_model_routes(
 
     for route_index, (backend, model) in enumerate(effective_routes):
         route = f"{backend}/{model}"
-        if not vendor_quota.backend_available(app, backend):
-            non_discovery_failure = _skip_quota_route(app, errors, route, backend)
-            continue
-        if route in contract_failures:
+        skips = (contract_failures, failed_routes, skipped_context)
+        skipped, is_ctx = _pre_call_skip(
+            app, (route, backend, model), (prompt, system_prompt), errors, skips
+        )
+        if skipped:
             non_discovery_failure = True
-            error = contract_failures[route].get(
-                "error", "Developer output contract previously failed"
-            )
-            errors.append(f"{route}: {error}")
-            log.log_info(f"Skipping contract-failed model route: {route}")
-            continue
-        if route in failed_routes:
-            non_discovery_failure = True
-            _skip_failed_route(errors, route)
+            context_errors += int(is_ctx)
             continue
         try:
             log.log_info(
@@ -688,10 +705,18 @@ def call_role_model_routes(
                 if backend == "agy" and response_schema is not None:
                     raise backends.agy_contract_error(app, validation_error, response)
                 raise ResponseContractError(validation_error)
+            actual = app._actual_model(backend, model)
+            context_budget.record_context_reassignment(
+                app,
+                role=role,
+                task_id=task_id,
+                skipped_routes=skipped_context,
+                to_route=f"{backend}/{actual}",
+            )
             app._last_route_meta = {
                 "role": role,
                 "backend": backend,
-                "model": app._actual_model(backend, model),
+                "model": actual,
                 "route_index": route_index,
                 "attempts": max(1, attempts),
                 "fallback": bool(

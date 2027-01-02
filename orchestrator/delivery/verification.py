@@ -151,9 +151,66 @@ def render_verdicts(app: AgentOrchestrator) -> str:
     return heading + "\n".join(lines)
 
 
+def _format_route_reassignment(entry: Mapping[str, Any]) -> str | None:
+    role = entry.get("role")
+    to_route = entry.get("to_route")
+    raw_from = entry.get("from_routes")
+    if not role or not to_route or not isinstance(raw_from, list) or not raw_from:
+        return None
+    task_label = f" ({entry['task_id']})" if entry.get("task_id") else ""
+    skipped = ", ".join(str(item) for item in raw_from)
+    est = entry.get("estimated_tokens")
+    budget = entry.get("context_budget")
+    detail = f" (est. {est} tokens vs. budget {budget})" if est and budget else ""
+    return f"- {role}{task_label}: skipped {skipped}, reassigned to {to_route}{detail}"
+
+
+def _format_task_promotion(task_id: str, entry: Mapping[str, Any]) -> str | None:
+    src = entry.get("from")
+    dst = entry.get("to")
+    if not src or not dst:
+        return None
+    reason = str(entry.get("reason") or "").strip()
+    suffix = f" ({reason[:200]})" if reason else ""
+    return f"- {src} ({task_id}): promoted to {dst}{suffix}"
+
+
+def render_context_reassignments(app: AgentOrchestrator) -> str:
+    """Markdown block listing context-budget reassignments and role promotions."""
+    lines: list[str] = []
+    raw_routes = app.state.get("context_reassignments")
+    if isinstance(raw_routes, list):
+        for item in raw_routes:
+            if isinstance(item, Mapping) and (line := _format_route_reassignment(item)):
+                lines.append(line)
+    raw_tasks = app.state.get("tasks")
+    if isinstance(raw_tasks, list):
+        for task in raw_tasks:
+            if not isinstance(task, Mapping):
+                continue
+            promos = task.get("context_promotions")
+            if not isinstance(promos, list):
+                continue
+            task_id = str(task.get("id", "unknown"))
+            for promo in promos:
+                if isinstance(promo, Mapping) and (
+                    line := _format_task_promotion(task_id, promo)
+                ):
+                    lines.append(line)
+    if not lines:
+        return ""
+    return "## Context Reassignments (recorded by the orchestrator)\n\n" + "\n".join(
+        lines
+    )
+
+
 def render_recorded_evidence(app: AgentOrchestrator) -> str:
-    """Test run and verdict blocks the program appends to the final report."""
-    return render_test_run(app) + "\n\n" + render_verdicts(app)
+    """Test run, verdict, and optional context reassignment blocks for the final report."""
+    parts = [render_test_run(app), render_verdicts(app)]
+    reassignments = render_context_reassignments(app)
+    if reassignments:
+        parts.append(reassignments)
+    return "\n\n".join(parts)
 
 
 def _git_entry(path: Path) -> str | None:

@@ -127,6 +127,7 @@ class RunState(TypedDict, total=False):
     qa_verdicts: list[dict[str, Any]]
     qa_dissenting_levels: list[str]
     reviewed_files: dict[str, Any]
+    context_reassignments: list[dict[str, Any]]
     visual_image_paths: list[str]
     workflow_mode: str
     research_roles: list[str]
