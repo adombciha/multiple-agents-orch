@@ -72,6 +72,17 @@ def _local_fallback_banner(status: Mapping[str, Any]) -> str:
     )
 
 
+def _can_submit_task(
+    status: Mapping[str, Any], busy: bool, current: str, tasks: list[dict[str, Any]]
+) -> bool:
+    if busy or current not in {"PLANNING", "COMPLETED", "FAILED"}:
+        return False
+    default = current in {"COMPLETED", "FAILED"} or (
+        current == "PLANNING" and not tasks
+    )
+    return bool(status.get("can_submit", default))
+
+
 def render_page(status: Mapping[str, Any]) -> str:
     reports = status.get("reports", {})
     progress = status.get("progress", {})
@@ -97,18 +108,7 @@ def render_page(status: Mapping[str, Any]) -> str:
     )
     has_pending = any(row["status"] == "pending" for row in criteria)
     has_failed = any(row["status"] == "failed" for row in criteria)
-    can_submit = (
-        not busy
-        and current in {"PLANNING", "COMPLETED", "FAILED"}
-        and bool(
-            status.get(
-                "can_submit",
-                current in {"COMPLETED", "FAILED"}
-                or current == "PLANNING"
-                and not tasks,
-            )
-        )
-    )
+    can_submit = _can_submit_task(status, busy, current, tasks)
     phase = {
         "preparing": "準備中",
         "running": "執行中",

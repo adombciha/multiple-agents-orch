@@ -245,6 +245,19 @@ def _cmd_approve(
     return None
 
 
+def _preview_plan_criteria(orchestrator: AgentOrchestrator, reason: str | None) -> int:
+    if reason is not None or not acceptance.awaiting_plan_review(orchestrator.state):
+        raise acceptance.AcceptanceError(
+            "The workflow is not waiting for acceptance criteria approval."
+        )
+    criteria = acceptance.plan_rows(orchestrator.state)
+    if criteria:
+        print(json.dumps(criteria, ensure_ascii=False, indent=2))
+    else:
+        log_info("This plan has no per-requirement acceptance criteria.")
+    return 0
+
+
 def _cmd_review(
     orchestrator: AgentOrchestrator, args: argparse.Namespace
 ) -> int | None:
@@ -254,18 +267,7 @@ def _cmd_review(
             log_error(f"Cannot review from state: {orchestrator.state.get('state')}")
             return 1
         if args.decision == "preview-plan":
-            if args.reason is not None or not acceptance.awaiting_plan_review(
-                orchestrator.state
-            ):
-                raise acceptance.AcceptanceError(
-                    "The workflow is not waiting for acceptance criteria approval."
-                )
-            criteria = acceptance.plan_rows(orchestrator.state)
-            if criteria:
-                print(json.dumps(criteria, ensure_ascii=False, indent=2))
-            else:
-                log_info("This plan has no per-requirement acceptance criteria.")
-            return 0
+            return _preview_plan_criteria(orchestrator, args.reason)
         if args.remember:
             overflow = memory_inject.decision_overflow(
                 orchestrator, "manager", args.reason.strip()

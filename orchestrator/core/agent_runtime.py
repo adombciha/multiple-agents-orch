@@ -295,6 +295,7 @@ def _call_with_usage(
         self._ollama_chat_attempts = 0
     if backend in {"codex", "agy"}:
         self._resolved_cloud_model = None
+    record = (role, backend, model, prompt, system_prompt)
     try:
         self.check_model_cancellation()
         response = callback()
@@ -305,28 +306,9 @@ def _call_with_usage(
             setattr(error, "inference_attempts", attempts)
             if not attempts:
                 raise
-        self._record_usage(
-            role,
-            backend,
-            model,
-            prompt,
-            system_prompt,
-            None,
-            started,
-            image_paths,
-            error,
-        )
+        self._record_usage(*record, None, started, image_paths, error)
         raise
-    self._record_usage(
-        role,
-        backend,
-        model,
-        prompt,
-        system_prompt,
-        response,
-        started,
-        image_paths,
-    )
+    self._record_usage(*record, response, started, image_paths)
     return self._record_delivery(role, backend, model, response)
 
 

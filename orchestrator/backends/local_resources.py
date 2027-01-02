@@ -81,6 +81,13 @@ def _exit_code(returncode: int, stop_requested: bool) -> int:
     return returncode
 
 
+def _terminate_worker(worker: subprocess.Popen[bytes]) -> None:
+    try:
+        worker.terminate()
+    except ProcessLookupError:
+        pass
+
+
 # Poll with time.sleep + is_set(): a signal handler sets stop_event, and Event.wait
 # holds a non-reentrant lock that set() would deadlock on.
 def supervise_worker(
@@ -147,10 +154,7 @@ def supervise_worker(
                         ):
                             preempted = foreground_waiting
                             stopping_at = time.monotonic()
-                            try:
-                                worker.terminate()
-                            except ProcessLookupError:
-                                pass
+                            _terminate_worker(worker)
                             emit(f"worker_draining pid={worker.pid}")
                         if (
                             stopping_at is not None
@@ -165,10 +169,7 @@ def supervise_worker(
                 finally:
                     if worker.poll() is None:
                         if stopping_at is None:
-                            try:
-                                worker.terminate()
-                            except ProcessLookupError:
-                                pass
+                            _terminate_worker(worker)
                         # Never unlock an inherited flock while its worker is alive.
                         worker.wait()
                     _unlock(resource)

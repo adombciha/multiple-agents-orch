@@ -99,6 +99,21 @@ def _terminate_progress_process(process: subprocess.Popen[str]) -> None:
             stream.close()
 
 
+def _record_progress_output(
+    progress_path: Path, error: subprocess.TimeoutExpired, seen: list[int]
+) -> str:
+    chunks = []
+    with progress_path.open("a", encoding="utf-8") as live:
+        for index, data in enumerate((error.output, error.stderr)):
+            raw = data or b""
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            live.write(raw[seen[index] :].decode("utf-8", errors="replace"))
+            seen[index] = len(raw)
+            chunks.append(raw[-1500:].decode("utf-8", errors="replace"))
+    return "\n".join(chunk for chunk in chunks if chunk).strip()[-1500:]
+
+
 def _run_command_with_progress(
     self: AgentOrchestrator,
     cmd: list[str],
@@ -109,11 +124,7 @@ def _run_command_with_progress(
 ) -> subprocess.CompletedProcess[str]:
     """Publish test output without writing workflow state or acquiring another lock."""
     started = time.monotonic()
-    self._test_progress = {
-        "started": started,
-        "timeout": timeout,
-        "output_tail": "",
-    }
+    self._test_progress = {"started": started, "timeout": timeout, "output_tail": ""}
     process = None
     seen = [0, 0]
     last_notice: float = -5.0
@@ -132,8 +143,7 @@ def _run_command_with_progress(
             start_new_session=os.name == "posix",
         )
         while True:
-            elapsed = time.monotonic() - started
-            remaining = timeout - elapsed
+            remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(cmd, timeout)
             try:
@@ -142,18 +152,7 @@ def _run_command_with_progress(
                     cmd, process.returncode, stdout, stderr
                 )
             except subprocess.TimeoutExpired as error:
-                chunks = []
-                with progress_path.open("a", encoding="utf-8") as live:
-                    for index, data in enumerate((error.output, error.stderr)):
-                        data = data or b""
-                        if isinstance(data, str):
-                            data = data.encode("utf-8")
-                        live.write(
-                            data[seen[index] :].decode("utf-8", errors="replace")
-                        )
-                        seen[index] = len(data)
-                        chunks.append(data[-1500:].decode("utf-8", errors="replace"))
-                recent = "\n".join(chunk for chunk in chunks if chunk).strip()[-1500:]
+                recent = _record_progress_output(progress_path, error, seen)
                 elapsed = time.monotonic() - started
                 self._test_progress = {
                     "started": started,

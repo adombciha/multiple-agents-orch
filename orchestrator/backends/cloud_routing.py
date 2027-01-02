@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -146,6 +146,44 @@ def discover_codex_models() -> dict[str, dict[str, Any]]:
     return models
 
 
+def _pick_codex_effort(
+    orchestrator: AgentOrchestrator,
+    role: str,
+    model_entry: Mapping[str, Any],
+    summary: str,
+    fallback_effort: Any,
+) -> str | None:
+    from orchestrator.backends import model_router
+
+    efforts = {
+        level["effort"]: level.get("description")
+        for level in model_entry.get("supported_reasoning_levels", [])
+        if level.get("effort") in {"low", "medium", "high"}
+    }
+    ranked_efforts = (
+        model_router.route_ollama_model_with_router(
+            orchestrator,
+            role,
+            list(efforts),
+            summary,
+            criteria=efforts,
+            require_installed=False,
+        )
+        if len(efforts) > 1
+        else list(efforts)
+    )
+    default_effort = model_entry.get("default_reasoning_level")
+    ranked_efforts = [level for level in (ranked_efforts or []) if level in efforts]
+    if not ranked_efforts:
+        preferred = fallback_effort if fallback_effort in efforts else default_effort
+        ranked_efforts = (
+            [preferred]
+            if isinstance(preferred, str) and preferred in efforts
+            else list(efforts)
+        )
+    return ranked_efforts[0] if ranked_efforts else None
+
+
 def select_codex_model(
     orchestrator: AgentOrchestrator, role: str, prompt: str
 ) -> tuple[str, str | None]:
@@ -160,13 +198,12 @@ def select_codex_model(
         for slug, entry in catalog.items()
         if codex_model_allowed_for_role(role, slug)
     }
-    if role.startswith("developer"):
-        if not models:
-            raise ModelDiscoveryError(
-                "codex",
-                "policy_excluded" if catalog else "empty",
-                "No available allowed Developer model (Luna, or Sol for senior/middle) for Codex route",
-            )
+    if role.startswith("developer") and not models:
+        raise ModelDiscoveryError(
+            "codex",
+            "policy_excluded" if catalog else "empty",
+            "No available allowed Developer model (Luna, or Sol for senior/middle) for Codex route",
+        )
     if not models:
         raise ModelDiscoveryError(
             "codex",
@@ -185,35 +222,10 @@ def select_codex_model(
         criteria=descriptions,
         require_installed=False,
     )
-    ranked = [slug for slug in (ranked or []) if slug in models] or list(models)
-    model = ranked[0]
-    efforts = {
-        level["effort"]: level.get("description")
-        for level in models[model].get("supported_reasoning_levels", [])
-        if level.get("effort") in {"low", "medium", "high"}
-    }
-    ranked_efforts = (
-        model_router.route_ollama_model_with_router(
-            orchestrator,
-            role,
-            list(efforts),
-            summary,
-            criteria=efforts,
-            require_installed=False,
-        )
-        if len(efforts) > 1
-        else list(efforts)
+    model = ([slug for slug in (ranked or []) if slug in models] or list(models))[0]
+    effort = _pick_codex_effort(
+        orchestrator, role, models[model], summary, fallback_effort
     )
-    default_effort = models[model].get("default_reasoning_level")
-    ranked_efforts = [level for level in (ranked_efforts or []) if level in efforts]
-    if not ranked_efforts:
-        preferred = fallback_effort if fallback_effort in efforts else default_effort
-        ranked_efforts = (
-            [preferred]
-            if isinstance(preferred, str) and preferred in efforts
-            else list(efforts)
-        )
-    effort = ranked_efforts[0] if ranked_efforts else None
     log_info(f"Runtime Codex selection for {role}: {model} ({effort}).")
     return model, effort
 

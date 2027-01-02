@@ -66,6 +66,45 @@ def current_run_id(orchestrator: AgentOrchestrator) -> str | None:
     return value if identity.version == 4 and identity.hex == value else None
 
 
+def _worker_evidence_item(
+    record: dict[str, Any],
+    number: int,
+    run_id: str,
+    roles: dict[str, tuple[str, str]],
+) -> tuple[tuple[str, str], dict[str, Any]] | None:
+    source_role = record.get("role")
+    category = record.get("error_category")
+    if (
+        record.get("run_id") != run_id
+        or record.get("backend") != "ollama"
+        or not isinstance(source_role, str)
+        or source_role not in roles
+        or type(record.get("success")) is not bool
+        or (category is not None and not isinstance(category, str))
+    ):
+        return None
+    if record["success"] and category is not None:
+        return None
+    if not record["success"] and category not in {"timeout", "contract"}:
+        # Quota, cancellation and unknown infrastructure failures are not staff evidence.
+        return None
+    role, level = roles[source_role]
+    return (
+        (role, level),
+        {
+            "id": f"call:{number}",
+            "run_id": run_id,
+            "source": "backend_call",
+            "source_role": source_role,
+            "role": role,
+            "level": level,
+            "backend": "ollama",
+            "completed": record["success"],
+            "error_category": category,
+        },
+    )
+
+
 def worker_call_evidence(orchestrator: AgentOrchestrator) -> list[dict[str, Any]]:
     """Return current-run local call completions, not output-quality verdicts."""
     run_id = current_run_id(orchestrator)
@@ -87,36 +126,9 @@ def worker_call_evidence(orchestrator: AgentOrchestrator) -> list[dict[str, Any]
                 record = json.loads(line)
                 if not isinstance(record, dict):
                     return []
-                source_role = record.get("role")
-                category = record.get("error_category")
-                if (
-                    record.get("run_id") != run_id
-                    or record.get("backend") != "ollama"
-                    or not isinstance(source_role, str)
-                    or source_role not in roles
-                    or type(record.get("success")) is not bool
-                    or (category is not None and not isinstance(category, str))
-                ):
-                    continue
-                if record["success"] and category is not None:
-                    continue
-                if not record["success"] and category not in {"timeout", "contract"}:
-                    # Quota, cancellation and unknown infrastructure failures are not staff evidence.
-                    continue
-                role, level = roles[source_role]
-                recent[(role, level)].append(
-                    {
-                        "id": f"call:{number}",
-                        "run_id": run_id,
-                        "source": "backend_call",
-                        "source_role": source_role,
-                        "role": role,
-                        "level": level,
-                        "backend": "ollama",
-                        "completed": record["success"],
-                        "error_category": category,
-                    }
-                )
+                parsed = _worker_evidence_item(record, number, run_id, roles)
+                if parsed is not None:
+                    recent[parsed[0]].append(parsed[1])
     except (OSError, UnicodeError, ValueError):
         return []
     return [item for key in sorted(recent) for item in recent[key]]

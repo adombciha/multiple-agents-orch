@@ -284,6 +284,52 @@ def _penalize_developers(
         scoring.record_worker_event(self, "rd", rd_level, rd_backend, rd_role, -0.5)
 
 
+def _pause_for_revision_budget(
+    self: AgentOrchestrator,
+    source: str,
+    feedback: str,
+    resume_state: str,
+    pass_state: str,
+    log_label: str,
+    pause_only_at_budget: bool,
+) -> None:
+    from orchestrator.core.status import OwnerPauseKind
+
+    if pause_only_at_budget:
+        log.log_warning(f"Reached max {log_label} revisions. Pausing for human review.")
+        self.pause_for_human_review(
+            source,
+            feedback,
+            resume_state,
+            pass_state,
+            decision_kind=OwnerPauseKind.REVISE,
+        )
+    else:
+        self.escalate_to_replan_or_pause(source, feedback, resume_state, pass_state)
+
+
+def _record_revision_step(
+    self: AgentOrchestrator,
+    key: Literal["code_revisions", "plan_revisions"],
+    state: str,
+    prefix: str,
+    desc: str,
+    files: list[str] | None,
+    save: bool,
+    log_msg: str | None = None,
+) -> dict[str, Any] | None:
+    self.state[key] = self.state.get(key, 0) + 1
+    self.state["state"] = state
+    task = self.build_fix_task(prefix, desc, list(files or [])) if prefix else None
+    if task is not None:
+        self.state.setdefault("tasks", []).append(task)
+    if save:
+        self.save_state()
+    if log_msg is not None:
+        log.log_info(log_msg.format(count=self.state[key]))
+    return task
+
+
 def request_revision(
     self: AgentOrchestrator,
     *,
@@ -304,8 +350,6 @@ def request_revision(
     save: bool = True,
 ) -> dict[str, Any] | None:
     """Single revision/retry transition: optional escalation/penalty, budget check, FIX task (#85)."""
-    from orchestrator.core.status import OwnerPauseKind
-
     if escalate_backend:
         self.escalate_developer_backend()
     self._penalize_developers(penalty_levels)
@@ -313,36 +357,35 @@ def request_revision(
         self.state[counter_key] = 0
     max_rev = self.config.get("max_revisions", 2)
     if check_budget and self.state.get(counter_key, 0) >= max_rev:
-        if pause_only_at_budget:
-            log.log_warning(
-                f"Reached max {log_label} revisions. Pausing for human review."
-            )
-            self.pause_for_human_review(
-                source,
-                feedback,
-                resume_state,
-                pass_state,
-                decision_kind=OwnerPauseKind.REVISE,
-            )
-        else:
-            self.escalate_to_replan_or_pause(source, feedback, resume_state, pass_state)
+        args = (source, feedback, resume_state, pass_state)
+        _pause_for_revision_budget(self, *args, log_label, pause_only_at_budget)
         return None
-    self.state[counter_key] = self.state.get(counter_key, 0) + 1
-    self.state["state"] = resume_state
-    task = (
-        self.build_fix_task(prefix, description or feedback, list(target_files or []))
-        if prefix
+    msg = (
+        f"Revising {log_label} (Revision {{count}}/{max_rev})..."
+        if check_budget
         else None
     )
-    if task is not None:
-        self.state.setdefault("tasks", []).append(task)
-    if save:
-        self.save_state()
-    if check_budget:
-        log.log_info(
-            f"Revising {log_label} (Revision {self.state[counter_key]}/{max_rev})..."
+    desc = description or feedback
+    return _record_revision_step(
+        self, counter_key, resume_state, prefix, desc, target_files, save, msg
+    )
+
+
+def _append_escalation_note(
+    self: AgentOrchestrator, source: str, feedback: str
+) -> None:
+    if not self.requirements_path.exists():
+        return
+    with open(self.requirements_path, "a", encoding="utf-8") as f:
+        f.write(
+            f"\n\n## Repeated failure during implementation (escalated by {source})\n\n"
+            "A previous implementation attempt exhausted its revision budget "
+            f"still failing {source} review. Reconsider the task/file "
+            "breakdown -- files that must change together for a single "
+            "fix (e.g. an HTML file and the scripts it loads) should be "
+            "one task, not split across several. Failure feedback:\n\n"
+            f"{feedback}\n"
         )
-    return task
 
 
 def escalate_to_replan_or_pause(
@@ -369,32 +412,19 @@ def escalate_to_replan_or_pause(
         log.log_warning(
             f"Reached max plan escalations; pausing for human review after {source} rejection."
         )
+        decision = (
+            "revise"
+            if source in {"Architect", "Manager", "Reviewer", "QA"}
+            else "resume"
+        )
         self.pause_for_human_review(
-            source,
-            feedback,
-            resume_state,
-            pass_state,
-            decision_kind=(
-                "revise"
-                if source in {"Architect", "Manager", "Reviewer", "QA"}
-                else "resume"
-            ),
+            source, feedback, resume_state, pass_state, decision_kind=decision
         )
         return False
     self.state["plan_escalations"] = self.state.get("plan_escalations", 0) + 1
     self.state["code_revisions"] = self.state["plan_revisions"] = 0
     self.state["state"] = "DEVELOPING_PLAN"
-    if self.requirements_path.exists():
-        with open(self.requirements_path, "a", encoding="utf-8") as f:
-            f.write(
-                f"\n\n## Repeated failure during implementation (escalated by {source})\n\n"
-                "A previous implementation attempt exhausted its revision budget "
-                f"still failing {source} review. Reconsider the task/file "
-                "breakdown -- files that must change together for a single "
-                "fix (e.g. an HTML file and the scripts it loads) should be "
-                "one task, not split across several. Failure feedback:\n\n"
-                f"{feedback}\n"
-            )
+    _append_escalation_note(self, source, feedback)
     self.save_state()
     log.log_warning(
         f"Reached max code revisions after {source} rejection; escalating to the Manager for a plan reconsideration ({self.state['plan_escalations']}/{max_escalations})."

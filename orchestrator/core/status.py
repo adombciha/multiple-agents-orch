@@ -86,6 +86,46 @@ def pause_display_text(kind: OwnerPauseKind | str, source: str = "") -> tuple[st
     return title, explanation
 
 
+def _is_legacy_revise(
+    source: str, first_line: str, reason: str, resume: Any, passed: Any
+) -> bool:
+    qa_fail = first_line == "QA_STATUS: FAILED" or bool(
+        re.match(r"\A## [^\n]+ \([^\n()]+\)\nQA_STATUS: FAILED(?:\n|$)", reason)
+    )
+    return (
+        (
+            source in {"Architect", "Manager"}
+            and first_line == "PLAN_STATUS: REJECTED"
+            and resume == "DEVELOPING_PLAN"
+            and passed == "IMPLEMENTING"
+        )
+        or (
+            source == "Reviewer"
+            and first_line == "REJECTED"
+            and resume == passed == "IMPLEMENTING"
+        )
+        or (
+            source == "QA"
+            and resume == "IMPLEMENTING"
+            and passed == "REVIEWING_CODE"
+            and qa_fail
+        )
+    )
+
+
+def _is_legacy_qa_env_retry(source: str, reason: str, resume: Any, passed: Any) -> bool:
+    if source != "QA" or not (resume == passed == "TESTING"):
+        return False
+    return bool(
+        re.match(
+            r"\ATest command failed to launch \(exit (?:126|127)\), so no tests were executed\.",
+            reason,
+        )
+    ) or reason.startswith(
+        "QA reports that test failures/skips are caused by a missing environment dependency, not a code bug."
+    )
+
+
 def _legacy_owner_pause_kind(state: Mapping[str, Any]) -> OwnerPauseKind:
     """Fallback classifier only for pre-enum states saved without human_review_kind."""
     source = state.get("human_review_source", "")
@@ -112,38 +152,9 @@ def _legacy_owner_pause_kind(state: Mapping[str, Any]) -> OwnerPauseKind:
         and resume == passed == "IMPLEMENTING"
     ):
         return OwnerPauseKind.APPROVE_PLAN
-    qa_fail = first_line == "QA_STATUS: FAILED" or bool(
-        re.match(r"\A## [^\n]+ \([^\n()]+\)\nQA_STATUS: FAILED(?:\n|$)", reason)
-    )
-    if (
-        (
-            source in {"Architect", "Manager"}
-            and first_line == "PLAN_STATUS: REJECTED"
-            and resume == "DEVELOPING_PLAN"
-            and passed == "IMPLEMENTING"
-        )
-        or (
-            source == "Reviewer"
-            and first_line == "REJECTED"
-            and resume == passed == "IMPLEMENTING"
-        )
-        or (
-            source == "QA"
-            and resume == "IMPLEMENTING"
-            and passed == "REVIEWING_CODE"
-            and qa_fail
-        )
-    ):
+    if _is_legacy_revise(source, first_line, reason, resume, passed):
         return OwnerPauseKind.REVISE
-    qa_env = bool(
-        re.match(
-            r"\ATest command failed to launch \(exit (?:126|127)\), so no tests were executed\.",
-            reason,
-        )
-    ) or reason.startswith(
-        "QA reports that test failures/skips are caused by a missing environment dependency, not a code bug."
-    )
-    if source == "QA" and resume == passed == "TESTING" and qa_env:
+    if _is_legacy_qa_env_retry(source, reason, resume, passed):
         return OwnerPauseKind.RETRY_TESTING
     return (
         OwnerPauseKind.REVIEW

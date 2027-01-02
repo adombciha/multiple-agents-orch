@@ -166,6 +166,49 @@ def _valid_router_answer(
     )
 
 
+def _build_router_payload(
+    router_model: str,
+    input_field: str,
+    state_input: str,
+    role: str,
+    candidates: list[str],
+    criteria: dict[str, str | None] | None,
+    criteria_chars: int,
+    include_descriptions: bool = True,
+) -> dict[str, Any]:
+    question: dict[str, Any] = {
+        "type": "choice",
+        "instructions": f"Select the best model for the role '{role}'.",
+        "criteria": {
+            candidate: (
+                " ".join(desc.split())[:criteria_chars]
+                if include_descriptions
+                and criteria
+                and isinstance((desc := criteria.get(candidate)), str)
+                else None
+            )
+            for candidate in candidates
+        },
+    }
+    return {
+        "model": router_model,
+        input_field: state_input,
+        "questions": {"selected_model": question},
+    }
+
+
+def _router_payload_too_long(body: dict[str, Any], limit: int) -> bool:
+    return len(json.dumps(body, ensure_ascii=False, separators=(",", ":"))) > limit
+
+
+def _is_router_context_error(result: requests.Response) -> bool:
+    detail = getattr(result, "text", "")
+    text = " ".join(detail.split())[:300] if isinstance(detail, str) else ""
+    return result.status_code == 400 and bool(
+        re.search(r"context|length|token|too\s+long", text, re.I)
+    )
+
+
 def route_ollama_model_with_router(
     orchestrator: AgentOrchestrator,
     role: str,
@@ -180,7 +223,6 @@ def route_ollama_model_with_router(
 
     if not orchestrator.config.get("ollama_router_enabled", True):
         return None
-
     local_router = orchestrator.config.get("ollama_router_model", "d3:4b")
     try:
         target = _router_target(orchestrator)
@@ -201,7 +243,6 @@ def route_ollama_model_with_router(
     )
     if not installed_models:
         return None
-
     if target.backend == "ollama" and not ollama_client._ollama_model_matches(
         router_model, installed_models
     ):
@@ -242,7 +283,6 @@ def route_ollama_model_with_router(
         return list(cached) if cached is not None else None
 
     state_input = f"Role: {role}. Task: {summary}"
-
     try:
         criterion_chars = max(
             0, int(orchestrator.config.get("ollama_router_max_criterion_chars", 160))
@@ -253,39 +293,37 @@ def route_ollama_model_with_router(
     except (TypeError, ValueError):
         criterion_chars, max_payload_chars = 160, 6000
 
-    def make_payload(
-        criteria_chars: int, include_descriptions: bool = True
-    ) -> dict[str, Any]:
-        question: dict[str, Any] = {
-            "type": "choice",
-            "instructions": f"Select the best model for the role '{role}'.",
-        }
-        question["criteria"] = {
-            candidate: (
-                " ".join(desc.split())[:criteria_chars]
-                if include_descriptions
-                and criteria
-                and isinstance((desc := criteria.get(candidate)), str)
-                else None
-            )
-            for candidate in available_candidates
-        }
-        return {
-            "model": router_model,
-            target.input_field: state_input,
-            "questions": {"selected_model": question},
-        }
-
-    def too_long(body: dict[str, Any]) -> bool:
-        encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
-        return len(encoded) > max_payload_chars
-
-    payload = make_payload(criterion_chars)
-    if too_long(payload):
-        payload = make_payload(60)
-    if too_long(payload):
-        payload = make_payload(0, include_descriptions=False)
-    if too_long(payload):
+    payload = _build_router_payload(
+        router_model,
+        target.input_field,
+        state_input,
+        role,
+        available_candidates,
+        criteria,
+        criterion_chars,
+    )
+    if _router_payload_too_long(payload, max_payload_chars):
+        payload = _build_router_payload(
+            router_model,
+            target.input_field,
+            state_input,
+            role,
+            available_candidates,
+            criteria,
+            60,
+        )
+    if _router_payload_too_long(payload, max_payload_chars):
+        payload = _build_router_payload(
+            router_model,
+            target.input_field,
+            state_input,
+            role,
+            available_candidates,
+            criteria,
+            0,
+            False,
+        )
+    if _router_payload_too_long(payload, max_payload_chars):
         log_warning(
             "Ollama router request exceeds the configured payload character limit; using static candidate order."
         )
@@ -297,15 +335,6 @@ def route_ollama_model_with_router(
     if _router_is_off(orchestrator.state, streak_key):
         return None
 
-    def response_detail(result: requests.Response) -> str:
-        detail = getattr(result, "text", "")
-        return " ".join(detail.split())[:300] if isinstance(detail, str) else ""
-
-    def is_context_error(result: requests.Response) -> bool:
-        return result.status_code == 400 and bool(
-            re.search(r"context|length|token|too\s+long", response_detail(result), re.I)
-        )
-
     def cool_down(reason: str) -> None:
         _router_cooldowns[url] = time.monotonic() + ROUTER_COOLDOWN
         log_warning(
@@ -316,33 +345,36 @@ def route_ollama_model_with_router(
     try:
         response = _router_post(orchestrator, target, payload, timeout, role)
         if response.status_code != 200:
-            if is_context_error(response):
-                retry_payload = make_payload(0, include_descriptions=False)
-                if too_long(retry_payload):
-                    cache[cache_key] = None
-                    return None
-                response = _router_post(
-                    orchestrator, target, retry_payload, timeout, role
-                )
-                if response.status_code != 200:
-                    cool_down(f"HTTP {response.status_code}")
-                    return None
-            else:
+            if not _is_router_context_error(response):
                 cool_down(f"HTTP {response.status_code}")
                 return None
-        data = response.json()
-        ans = data.get("answers", {}).get("selected_model", {})
+            retry_payload = _build_router_payload(
+                router_model,
+                target.input_field,
+                state_input,
+                role,
+                available_candidates,
+                criteria,
+                0,
+                False,
+            )
+            if _router_payload_too_long(retry_payload, max_payload_chars):
+                cache[cache_key] = None
+                return None
+            response = _router_post(orchestrator, target, retry_payload, timeout, role)
+            if response.status_code != 200:
+                cool_down(f"HTTP {response.status_code}")
+                return None
+        ans = response.json().get("answers", {}).get("selected_model", {})
         choice = ans.get("choice")
         probabilities = ans.get("probabilities")
         confidence = ans.get("confidence")
         min_conf = float(orchestrator.config.get("ollama_router_min_confidence", 0.5))
-
         if not _valid_router_answer(
             choice, probabilities, confidence, available_candidates
         ):
             cool_down("invalid model probability distribution")
             return None
-
         ranked = sorted(
             available_candidates,
             key=lambda candidate: probabilities[candidate],

@@ -48,8 +48,30 @@ def _rejection_detail(review: str) -> str:
 
 class ArchitectAgent(BaseAgent):
 
+    def _handle_plan_approval(self, plan: str, criteria: Any) -> None:
+        from orchestrator.core.log import log_success
+
+        log_success("Implementation plan APPROVED by Architect!")
+        if criteria or self.orchestrator.state.get("plan_requires_owner_approval"):
+            reason = (
+                "Owner approval of the acceptance criteria is required before implementation."
+                if criteria
+                else "The original request requires owner approval before implementation."
+            )
+            self.orchestrator.pause_for_human_review(
+                "Architect",
+                f"Architect approved the plan. {reason}\n\n{plan}",
+                "IMPLEMENTING",
+                "IMPLEMENTING",
+                decision_kind=OwnerPauseKind.APPROVE_PLAN,
+            )
+            return
+        self.orchestrator.record_implementation_approval("request_and_architect")
+        self.orchestrator.state["state"] = "IMPLEMENTING"
+        self.orchestrator.save_state()
+
     def step_reviewing_plan(self) -> None:
-        from orchestrator.core.log import log_header, log_info, log_success
+        from orchestrator.core.log import log_header, log_info
 
         log_header("3. REVIEWING PLAN (Architect)")
         with open(self.orchestrator.requirements_path, "r", encoding="utf-8") as f:
@@ -81,32 +103,11 @@ class ArchitectAgent(BaseAgent):
             self.orchestrator.plan_review_json_path,
             cast(dict[str, Any], review_data),
         )
-
         with open(self.orchestrator.plan_review_path, "w", encoding="utf-8") as f:
             f.write(review)
         log_info(f"Architect response saved. Preview:\n{review[:200]}...")
-
-        is_approved = review_data["status"] == "APPROVED"
-
-        if is_approved:
-            log_success("Implementation plan APPROVED by Architect!")
-            if criteria or self.orchestrator.state.get("plan_requires_owner_approval"):
-                reason = (
-                    "Owner approval of the acceptance criteria is required before implementation."
-                    if criteria
-                    else "The original request requires owner approval before implementation."
-                )
-                self.orchestrator.pause_for_human_review(
-                    "Architect",
-                    f"Architect approved the plan. {reason}\n\n{plan}",
-                    "IMPLEMENTING",
-                    "IMPLEMENTING",
-                    decision_kind=OwnerPauseKind.APPROVE_PLAN,
-                )
-                return
-            self.orchestrator.record_implementation_approval("request_and_architect")
-            self.orchestrator.state["state"] = "IMPLEMENTING"
-            self.orchestrator.save_state()
+        if review_data["status"] == "APPROVED":
+            self._handle_plan_approval(plan, criteria)
         else:
             self._handle_plan_rejection(review)
 

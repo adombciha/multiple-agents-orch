@@ -8,7 +8,7 @@ import math
 import os
 import tempfile
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -300,6 +300,19 @@ def _fresh_chat_models(
     return None
 
 
+def _endpoint_switched(
+    orchestrator: AgentOrchestrator, base: str, *, allow_none: bool
+) -> bool:
+    if orchestrator.config.get("ollama_url", "auto") != "auto":
+        return False
+    resolved = getattr(orchestrator, "_resolved_ollama_url", None)
+    return (
+        (resolved != base)
+        if allow_none
+        else (resolved is not None and resolved != base)
+    )
+
+
 def discover_ollama_chat_models(
     orchestrator: AgentOrchestrator,
     force_refresh: bool = False,
@@ -320,11 +333,9 @@ def discover_ollama_chat_models(
     installed = _narrow_models(all_installed, only)
     if not installed:
         return {}
-
     fresh = _fresh_chat_models(orchestrator, installed)
     if fresh is not None:
         return fresh
-
     router_model = orchestrator.config.get("ollama_router_model", "d3:4b")
     base = ollama_endpoint.resolve(orchestrator)
     url = f"{base}/api/show"
@@ -342,10 +353,7 @@ def discover_ollama_chat_models(
                 json={"model": model},
                 timeout=orchestrator.config.get("ollama_inspect_timeout", 120),
             )
-            if (
-                orchestrator.config.get("ollama_url", "auto") == "auto"
-                and getattr(orchestrator, "_resolved_ollama_url", None) != base
-            ):
+            if _endpoint_switched(orchestrator, base, allow_none=True):
                 return {}
             if response.status_code != 200:
                 continue
@@ -358,12 +366,7 @@ def discover_ollama_chat_models(
             log_info(f"Could not inspect Ollama model '{model}': {exc}")
             # A failed request invalidates the resolved URL (None); only a different
             # resolved endpoint means the catalog belongs to another server.
-            resolved = getattr(orchestrator, "_resolved_ollama_url", None)
-            if (
-                orchestrator.config.get("ollama_url", "auto") == "auto"
-                and resolved is not None
-                and resolved != base
-            ):
+            if _endpoint_switched(orchestrator, base, allow_none=False):
                 return {}
             uncertain = True
             if any(_ollama_model_matches(name, {model}) for name in configured):
@@ -372,7 +375,6 @@ def discover_ollama_chat_models(
                     f"Could not confirm capabilities of configured Ollama model "
                     f"'{model}' ({exc}); keeping it as a candidate."
                 )
-
     if uncertain:
         vars(orchestrator).pop("_ollama_chat_models_cache", None)
     else:
@@ -389,6 +391,27 @@ class InputContextExceeded(RuntimeError):
     """This request exceeds context capacity; the model remains available."""
 
 
+def _resolve_think_option(
+    requested: Any, metadata: Mapping[str, object]
+) -> str | bool | None:
+    controls = raw if isinstance((raw := metadata.get("thinking")), dict) else {}
+    values = controls.get("values", [])
+    if requested is None or not values:
+        return None
+    if any(type(requested) is type(value) and requested == value for value in values):
+        think: Any = requested
+    elif all(isinstance(value, bool) for value in values):
+        enabled = bool(requested)
+        think = enabled if enabled in values else controls.get("default")
+    else:
+        think = controls.get("default")
+    return (
+        think
+        if any(type(think) is type(value) and think == value for value in values)
+        else None
+    )
+
+
 def ollama_request_options(
     orchestrator: AgentOrchestrator, model: str, messages: Sequence[dict[str, Any]]
 ) -> tuple[dict[str, int], str | bool | None]:
@@ -396,11 +419,7 @@ def ollama_request_options(
     catalog = getattr(orchestrator, "_ollama_chat_models_cache", None)
     metadata: dict[str, object] = (
         next(
-            (
-                value
-                for name, value in catalog[2].items()
-                if _ollama_model_matches(model, {name})
-            ),
+            (v for n, v in catalog[2].items() if _ollama_model_matches(model, {n})),
             {},
         )
         if catalog
@@ -427,22 +446,9 @@ def ollama_request_options(
         "num_ctx": min(budget, max(4096, ((needed + 1023) // 1024) * 1024)),
         "num_predict": output,
     }
-    requested = orchestrator.config.get("ollama_think", "high")
-    controls = raw if isinstance((raw := metadata.get("thinking")), dict) else {}
-    values = controls.get("values", [])
-    think: str | bool | None = None
-    if requested is not None and values:
-        if any(
-            type(requested) is type(value) and requested == value for value in values
-        ):
-            think = requested
-        elif all(isinstance(value, bool) for value in values):
-            enabled = bool(requested)
-            think = enabled if enabled in values else controls.get("default")
-        else:
-            think = controls.get("default")
-        if not any(type(think) is type(value) and think == value for value in values):
-            think = None
+    think = _resolve_think_option(
+        orchestrator.config.get("ollama_think", "high"), metadata
+    )
     return options, think
 
 

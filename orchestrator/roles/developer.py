@@ -249,6 +249,33 @@ class DeveloperAgent(BaseAgent):
                 1.0,
             )
 
+    def _scope_pending_fix_tasks(self, tasks: list[dict[str, Any]]) -> None:
+        from orchestrator.core.log import log_info
+
+        section_base = self.orchestrator.workspace
+        worktree = self.orchestrator.ai_dir / "worktree"
+        if self.orchestrator.config.get("use_worktree", True) and worktree.exists():
+            section_base = worktree
+        for task in tasks:
+            if task.get("status") != "pending" or not str(
+                task.get("id", "")
+            ).startswith("FIX-"):
+                continue
+            refs = self._reference_headings_for_fix_task(tasks, task, section_base)
+            targets = task.get("target_files", [])
+            if len(targets) != 1:
+                continue
+            filepath = targets[0]
+            heading = self._section_heading_for_file(
+                section_base, filepath, task.get("section_heading"), refs
+            )
+            if heading:
+                task["section_heading"] = heading
+                log_info(f"Scoped {task['id']} to damaged section {heading}.")
+            task["output_contract"] = self._file_scoped_contract(
+                section_base, filepath, heading
+            )
+
     def step_implementing(self) -> None:
         from orchestrator.backends.cloud_routing import ModelDiscoveryError
         from orchestrator.core.log import log_header, log_info, log_success, log_warning
@@ -261,36 +288,7 @@ class DeveloperAgent(BaseAgent):
             raise RuntimeError(_MISSING_PLAN_ERROR)
 
         tasks = self.orchestrator.state.get("tasks", [])
-        for task in tasks:
-            if task.get("status") != "pending" or not str(
-                task.get("id", "")
-            ).startswith("FIX-"):
-                continue
-            section_base = self.orchestrator.workspace
-            worktree = self.orchestrator.ai_dir / "worktree"
-            if self.orchestrator.config.get("use_worktree", True) and worktree.exists():
-                section_base = worktree
-            reference_headings = self._reference_headings_for_fix_task(
-                tasks, task, section_base
-            )
-            for filepath in task.get("target_files", []):
-                if len(task.get("target_files", [])) != 1:
-                    break
-                heading = self._section_heading_for_file(
-                    section_base,
-                    filepath,
-                    task.get("section_heading"),
-                    reference_headings,
-                )
-                if heading:
-                    task["section_heading"] = heading
-                    log_info(
-                        f"Scoped {task['id']} to damaged section {task['section_heading']}."
-                    )
-                task["output_contract"] = self._file_scoped_contract(
-                    section_base, filepath, heading
-                )
-                break
+        self._scope_pending_fix_tasks(tasks)
         for task in list(tasks):
             if task.get("status") != "pending":
                 continue

@@ -136,6 +136,26 @@ def _refuse_if_locked(workspace: Path, project: Path, ai_dir: Path) -> None:
         )
 
 
+def _make_inference_recorder(ran: list[str]) -> Callable[..., None]:
+    def recorder(
+        role: str,
+        backend: str,
+        model: str | None,
+        prompt: str,
+        system_prompt: str | None,
+        output: str | None,
+        started: float,
+        images: list[str] | None,
+        error: BaseException | None = None,
+    ) -> None:
+        # Usage and training logs stay unwritten: the weight review reads the usage
+        # log, and #222 requires that `task` never touches staff scores.
+        if _counts_as_inference(error):
+            ran.append(backend)
+
+    return recorder
+
+
 def _prepare(
     orchestrator: AgentOrchestrator, args: argparse.Namespace
 ) -> tuple[str, list[str], list[str], Callable[[], None]]:
@@ -158,24 +178,8 @@ def _prepare(
             _refuse_if_locked(workspace, project, ai_dir)
 
     guard()
-
     ran: list[str] = []
-
-    def recorder(
-        role: str,
-        backend: str,
-        model: str | None,
-        prompt: str,
-        system_prompt: str | None,
-        output: str | None,
-        started: float,
-        images: list[str] | None,
-        error: BaseException | None = None,
-    ) -> None:
-        # Usage and training logs stay unwritten: the weight review reads the usage
-        # log, and #222 requires that `task` never touches staff scores.
-        if _counts_as_inference(error):
-            ran.append(backend)
+    recorder = _make_inference_recorder(ran)
 
     # `task` cannot write route failures, cooldowns or router counts into the
     # project state (#222), so the instance gets a throwaway state and no saves.

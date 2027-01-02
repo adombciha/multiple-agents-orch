@@ -89,6 +89,28 @@ def _filter_untracked(
     ]
 
 
+def _collect_diff_paths(
+    orchestrator: AgentOrchestrator,
+    target_cwd: Path,
+    resolved: str,
+    include_tracked: bool,
+    include_untracked: bool,
+) -> dict[str, list[str]]:
+    git_out = orchestrator._checked_git_output
+    paths: dict[str, list[str]] = {}
+    if include_tracked:
+        raw_tracked = git_out(
+            ["diff", "--name-only", "--no-renames", "-z", resolved], target_cwd
+        )
+        paths["tracked_paths"] = [p for p in raw_tracked.split("\0") if p]
+    if include_untracked:
+        raw = git_out(
+            ["ls-files", "--others", "--exclude-standard", "-z"], target_cwd
+        ).split("\0")
+        paths["untracked_paths"] = _filter_untracked(orchestrator, target_cwd, raw)
+    return paths
+
+
 def collect_diff_evidence(
     orchestrator: AgentOrchestrator,
     cwd: Path | None = None,
@@ -133,19 +155,11 @@ def collect_diff_evidence(
         evidence["untracked_diffs"] = orchestrator.reviewer._untracked_diffs(
             evidence["status"]
         )
-    if include_tracked:
-        evidence["tracked_paths"] = [
-            p
-            for p in git_out(
-                ["diff", "--name-only", "--no-renames", "-z", resolved], target_cwd
-            ).split("\0")
-            if p
-        ]
-    if include_untracked:
-        raw = git_out(
-            ["ls-files", "--others", "--exclude-standard", "-z"], target_cwd
-        ).split("\0")
-        evidence["untracked_paths"] = _filter_untracked(orchestrator, target_cwd, raw)
+    evidence.update(
+        _collect_diff_paths(
+            orchestrator, target_cwd, resolved, include_tracked, include_untracked
+        )
+    )
     return evidence
 
 

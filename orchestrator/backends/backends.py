@@ -682,6 +682,31 @@ def _hireable_vendor(orchestrator: AgentOrchestrator, role: str, backend: str) -
     )
 
 
+def _hire_candidates(
+    orchestrator: AgentOrchestrator, effective_role: str, task_id: Any
+) -> list[tuple[float, str]]:
+    from orchestrator.staff import scoring
+
+    failed_routes = orchestrator.state.get("task_failed_model_routes", {}).get(
+        task_id, []
+    )
+    candidates: list[tuple[float, str]] = []
+    for candidate_backend in orchestrator.config.get("backend_escalation_path", []):
+        if not _hireable_vendor(orchestrator, effective_role, candidate_backend):
+            continue
+        model = get_active_model_for_role(
+            orchestrator, effective_role, candidate_backend
+        )
+        if f"{candidate_backend}/{model}" in failed_routes:
+            continue
+        rating = scoring.get_vendor_rating(
+            orchestrator.config, candidate_backend, model
+        )
+        candidates.append((rating, candidate_backend))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates
+
+
 def maybe_hire_vendor(
     orchestrator: AgentOrchestrator, task: Mapping[str, Any]
 ) -> str | None:
@@ -699,41 +724,20 @@ def maybe_hire_vendor(
     effective_role = _effective_developer_role(orchestrator, role)
     if get_backend(orchestrator, effective_role) != "ollama":
         return None
-
     level = effective_role.rsplit("_", 1)[-1]
     max_revisions = orchestrator.config.get("max_revisions", 2)
-    revisions = int(task.get("revisions", 0))
     weight = scoring.get_weight(orchestrator.config, "rd", level)
     ollama_down = not orchestrator.state.get("ollama_reachable", True)
-    if not (revisions >= max(0, max_revisions - 1) or weight < 0.5 or ollama_down):
+    if not (
+        int(task.get("revisions", 0)) >= max(0, max_revisions - 1)
+        or weight < 0.5
+        or ollama_down
+    ):
         return None
-
     task_id: Any = task.get("id")
-    failed_routes = orchestrator.state.get("task_failed_model_routes", {}).get(
-        task_id, []
-    )
-    candidates: list[tuple[float, str]] = []
-    for candidate_backend in orchestrator.config.get("backend_escalation_path", []):
-        if not _hireable_vendor(orchestrator, effective_role, candidate_backend):
-            continue
-        model = get_active_model_for_role(
-            orchestrator, effective_role, candidate_backend
-        )
-        if f"{candidate_backend}/{model}" in failed_routes:
-            continue
-        candidates.append(
-            (
-                scoring.get_vendor_rating(
-                    orchestrator.config, candidate_backend, model
-                ),
-                candidate_backend,
-            )
-        )
-    if not candidates:
-        return None
-
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    for hired_rating, hired_backend in candidates:
+    for hired_rating, hired_backend in _hire_candidates(
+        orchestrator, effective_role, task_id
+    ):
         if vendor_quota.check_vendor_quota(orchestrator, hired_backend) is False:
             vendor_quota.mark_backend_quota_exhausted(orchestrator, hired_backend)
             continue

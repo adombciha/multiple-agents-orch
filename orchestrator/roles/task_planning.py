@@ -158,6 +158,27 @@ def is_task_plan_response(response: str, *, require_acceptance: bool = False) ->
         return False
 
 
+def _build_planning_input(
+    developer: DeveloperAgent, request_text: str, requirements: str
+) -> str:
+    planning_input = (
+        "Original request (authoritative):\n"
+        + _REFERENCE_BLOCK_RE.sub("", request_text)
+        + "\n\nDerived requirements:\n"
+        + requirements
+    )
+    pending_feedback = developer.orchestrator.state.get("pending_plan_feedback")
+    if pending_feedback:
+        planning_input += f"\n\nPrevious plan review feedback:\n{pending_feedback}"
+    elif (
+        developer.orchestrator.state["plan_revisions"] > 0
+        and developer.orchestrator.plan_review_path.exists()
+    ):
+        feedback = developer.orchestrator.plan_review_path.read_text(encoding="utf-8")
+        planning_input += f"\n\nPrevious plan review feedback:\n{feedback}"
+    return planning_input
+
+
 def step_developing_plan(developer: DeveloperAgent) -> None:
     from orchestrator.core.log import log_header, log_info, log_success, log_warning
 
@@ -180,22 +201,7 @@ def step_developing_plan(developer: DeveloperAgent) -> None:
             "PLANNING",
         )
         return
-    planning_input = (
-        "Original request (authoritative):\n"
-        + _REFERENCE_BLOCK_RE.sub("", request_text)
-        + "\n\nDerived requirements:\n"
-        + requirements
-    )
-    pending_feedback = developer.orchestrator.state.get("pending_plan_feedback")
-    if pending_feedback:
-        planning_input += f"\n\nPrevious plan review feedback:\n{pending_feedback}"
-    elif (
-        developer.orchestrator.state["plan_revisions"] > 0
-        and developer.orchestrator.plan_review_path.exists()
-    ):
-        with open(developer.orchestrator.plan_review_path, "r", encoding="utf-8") as f:
-            feedback = f.read()
-        planning_input += f"\n\nPrevious plan review feedback:\n{feedback}"
+    planning_input = _build_planning_input(developer, request_text, requirements)
 
     log_info("Creating structured action items from requirements...")
     capacity = developer.orchestrator.config.get("staffing_limits", {})

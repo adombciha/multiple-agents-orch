@@ -23,6 +23,22 @@ class AcceptanceError(RuntimeError):
     """An acceptance action is invalid for the current workflow."""
 
 
+def _validate_pytest_check(check: str) -> None:
+    path, separator, test = check.strip().partition("::")
+    if (
+        not separator
+        or not test
+        or not path.endswith(".py")
+        or Path(path).is_absolute()
+        or ".." in Path(path).parts
+        or "\n" in check
+        or "\r" in check
+    ):
+        raise ValueError(
+            "A pytest criterion must name an exact relative pytest node ID."
+        )
+
+
 def parse_criteria(
     raw: Any, tasks: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -61,19 +77,7 @@ def parse_criteria(
                 "Each criterion needs a requirement, check, kind and known task IDs."
             )
         if kind == "pytest":
-            path, separator, test = check.strip().partition("::")
-            if (
-                not separator
-                or not test
-                or not path.endswith(".py")
-                or Path(path).is_absolute()
-                or ".." in Path(path).parts
-                or "\n" in check
-                or "\r" in check
-            ):
-                raise ValueError(
-                    "A pytest criterion must name an exact relative pytest node ID."
-                )
+            _validate_pytest_check(check)
         criteria.append(
             {
                 "id": f"AC-{index:02d}",

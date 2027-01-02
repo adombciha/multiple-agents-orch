@@ -371,6 +371,32 @@ class ManagerAgent(BaseAgent):
 
         delivery.mark_delivered(self.orchestrator, preview)
 
+    def _write_changelog_artifact(
+        self, wt_path: Path, summary: str, diff_patch: str, *, include_marker: bool
+    ) -> None:
+        from orchestrator.core.log import log_info
+
+        if self.orchestrator.state.get("changelog_written", False):
+            return
+        log_info("Asking Assistant to generate CHANGELOG.md...")
+        changelog = self.orchestrator.assistant.generate_changelog(
+            summary, diff_patch
+        ).strip()
+        delivery_workspace = (
+            wt_path
+            if self.orchestrator.config.get("use_worktree", True)
+            and wt_path.exists()
+            and self.orchestrator.has_git
+            else self.orchestrator.workspace
+        )
+        run_id = self.orchestrator.state.get("run_id")
+        marker = (
+            f"<!-- ai-company-run: {run_id} -->" if include_marker and run_id else None
+        )
+        changelog_md.write_entry(delivery_workspace / "CHANGELOG.md", changelog, marker)
+        self.orchestrator.state["changelog_written"] = True
+        self.orchestrator.save_state()
+
     def _prepare_delivery_artifacts(
         self,
         wt_path: Path,
@@ -381,7 +407,7 @@ class ManagerAgent(BaseAgent):
         include_marker: bool = False,
     ) -> bool:
         """Generate final report, meeting memory, CHANGELOG and weight review once."""
-        from orchestrator.core.log import log_info, log_success
+        from orchestrator.core.log import log_success
 
         if self.orchestrator.state.get("delivery_artifacts_prepared", False):
             return False
@@ -407,33 +433,49 @@ class ManagerAgent(BaseAgent):
             meeting_memory, encoding="utf-8"
         )
         log_success(f"Meeting memory saved at {self.orchestrator.meeting_memory_path}")
-        if not self.orchestrator.state.get("changelog_written", False):
-            log_info("Asking Assistant to generate CHANGELOG.md...")
-            changelog = self.orchestrator.assistant.generate_changelog(
-                summary, diff_patch
-            ).strip()
-            delivery_workspace = (
-                wt_path
-                if self.orchestrator.config.get("use_worktree", True)
-                and wt_path.exists()
-                and self.orchestrator.has_git
-                else self.orchestrator.workspace
-            )
-            run_id = self.orchestrator.state.get("run_id")
-            marker = (
-                f"<!-- ai-company-run: {run_id} -->"
-                if include_marker and run_id
-                else None
-            )
-            changelog_md.write_entry(
-                delivery_workspace / "CHANGELOG.md", changelog, marker
-            )
-            self.orchestrator.state["changelog_written"] = True
-            self.orchestrator.save_state()
+        self._write_changelog_artifact(
+            wt_path, summary, diff_patch, include_marker=include_marker
+        )
         self._review_worker_weights(usage)
         self.orchestrator.state["delivery_artifacts_prepared"] = True
         self.orchestrator.save_state()
         return True
+
+    def _ready_delivery_preview(
+        self, operation: str
+    ) -> tuple[bool, dict[str, Any] | None]:
+        from orchestrator.core.log import log_info, log_warning
+
+        create_preview = self.orchestrator.create_delivery_preview
+        preview = self.orchestrator.state.get("delivery_preview")
+        if self._auto_confirms_snapshot() and not (
+            isinstance(preview, dict)
+            and self.orchestrator.state.get("delivery_confirmed", False)
+        ):
+            preview = create_preview(operation)
+            preview = self.orchestrator.present_delivery_preview(preview)
+            self.orchestrator.confirm_delivery(preview, operation)
+            return True, preview
+        if self._auto_confirms_snapshot():
+            return True, preview if isinstance(preview, dict) else None
+        if not self.orchestrator.state.get("delivery_preview_presented", False):
+            create_preview(operation)
+            log_info("Prepared the persistent delivery snapshot.")
+            log_warning(
+                "Review the complete Git impact with 'python3 orchestrator.py deliver' or the GUI before confirming delivery."
+            )
+            return False, None
+        if not isinstance(preview, dict):
+            log_warning(
+                "The saved Git impact is unavailable. Review it with 'python3 orchestrator.py deliver' or the GUI before confirming."
+            )
+            return False, None
+        if not self.orchestrator.state.get("delivery_confirmed", False):
+            log_warning(
+                "Waiting for explicit delivery confirmation of the presented Git snapshot."
+            )
+            return False, None
+        return True, preview
 
     def step_waiting_for_delivery(
         self, *, include_changelog_marker: bool = False
@@ -476,43 +518,16 @@ class ManagerAgent(BaseAgent):
             log_success("Final artifacts delivered; no Git merge was needed.")
             return
 
-        create_preview = self.orchestrator.create_delivery_preview
-        preview = self.orchestrator.state.get("delivery_preview")
-        if self._auto_confirms_snapshot() and not (
-            isinstance(preview, dict)
-            and self.orchestrator.state.get("delivery_confirmed", False)
-        ):
-            preview = create_preview(operation)
-            preview = self.orchestrator.present_delivery_preview(preview)
-            self.orchestrator.confirm_delivery(preview, operation)
-        elif not self._auto_confirms_snapshot():
-            if not self.orchestrator.state.get("delivery_preview_presented", False):
-                create_preview(operation)
-                log_info("Prepared the persistent delivery snapshot.")
-                log_warning(
-                    "Review the complete Git impact with 'python3 orchestrator.py deliver' or the GUI before confirming delivery."
-                )
-                return
-
-            if not isinstance(preview, dict):
-                log_warning(
-                    "The saved Git impact is unavailable. Review it with 'python3 orchestrator.py deliver' or the GUI before confirming."
-                )
-                return
-
-            if not self.orchestrator.state.get("delivery_confirmed", False):
-                log_warning(
-                    "Waiting for explicit delivery confirmation of the presented Git snapshot."
-                )
-                return
-
+        ready, preview = self._ready_delivery_preview(operation)
+        if not ready:
+            return
         try:
             self.orchestrator.validate_delivery_preview(preview, operation)
         except DeliveryRepairQueued:
             raise
         except RuntimeError as error:
             log_warning(f"Delivery snapshot is no longer valid: {error}")
-            create_preview(operation)
+            self.orchestrator.create_delivery_preview(operation)
             log_warning(
                 "The Git impact changed. Review the refreshed snapshot with 'python3 orchestrator.py deliver' or the GUI before confirming again."
             )
