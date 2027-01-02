@@ -13,7 +13,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from orchestrator.backends import model_router, ollama_client, vendor_quota
+from orchestrator.backends import agy_retry, model_router, ollama_client, vendor_quota
 from orchestrator.core.errors import ResponseContractError
 
 if TYPE_CHECKING:
@@ -518,6 +518,31 @@ def _agy_final_response(
     raise RuntimeError("agy CLI returned no result event")
 
 
+def _invoke_agy_stream(
+    orchestrator: AgentOrchestrator,
+    cmd: Sequence[str],
+    policy: Path,
+    prompt_text: str,
+) -> subprocess.CompletedProcess[str]:
+    orchestrator.check_model_cancellation()
+    orchestrator._agy_call_attempts = getattr(orchestrator, "_agy_call_attempts", 0) + 1
+    payload = (
+        json.dumps(
+            {"event": "user", "message": {"content": prompt_text}},
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+    return run_agy_stream(
+        cmd,
+        orchestrator=orchestrator,
+        cwd=orchestrator.agent_workspace(),
+        env={"MULTI_AGENTS_POLICY": str(policy)},
+        input=payload,
+        timeout=1800,
+    )
+
+
 def call_agy(
     orchestrator: AgentOrchestrator,
     prompt: str,
@@ -574,17 +599,12 @@ def call_agy(
     log_info(f"Running agy: {' '.join(display_cmd)} ...")
     structured = response_schema is not None
     with agy_task_policy(orchestrator, role, mode, structured) as policy:
-        result = run_agy_stream(
-            cmd,
-            orchestrator=orchestrator,
-            cwd=orchestrator.agent_workspace(),
-            env={"MULTI_AGENTS_POLICY": str(policy)},
-            input=json.dumps(
-                {"event": "user", "message": {"content": full_prompt}},
-                ensure_ascii=False,
-            )
-            + "\n",
-            timeout=1800,
+        result = agy_retry.run_with_denied_tool_retry(
+            lambda text: _invoke_agy_stream(orchestrator, cmd, policy, text),
+            full_prompt,
+            role=role,
+            allow_retry=(mode == "plan" or structured),
+            response_schema=response_schema,
         )
     return _agy_final_response(orchestrator, result, response_schema)
 

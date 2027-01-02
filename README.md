@@ -20,7 +20,7 @@ The final command verifies that the CLI loads. It does not contact an AI backend
 
 To run an AI workflow, install and authenticate each selected CLI backend (`codex` or `agy`), or run an Ollama service for an `ollama` role. Set `use_worktree` to `false` only if Git worktree isolation is unavailable or unwanted.
 
-Optionally, install the bundled agy plugin with `agy plugin install <repo>/plugins/multi-agents-guard` (needs `python3` on `PATH`). During orchestrator calls it denies agy's command and file-write tools and tells the model why; `python3 orchestrator.py doctor` reports a missing plugin when any role uses `agy`. See `plugins/multi-agents-guard/README.md`.
+Optionally, install the bundled agy plugin with `agy plugin install <repo>/plugins/multi-agents-guard` (needs `python3` on `PATH`). During orchestrator calls it denies agy's command and file-write tools and tells the model why; `python3 orchestrator.py doctor` reports a missing plugin when any role uses `agy`. See `plugins/multi-agents-guard/README.md`. When a `plan` or structured-JSON `agy` call exits 0 with `SUCCESS` and an empty final response after a sandbox tool denial, the orchestrator retries once on the same route and model with an explicit no-tool reminder before treating a still-empty response as a strict contract failure.
 
 ## Workflow and files
 

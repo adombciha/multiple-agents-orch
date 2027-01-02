@@ -20,7 +20,7 @@ python3 -m venv .venv
 
 Для запуска AI workflow установите и авторизуйте выбранный CLI backend (`codex` или `agy`) либо запустите Ollama для роли `ollama`. Устанавливайте `use_worktree` в `false` только если изоляция Git worktree недоступна или не нужна.
 
-Дополнительно можно установить входящий в состав agy-плагин командой `agy plugin install <repo>/plugins/multi-agents-guard` (нужен `python3` в `PATH`). Во время вызовов orchestrator он запрещает команды agy и инструменты записи файлов и сообщает модели причину; `python3 orchestrator.py doctor` сообщает об отсутствующем plugin, если какая-либо роль использует `agy`. См. `plugins/multi-agents-guard/README.md`.
+Дополнительно можно установить входящий в состав agy-плагин командой `agy plugin install <repo>/plugins/multi-agents-guard` (нужен `python3` в `PATH`). Во время вызовов orchestrator он запрещает команды agy и инструменты записи файлов и сообщает модели причину; `python3 orchestrator.py doctor` сообщает об отсутствующем plugin, если какая-либо роль использует `agy`. См. `plugins/multi-agents-guard/README.md`. Если вызов `agy` в режиме `plan` или со структурированным JSON после отказа инструмента в sandbox завершается с кодом 0 и статусом `SUCCESS`, но пустым итоговым ответом, orchestrator один раз повторяет его на том же маршруте и модели с явным запретом вызывать инструменты и считает сбой строгим нарушением контракта только если ответ снова пуст.
 
 ## Workflow и файлы
 

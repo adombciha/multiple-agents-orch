@@ -38,6 +38,7 @@ class AgentOrchestrator:
     _last_delivery: tuple[str, str, str | None] | None = None
     _last_route_meta: dict[str, Any] | None = None
     _ollama_chat_attempts: int = 0
+    _agy_call_attempts: int = 0
     _resolved_cloud_model: str | None = None
     _local_model_activity: dict[str, Any] | None = None
     _ollama_no_think_models: set[str]

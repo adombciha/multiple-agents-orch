@@ -66,6 +66,7 @@ def _agy(
     image_paths: list[str] | None,
     response_schema: dict[str, Any] | None,
 ) -> str:
+    app._agy_call_attempts = 0
     return cast(
         str,
         app.call_agy(
@@ -465,6 +466,22 @@ def _order_effective_routes(
     return effective_routes, ollama_candidates, ollama_warning
 
 
+def _nonneg_int_config(app: Any, key: str, default: int) -> int:
+    try:
+        return max(0, int(app.config.get(key, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _extra_backend_attempts(app: Any, backend: str) -> int:
+    if backend != "agy":
+        return 0
+    raw = getattr(app, "_agy_call_attempts", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 0
+    return max(0, raw - 1)
+
+
 def call_role_model_routes(
     app: Any,
     role: str,
@@ -537,12 +554,7 @@ def call_role_model_routes(
     contract_failures = app._start_task_routes(
         task_id, role, effective_routes, ollama_candidates
     )
-    try:
-        max_developer_calls = max(
-            0, int(app.config.get("max_developer_calls_per_task", 6))
-        )
-    except (TypeError, ValueError):
-        max_developer_calls = 6
+    max_developer_calls = _nonneg_int_config(app, "max_developer_calls_per_task", 6)
     attempts = 0
 
     def request_route(backend: str, model: str | None, request_prompt: str) -> str:
@@ -581,6 +593,8 @@ def call_role_model_routes(
                 calls[task_id] = used
                 app.save_state()
             raise
+        finally:
+            attempts += _extra_backend_attempts(app, backend)
 
     def validate_response(response: str) -> str | None:
         app.validate_routed_response(role, response, response_schema)
@@ -635,13 +649,9 @@ def call_role_model_routes(
                     validate_response,
                 )
             if implementing and validation_error:
-                try:
-                    retry_count = max(
-                        0,
-                        int(app.config.get("developer_contract_retries_per_route", 1)),
-                    )
-                except (TypeError, ValueError):
-                    retry_count = 1
+                retry_count = _nonneg_int_config(
+                    app, "developer_contract_retries_per_route", 1
+                )
                 for _ in range(retry_count):
                     if "outside the task contract" in validation_error.lower():
                         break
