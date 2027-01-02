@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -19,6 +20,9 @@ _REFERENCE_BLOCK_RE = re.compile(
 )
 _REF_DOC_RE = re.compile(r"^## (.+\.md)$", re.MULTILINE)
 _DIFF_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_QUOTED_DIFF_B_RE = re.compile(r' ("b/(?:\\.|[^"\\])*")$')
+_SAME_DIFF_PATH_RE = re.compile(r"^diff --git a/(.+) b/\1$")
+_UNQUOTED_DIFF_B_RE = re.compile(r" b/(.+)$")
 _ROLE_MEMORY_RESERVE_TOKENS = 700
 _TEST_MARKERS = ("test_", "tests/", "spec.")
 _SPECIALIST_PATH_HINTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -303,6 +307,21 @@ def _compact_approval_evidence(evidence: Mapping[str, Any]) -> dict[str, Any]:
     return compacted
 
 
+def _parse_diff_path(header: str) -> str:
+    """Extract the target path from a `diff --git` header (quoted or spaced)."""
+    quoted = _QUOTED_DIFF_B_RE.search(header)
+    if quoted:
+        inner = quoted.group(1)[1:-1]
+        decoded = codecs.escape_decode(inner.encode("utf-8"))[0]
+        raw = decoded if isinstance(decoded, bytes) else decoded.encode("utf-8")
+        return raw.decode("utf-8", errors="replace").removeprefix("b/")
+    same = _SAME_DIFF_PATH_RE.match(header)
+    if same:
+        return same.group(1)
+    unquoted = _UNQUOTED_DIFF_B_RE.search(header)
+    return unquoted.group(1) if unquoted else ""
+
+
 def _parse_diff_sections(diff_text: str) -> list[tuple[str, str]]:
     """Split a unified git diff into (path, section_text) pairs."""
     if not diff_text.startswith("diff --git ") and "\ndiff --git " not in diff_text:
@@ -312,9 +331,7 @@ def _parse_diff_sections(diff_text: str) -> list[tuple[str, str]]:
         if not chunk:
             continue
         header = chunk.split("\n", 1)[0]
-        match = re.search(r' b/(".*?"|\S+)$', header)
-        path = match.group(1).strip('"') if match else ""
-        sections.append((path, chunk))
+        sections.append((_parse_diff_path(header), chunk))
     return sections
 
 
